@@ -137,7 +137,11 @@ AuthSubsystem->EnsureFreshAccessToken(FOnTokenReady::CreateLambda(
 
 ## Persistance
 
-`FNidalheimAuthStorage` sérialise dans le `Saved/` du jeu (pas dans `Content/`). Les tokens sont chiffrés au repos via les API platform (`FPlatformMisc::Encrypt` / `Decrypt` quand dispo, fallback en clair sinon).
+`FNidalheimAuthStorage` sérialise dans `FPlatformProcess::UserSettingsDir()/Nidalheim/auth.json` — **pas** dans le `Saved/` du projet.
+
+> ⚠️ **Les tokens sont écrits en CLAIR sur le disque.** `FFileHelper::SaveStringToFile(..., ForceUTF8WithoutBOM)` écrit du JSON brut ; il n'y a **aucun appel** à `FPlatformMisc::Encrypt` / `Decrypt` dans `NidalheimAuthStorage.cpp`. Quiconque a accès au profil utilisateur de la machine peut lire le refresh token et obtenir un couple de tokens valide.
+>
+> Cette page a longtemps affirmé l'inverse (« chiffrés au repos via les API platform ») — c'était faux, et c'est le genre d'erreur qui fait passer une dette de sécurité pour un point réglé. Chiffrer au repos reste **à faire**.
 
 > Le refresh token est plus sensible que l'access token (TTL 7 jours, donne accès à un nouveau couple). Ne jamais l'exposer en `UPROPERTY` Blueprint — il transite uniquement via le subsystem.
 

@@ -21,9 +21,11 @@ Content/Nidalheim/
 ├── Input/                       IA_*, IMC_*, Touch interface
 ├── Interactables/               Door, JumpPad, Target — props interactifs
 ├── Maps/                        MainLevel, MainMenuLevel
-├── System/                      Data, Enums, Interfaces communes (BPI_Interact)
+├── System/                      Data, Enums (BPI_Interact est OBSOLÈTE — voir ci-dessous)
 └── UI/                          Menus, HUD
 ```
+
+> ⚠️ **`BPI_Interact` est obsolète.** L'interaction passe désormais par l'interface **C++** `Interaction/NidalheimInteractable.h` (`UINTERFACE`, `OnInteract` en `BlueprintNativeEvent`, appelée via `Execute_OnInteract`). La détection devait vivre en C++, et appeler une Blueprint Interface depuis du C++ demande de la réflexion (`ProcessEvent`) là où une interface C++ s'appelle directement. Un nouvel objet interactif implémente l'interface C++, pas la BP.
 
 ### Pourquoi Lyra et pas full custom ?
 

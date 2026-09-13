@@ -1,0 +1,208 @@
+---
+title: Maladies
+---
+
+# Maladies
+
+Extension du pilier [Survie](/docs/unreal-engine/survival). Le joueur peut contracter des maladies qui l'affaiblissent dans le temps, et doit les soigner — par un remède, par le repos, par un PNJ guérisseur, ou en se nourrissant correctement.
+
+> ⚠️ **Hors périmètre F01–F24.** Les maladies ne figurent ni dans la liste des 24 features de la beta Greenlight, ni dans la liste hors-scope. C'est une extension assumée, ajoutée pour l'immersion. À présenter comme telle dans les livrables EIP plutôt que comme du périmètre validé.
+
+## Vue d'ensemble
+
+| Classe | Fichier | Rôle |
+|--------|---------|------|
+| `UNidalheimDiseaseDataAsset` | `Survival/NidalheimDiseaseDataAsset.h` | **Une maladie = un asset.** Incubation, vitesse d'aggravation, conditions de rémission, remèdes, stades |
+| `UNidalheimDiseaseComponent` | `Survival/NidalheimDiseaseComponent.h` | Le runtime : boucle serveur, infection, progression, application des effets |
+| `FNidalheimDiseaseStage` / `FNidalheimActiveDisease` | `Survival/NidalheimDiseaseTypes.h` | Un palier d'aggravation ; une maladie en cours sur un personnage |
+
+Le C++ ne connaît **aucune maladie en dur**. Ajouter une maladie = créer un asset, sans recompilation. Même parti pris que `UNidalheimTalentDataAsset`.
+
+Comme `UNidalheimSurvivalComponent`, le composant tourne sur un **timer serveur** (pas de tick frame-à-frame) et réplique son état au propriétaire pour le HUD.
+
+## Cycle de vie d'une infection
+
+```
+infection ─► incubation (silencieuse : aucun tag, aucun effet, le joueur ne sait rien)
+          ─► déclaration (DiseaseTag + stade 0, OnDiseaseContracted)
+          ─► aggravation / rémission, selon l'état de FAIM et de SOIF
+          ─► guérison (retrait + immunité temporaire) ou stade terminal
+```
+
+L'**incubation** est ce qui rend la maladie narrative plutôt que mécanique : entre le moment où le joueur boit l'eau croupie et celui où la fièvre se déclare, rien ne le prévient. `ApplyAggregatedEffects` ignore explicitement les entrées en incubation, et `GetDiseaseSummaryForNPC()` ne les expose pas — un PNJ ne peut pas diagnostiquer ce qui ne se voit pas encore.
+
+### La rémission dépend de la survie
+
+C'est le point qui accroche le système au pilier survie au lieu d'en faire un timer parallèle :
+
+```cpp
+// Source/Nidalheim/Survival/NidalheimDiseaseComponent.cpp
+// Un corps affamé ou assoiffé ne se répare pas : c'est ce qui accroche la maladie au
+// pilier survie plutôt que d'en faire un timer indépendant.
+const bool bCanRecover = Disease->NaturalRecoveryPerSecond > 0.f
+    && HungerRatio >= Disease->RecoveryHungerThreshold
+    && ThirstRatio >= Disease->RecoveryThirstThreshold;
+```
+
+Un joueur malade qui ne mange pas voit sa maladie s'aggraver sans recours. Le buff `Status.Buff.WellRested` (posé par `ANidalheimSleepPoint`) multiplie la vitesse de rémission par `RestedRecoveryMultiplier`.
+
+## Les quatre vecteurs de contamination
+
+Tous convergent vers `TryInfect(Disease, Chance, Vector)`.
+
+| Vecteur | Déclencheur | Câblé dans |
+|---------|-------------|------------|
+| `Consumable` | eau croupie, viande crue | `OnConsumedItem()`, appelé par `NidalheimInventoryComponent::UseItemAt` **et** `NidalheimHotbarComponent::ActivateSlot` |
+| `Bite` | morsure / griffe d'une créature | `UNidalheimEnemyMeleeAttackAbility`, sur les cibles réellement touchées |
+| `Cold` | exposition loin de tout feu | interne : `UNidalheimFireSubsystem::IsPointNearFire` + `UNidalheimDayNightSubsystem::IsNight` |
+| `Deprivation` | faim / soif à zéro trop longtemps | interne : temps passé sous `Status.Debuff.Starving` / `Dehydrated` |
+
+`AllowedVectors` sur l'asset agit comme un **filtre** : une maladie ne peut pas être contractée par un canal que le game designer n'a pas déclaré, même si le code l'y appelle.
+
+```cpp
+// Source/Nidalheim/Survival/NidalheimDiseaseComponent.cpp
+if (!Disease->AcceptsVector(Vector))
+{
+    return false; // vecteur non déclaré par l'asset : pas de contamination par surprise
+}
+```
+
+### Morsure — la contagion vit sur l'ability, pas sur la créature
+
+`TransmittedDisease` et `TransmissionChance` sont des propriétés de `UNidalheimEnemyMeleeAttackAbility`, donc réglables sur chaque asset `GA_*`. Une même espèce peut ainsi avoir une attaque saine et une attaque infectieuse, et régler la contagion revient à régler l'ability — pas à recompiler.
+
+L'infection est tentée **à l'intérieur de la boucle sur les cibles touchées**, jamais au déclenchement de l'attaque : une morsure esquivée n'infecte pas.
+
+Actuellement câblé : `GA_Wolf_Bite` → `DA_Disease_Infection`, probabilité **0.12**. Une meute enchaîne les morsures et l'infection est la seule maladie létale, d'où une probabilité basse. `GA_Fox_Bite` n'est volontairement pas contagieux : le renard n'est pas un prédateur de meute, en faire un porteur diluerait la menace du loup.
+
+### Froid et privation — pas de Blueprint joueur
+
+`ANidalheimPlayerCharacter` est instancié **directement en C++** : il n'existe aucun `BP_Player` dans `Content/`. Les deux vecteurs environnementaux n'avaient donc nulle part où être configurés, et leurs assets sont posés dans le constructeur du composant :
+
+```cpp
+// Source/Nidalheim/Survival/NidalheimDiseaseComponent.cpp
+static ConstructorHelpers::FObjectFinder<UNidalheimDiseaseDataAsset> ChillFinder(
+    TEXT("/Game/Nidalheim/Survival/Diseases/DA_Disease_Chill.DA_Disease_Chill"));
+if (ChillFinder.Succeeded()) { ColdDisease = ChillFinder.Object; }
+```
+
+Les propriétés restent `EditAnywhere` : un Blueprint dérivé, ou une créature qui porterait ce composant, peut toujours les remplacer.
+
+## Les quatre voies de guérison
+
+| Voie | Mécanisme | État |
+|------|-----------|------|
+| Remède consommable | `FNidalheimInventoryItem::CureTags` croisé avec `DataAsset::CureTags` | Fait |
+| Repos | `ANidalheimSleepPoint` appelle `NotifyRested()` (recul de `RestProgressRelief`) | Fait |
+| Rémission naturelle | passive, sous condition de faim et soif hautes | Fait |
+| PNJ guérisseur | `GetDiseaseSummaryForNPC()` + `CureByTag({Cure.Ritual})` | **Non câblé** — voir plus bas |
+
+Un remède pris **pendant l'incubation** la coupe net : c'est ce qui rend la prévention utile.
+
+```cpp
+// Source/Nidalheim/Survival/NidalheimDiseaseComponent.cpp
+// Un remède pris pendant l'incubation la coupe net : c'est ce qui rend la prévention utile.
+Active.IncubationRemaining = 0.f;
+Active.Progress -= ProgressRelief;
+```
+
+`OnConsumedItem()` applique le **remède d'abord, le risque ensuite** : une gourde qui soigne et qui est elle-même douteuse ne doit pas annuler son propre effet en se réinfectant dans la foulée — l'immunité posée par la guérison bloque alors la réinfection immédiate.
+
+## Stades et agrégation des effets
+
+Un stade porte un tag, des drains et des multiplicateurs. Le stade courant est le **dernier dont `ProgressThreshold` est atteint**.
+
+Quand plusieurs maladies sont actives, les effets ne se combinent pas de la même façon :
+
+```cpp
+// Source/Nidalheim/Survival/NidalheimDiseaseComponent.cpp
+// Les drains s'additionnent (deux maladies font plus mal qu'une) ; les multiplicateurs
+// retiennent le pire cas, sans se multiplier entre eux — deux fièvres légères ne doivent
+// pas clouer le joueur sur place.
+HealthDrainPerSecond += Stage.HealthDrainPerSecond;
+MoveSpeedMultiplier = FMath::Min(MoveSpeedMultiplier, Stage.MoveSpeedMultiplier);
+SurvivalDecayMultiplier = FMath::Max(SurvivalDecayMultiplier, Stage.SurvivalDecayMultiplier);
+StaminaRegenMultiplier = FMath::Min(StaminaRegenMultiplier, Stage.StaminaRegenMultiplier);
+```
+
+Points qui ne se devinent pas :
+
+- **Les tags sont recalculés en entier puis diffés** contre `AppliedTags` à chaque passe. Deux maladies qui partagent un tag de sévérité ne se le retirent donc jamais l'une l'autre, et un changement de stade nettoie l'ancien tag sans cas particulier.
+- **Une maladie non fatale ne descend pas sous 1 PV.** Elle diminue le joueur, elle ne le tue pas ; seul `bFatal` lève ce plancher.
+- **Rien n'écrit dans les attributs max** (`MaxHealth`, `MaxStamina`). Le composant draine, ralentit et pose des tags. `GetStaminaRegenMultiplier()` est en **lecture** : c'est à la régén d'énergie ou à un Blueprint de l'appliquer.
+- **`BaseWalkSpeed` est capturé au `BeginPlay`** et tous les multiplicateurs s'y appliquent — jamais en cascade sur la valeur déjà réduite, sinon deux passes de suite immobiliseraient le joueur.
+- Le drain faim/soif accéléré passe par `UNidalheimSurvivalComponent::SetExternalDecayMultiplier()`, qui se **cumule multiplicativement** avec le ralentissement du buff bien-reposé.
+
+## Les quatre maladies livrées
+
+Assets sous `/Game/Nidalheim/Survival/Diseases/`, un vecteur chacune.
+
+| Asset | Vecteur | Remède | Stades | Létale |
+|-------|---------|--------|--------|--------|
+| `DA_Disease_SwampFever` — Fièvre des marais | consommable douteux | `Cure.Herbal` | 3 | non |
+| `DA_Disease_Infection` — Plaie infectée | morsure | `Cure.Antiseptic` | 3 | **oui** |
+| `DA_Disease_Chill` — Refroidissement | froid sans feu | `Cure.Warmth` | 2 | non |
+| `DA_Disease_Weakness` — Épuisement | privation prolongée | `Cure.Nourishment` | 2 | non |
+
+`Cure.Ritual` figure dans les quatre : c'est le soin du PNJ guérisseur, il doit pouvoir traiter n'importe quoi.
+
+Intentions d'équilibrage :
+
+- **Infection** est la seule létale, et se résorbe mal seule (`NaturalRecoveryPerSecond` 0.0015 contre `ProgressPerSecond` 0.003). Elle exige un vrai remède là où les trois autres cèdent au repos et à une bonne alimentation.
+- **Chill** guérit plus vite qu'elle ne s'aggrave (0.006 contre 0.005) : c'est une nuisance pédagogique qui apprend à camper près d'un feu, pas une menace.
+- **Weakness** n'a **pas d'incubation** : quand elle se déclare, le mal est déjà fait.
+
+### Validation en éditeur
+
+`IsDataValid()` refuse un asset sans `DiseaseId`, sans `DiseaseTag`, sans vecteur, sans stade, dont le premier stade n'est pas à `ProgressThreshold = 0`, ou dont les stades ne sont pas triés par seuil croissant. Il avertit aussi si `bFatal` est coché alors que le dernier stade ne draine aucune vie — la maladie ne tuerait jamais.
+
+## Items associés
+
+Ajoutés au catalogue `UNidalheimItemDatabase` — sans eux, les tags `Cure.*` ne seraient portés par rien.
+
+| Item | Effet |
+|------|-------|
+| `RawMeat` (existant) | infecte à **0.2** — manger cru devient un pari |
+| `StagnantWater` | soif +25, infecte à **0.45** — boire ou mourir de soif |
+| `HealingHerbs` | vie +10, `Cure.Herbal` |
+| `Poultice` | vie +15, `Cure.Antiseptic` — le seul recours direct contre la maladie létale |
+| `Broth` | faim +30, soif +20, `Cure.Warmth` |
+| `Ration` (existant) | porte désormais `Cure.Nourishment` |
+
+Se nourrir correctement **est** le remède de l'épuisement : pas d'item dédié à inventer, la ration qui existe déjà porte le soin. Le joueur affaibli n'a rien de nouveau à trouver, juste à faire ce qu'il aurait dû faire avant d'en arriver là.
+
+## Tags
+
+Déclarés nativement dans `Core/NidalheimGameplayTags` — un `FGameplayTag` littéral posé en Blueprint peut référencer un tag non enregistré et se résoudre en tag vide au runtime.
+
+| Famille | Tags |
+|---------|------|
+| Maladies | `Status.Disease` (parent) · `.SwampFever` · `.Infection` · `.Chill` · `.Weakness` |
+| Sévérité | `Status.Disease.Stage.Mild` · `.Severe` · `.Critical` |
+| Remèdes | `Cure.Herbal` · `Cure.Antiseptic` · `Cure.Warmth` · `Cure.Nourishment` · `Cure.Ritual` |
+| Cues | `GameplayCue.Disease.Onset` · `GameplayCue.Disease.Worsen` |
+
+`MatchesTag()` étant hiérarchique, gater une ability sur `Status.Disease` la gate sur **toutes** les maladies. La sévérité est transverse : elle permet de réagir à « le joueur est gravement malade » sans connaître la maladie.
+
+## Délégués
+
+| Délégué | Signature | Émis quand |
+|---------|-----------|------------|
+| `OnDiseasesChanged` | `()` | La liste change, quelle qu'en soit la raison |
+| `OnDiseaseContracted` | `(UNidalheimDiseaseDataAsset*)` | Une maladie devient **visible** (fin d'incubation), pas à l'infection |
+| `OnDiseaseStageChanged` | `(UNidalheimDiseaseDataAsset*, int32 NewStageIndex)` | Passage à un autre stade |
+| `OnDiseaseCured` | `(UNidalheimDiseaseDataAsset*)` | Une maladie disparaît |
+
+Le diff passe par le **même code** côté serveur et côté client (`OnRep_ActiveDiseases` appelle `BroadcastDiff`), donc un HUD bindé se comporte identiquement en standalone et en réseau.
+
+## Ce qui reste à faire
+
+- **PNJ guérisseur** — `GetDiseaseSummaryForNPC()` produit l'état de santé en texte, destiné au contexte de dialogue ; `CureByTag({Cure.Ritual})` est l'action de soin. Les deux sont `BlueprintCallable` mais le relai vers le WebSocket de `ANidalheimNPCCharacter` n'est pas écrit, et le `system_prompt` du PNJ côté `api-game` ne sait pas encore diagnostiquer. C'est le branchement qui a le plus de valeur pour l'EIP : il relie la maladie au cœur IA du projet.
+- **HUD** — les quatre délégués existent, aucun widget ne les consomme. Pas d'icône de maladie ni de journal de symptômes.
+- **GameplayCues** — `CueTag` est renseigné sur chaque stade (`GameplayCue.Disease.Onset` / `.Worsen`) mais aucun asset de cue n'existe : rien ne se joue visuellement pour l'instant.
+
+## Voir aussi
+
+- [Système de survie](/docs/unreal-engine/survival) — les jauges dont dépend la rémission
+- [Inventaire & hotbar](/docs/unreal-engine/inventory) — remèdes et consommables douteux
+- [Attributs GAS](/docs/unreal-engine/gas/attributes)

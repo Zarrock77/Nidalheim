@@ -84,11 +84,11 @@ Points à retenir :
 // Source/Nidalheim/Survival/NidalheimSurvivalComponent.cpp
 if (bShouldBeActive)
 {
-    ASC->AddReplicatedLooseGameplayTag(DebuffTag);
+    ASC->AddLooseGameplayTag(DebuffTag, 1, EGameplayTagReplicationState::TagOnly);
 }
 else
 {
-    ASC->RemoveReplicatedLooseGameplayTag(DebuffTag);
+    ASC->RemoveLooseGameplayTag(DebuffTag, 1, EGameplayTagReplicationState::TagOnly);
 }
 
 OnDebuffChanged.Broadcast(DebuffTag, bShouldBeActive);
@@ -101,6 +101,7 @@ Les tags sont déclarés nativement dans `Core/NidalheimGameplayTags` (garantis 
 | Affamé | `Status.Debuff.Starving` | `Hunger <= 0` |
 | Déshydraté | `Status.Debuff.Dehydrated` | `Thirst <= 0` |
 | Épuisé | `Status.Debuff.Exhausted` | `Stamina <= ExhaustionStaminaThreshold` |
+| Bien reposé | `Status.Buff.WellRested` | Buff temporaire posé par `ApplyWellRestedBuff()` (sommeil) |
 
 ### API consommables / repos
 
@@ -116,8 +117,12 @@ void Consume(float HungerRestore, float ThirstRestore, float HealthRestore, floa
 void Rest();
 ```
 
-- **`Consume(...)`** ajoute (additif) faim, soif, vie et énergie, chacun plafonné au max correspondant. C'est l'entrée prévue pour l'usage d'un item d'inventaire consommable (F22/F23).
+- **`Consume(...)`** ajoute (additif) faim, soif, vie et énergie, chacun plafonné au max correspondant. C'est l'entrée de l'usage d'un item d'inventaire consommable (F22/F23).
 - **`Rest()`** remet la `Stamina` au max, soigne `RestHealthAmount`, et **coûte** `RestHungerCost` de faim et `RestThirstCost` de soif (F24).
+- **`ApplyWellRestedBuff(DurationSeconds, DecayMultiplier)`** pose `Status.Buff.WellRested` et **ralentit** le drain faim/soif le temps du buff (`DecayMultiplier < 1`). Appelé par `ANidalheimSleepPoint` au réveil, pour distinguer un vrai sommeil d'un simple repos.
+- **`SetExternalDecayMultiplier(Multiplier)`** laisse un système tiers **accélérer** le drain (`>= 1`). Seul consommateur actuel : le composant de maladie. Borné à `0` en plancher — un multiplicateur négatif ferait remonter faim et soif toutes seules.
+
+Le drain effectif est donc `Decay × WellRestedDecayMultiplier × ExternalDecayMultiplier` : un joueur fiévreux qui vient de dormir se situe entre les deux extrêmes, il n'est pas à l'un d'eux.
 
 ### Délégués HUD
 
@@ -136,8 +141,8 @@ Tous exposés en `EditAnywhere, BlueprintReadOnly` sous la catégorie `Survival|
 | Paramètre | Type | Défaut | Rôle |
 |-----------|------|--------|------|
 | `TickInterval` | `float` | `1.0` | Cadence du timer de survie, en secondes (`ClampMin 0.1`) |
-| `HungerDecayPerSecond` | `float` | `0.25` | Faim perdue par seconde |
-| `ThirstDecayPerSecond` | `float` | `0.40` | Soif perdue par seconde (descend plus vite que la faim) |
+| `HungerDecayPerSecond` | `float` | `0.03125` | Faim perdue par seconde — soit une jauge pleine vidée en ~53 min |
+| `ThirstDecayPerSecond` | `float` | `0.05` | Soif perdue par seconde (descend plus vite que la faim) — ~33 min |
 | `StarvationHealthLossPerSecond` | `float` | `1.0` | Vie perdue par seconde tant que la faim est à 0 |
 | `DehydrationHealthLossPerSecond` | `float` | `1.5` | Vie perdue par seconde tant que la soif est à 0 |
 | `ExhaustionStaminaThreshold` | `float` | `1.0` | Seuil de `Stamina` sous lequel le debuff `Exhausted` est posé |
@@ -221,13 +226,25 @@ if (HungerBar && ASC->HasAttributeSetForAttribute(UNidalheimSurvivalAttributeSet
 | **F19** Jauges faim/soif | Fait | Attribute set + barres HUD ambre/bleue |
 | **F20** Debuffs | Fait | Tags `Starving` / `Dehydrated` / `Exhausted` + perte de vie périodique |
 | **F21** Santé / debuffs vitaux | Fait | Perte de vie cumulée faim + soif, ignore le bouclier |
-| **F22 / F23** Consommables | Backend prêt, non câblé | `Consume(...)` existe mais n'est pas relié à l'inventaire |
-| **F24** Repos | Backend prêt, non câblé | `Rest()` existe mais n'est pas relié à l'inventaire |
+| **F22 / F23** Consommables | Fait | `Consume(...)` appelé depuis l'inventaire **et** la hotbar |
+| **F24** Repos | Fait | `Rest()` + `ApplyWellRestedBuff()` appelés par `ANidalheimSleepPoint` |
 
-> ⚠️ `Consume()` et `Rest()` sont implémentés et testables, mais le câblage côté inventaire reste à faire. Dans `NidalheimHotbarComponent::ActivateSlot`, la branche `case ENidalheimItemType::Consumable:` est vide (`// TODO (migration consommables) : appliquer l'effet associé.`). Tant que cette branche n'appelle pas `Consume(...)`, utiliser un consommable depuis la hotbar ne fait rien.
+Les deux chemins d'usage d'un consommable — `NidalheimInventoryComponent::UseItemAt` et `NidalheimHotbarComponent::ActivateSlot` — appellent `Consume(...)` puis `UNidalheimDiseaseComponent::OnConsumedItem(...)`. **Ils doivent rester alignés** : un consommable utilisé depuis l'inventaire et depuis la hotbar doit faire exactement la même chose.
+
+## Extension — maladies
+
+Le pilier est étendu par un système de maladies qui s'appuie sur ces jauges : la rémission naturelle d'une maladie n'a lieu que si la faim **et** la soif dépassent leurs seuils. Un corps affamé ne se répare pas.
+
+Deux points de contact côté survie :
+
+- `SetExternalDecayMultiplier(float)` — laisse la maladie accélérer le drain faim/soif (la fièvre creuse). Se cumule **multiplicativement** avec le ralentissement du buff bien-reposé.
+- `Status.Buff.WellRested` — lu par le composant de maladie pour accélérer la rémission.
+
+Voir [Maladies](/docs/unreal-engine/diseases).
 
 ## Voir aussi
 
+- [Maladies](/docs/unreal-engine/diseases)
 - [Attributs GAS](/docs/unreal-engine/gas/attributes)
 - [Inventaire](/docs/unreal-engine/inventory)
 - [HUD](/docs/unreal-engine/hud)

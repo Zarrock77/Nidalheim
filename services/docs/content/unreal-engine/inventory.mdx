@@ -53,6 +53,20 @@ struct FNidalheimInventoryItem
     /** Pour un item de type Weapon : la classe d'arme à équiper. */
     UPROPERTY(...) TSubclassOf<ANidalheimWeaponBase> WeaponClass;
 
+    /** Consommable : restaurations appliquées par UNidalheimSurvivalComponent::Consume(). */
+    UPROPERTY(...) float HungerRestore = 0.f;
+    UPROPERTY(...) float ThirstRestore = 0.f;
+    UPROPERTY(...) float HealthRestore = 0.f;
+    UPROPERTY(...) float StaminaRestore = 0.f;
+
+    /** Consommable : volet maladie, traité par UNidalheimDiseaseComponent::OnConsumedItem(). */
+    UPROPERTY(...) TObjectPtr<UNidalheimDiseaseDataAsset> InflictsDisease = nullptr;
+    UPROPERTY(...) float InfectionChance = 0.f;
+    UPROPERTY(...) FGameplayTagContainer CureTags;
+
+    /** Armure : bonus appliqué à CombatAttributeSet::Armor tant que l'item est équipé. */
+    UPROPERTY(...) float ArmorValue = 0.f;
+
     bool IsEmpty() const { return Quantity <= 0 || Type == ENidalheimItemType::None; }
 
     bool CanStackWith(const FNidalheimInventoryItem& Other) const
@@ -72,9 +86,11 @@ Deux helpers portent toute la sémantique : un slot est vide si sa quantité est
 |---|---|---|---|
 | `None` | 0 | Slot vide (sentinelle de `IsEmpty`) | n/a |
 | `Weapon` | 1 | Arme équipable — `WeaponClass` renseigné | Oui — équipe via le WeaponsManager |
-| `Consumable` | 2 | Consommable de survie (faim/soif/santé) | **Non — `case` vide / TODO** |
+| `Consumable` | 2 | Consommable de survie (faim/soif/santé) + volet maladie | Oui — `Consume()` puis `OnConsumedItem()` |
 | `Resource` | 3 | Ressource (stackable) | Non (tombe dans `default:`) |
 | `Misc` | 4 | Divers | Non (tombe dans `default:`) |
+| `Key` | 5 | Objet de quête / clé | Non (tombe dans `default:`) |
+| `Armor` | 6 | Armure — `ArmorValue` renseigné | Oui — équipe/déséquipe (toggle) via `UNidalheimArmorComponent` |
 
 ## `UNidalheimInventoryComponent`
 
@@ -157,7 +173,28 @@ void UNidalheimHotbarComponent::ActivateSlot(int32 Index)
         break;
     }
     case ENidalheimItemType::Consumable:
-        // TODO (migration consommables) : appliquer l'effet associé.
+    {
+        if (AActor* Owner = GetOwner())
+        {
+            if (UNidalheimSurvivalComponent* Survival = Owner->FindComponentByClass<UNidalheimSurvivalComponent>())
+            {
+                Survival->Consume(Item.HungerRestore, Item.ThirstRestore, Item.HealthRestore, Item.StaminaRestore);
+
+                // Volet maladie du même item (remède puis risque d'infection).
+                if (UNidalheimDiseaseComponent* DiseaseComp = Owner->FindComponentByClass<UNidalheimDiseaseComponent>())
+                {
+                    DiseaseComp->OnConsumedItem(Item);
+                }
+
+                FNidalheimInventoryItem& Slot = Slots[Index];
+                Slot.Quantity = FMath::Max(0, Slot.Quantity - 1);
+                OnHotbarChanged.Broadcast();
+            }
+        }
+        break;
+    }
+    case ENidalheimItemType::Armor:
+        // Équipe/déséquipe (toggle) via UNidalheimArmorComponent.
         break;
     default:
         break;
@@ -165,14 +202,13 @@ void UNidalheimHotbarComponent::ActivateSlot(int32 Index)
 }
 ```
 
-> ⚠️ **`case Consumable:` est vide (TODO non câblé).** Le branchement existe mais
-> son corps se résume au commentaire `// TODO (migration consommables) : appliquer
-> l'effet associé.`. Activer un consommable depuis la hotbar **ne déclenche aucun
-> effet de survie** : la jonction vers `UNidalheimSurvivalComponent`
-> (`Consume()` / `Rest()`) n'est pas faite. Les features survie **F22 (faim),
-> F23 (soif), F24 (santé/consommables)** ne sont donc **pas encore reliées** aux
-> items consommables. Les types `Resource` et `Misc` tombent en `default:` et ne
-> font rien non plus — c'est attendu.
+> ⚠️ **Deux chemins d'usage, à garder alignés.** Un consommable peut être activé
+> depuis la hotbar (`NidalheimHotbarComponent::ActivateSlot`) **ou** depuis
+> l'inventaire (`NidalheimInventoryComponent::UseItemAt`). Les deux font la même
+> séquence — `Consume()`, puis `OnConsumedItem()`, puis décrément du stack — et
+> doivent le rester : un item utilisé depuis l'un ou l'autre doit produire
+> exactement le même effet. Les types `Resource`, `Misc` et `Key` tombent en
+> `default:` et ne font rien — c'est attendu.
 
 ### Sélection (clavier / molette)
 
@@ -315,20 +351,48 @@ Détails fidèles au code :
         |
         v
 8. ActivateSlot(Index) switch (Item.Type) :
-        - Weapon     -> WeaponsManager->EquipWeaponByClass(WeaponClass)  [OK]
-        - Consumable -> TODO vide : AUCUN effet (survie F22-F24 non câblée)
-        - default    -> rien (Resource, Misc)
+        - Weapon     -> WeaponsManager->EquipWeaponByClass(WeaponClass)
+        - Consumable -> Survival->Consume(...) puis Disease->OnConsumedItem(...)
+                        puis décrément du stack
+        - Armor      -> ArmorComponent->EquipArmor(ItemId, ArmorValue)  (toggle)
+        - default    -> rien (Resource, Misc, Key)
 ```
 
-> ⚠️ **Jonction survie manquante.** L'étape 8 pour un `Consumable` est un cul-de-sac :
-> le `case` est vide. Pour livrer F22–F24, il faudra y appeler
-> `UNidalheimSurvivalComponent::Consume()` (et décrémenter la quantité de l'item /
-> retirer le slot). Voir la page survie.
+> ⚠️ **L'ordre remède-puis-risque n'est pas arbitraire.** `OnConsumedItem()`
+> applique d'abord les `CureTags` de l'item, puis seulement après son
+> `InflictsDisease`. Sans cet ordre, une gourde qui soigne **et** qui est
+> elle-même douteuse pourrait annuler son propre effet en se réinfectant dans la
+> foulée — l'immunité posée par la guérison bloque alors la réinfection immédiate.
+
+## Le catalogue — `UNidalheimItemDatabase`
+
+`UGameInstanceSubsystem` qui définit **tous les items en C++** : ni DataTable ni
+data asset. Chaque item est enregistré une fois dans `RegisterDefaults()` ;
+pickups et autres systèmes le résolvent par son `ItemId` via `GetItemDef()` /
+`MakeItem()`. Ajouter un consommable = ajouter un bloc dans `RegisterDefaults()`.
+
+Seuls l'icône et le mesh éventuels restent des assets, chargés au **constructeur**
+par `ConstructorHelpers` (références dures → cook garanti). `RegisterDefaults()`
+n'étant pas un constructeur, tout asset qu'il utilise doit être chargé en amont et
+stocké en membre — c'est le cas de l'asset de maladie des consommables douteux.
+
+Items liés aux maladies :
+
+| `ItemId` | Type | Effet |
+|---|---|---|
+| `RawMeat` | Consumable | faim +18, **infecte à 0.2** (fièvre des marais) |
+| `StagnantWater` | Consumable | soif +25, **infecte à 0.45** |
+| `HealingHerbs` | Consumable | vie +10, `Cure.Herbal` |
+| `Poultice` | Consumable | vie +15, `Cure.Antiseptic` |
+| `Broth` | Consumable | faim +30, soif +20, `Cure.Warmth` |
+| `Ration` | Consumable | faim +80, soif +60, `Cure.Nourishment` |
 
 ## Voir aussi
 
 - [Survie](/docs/unreal-engine/survival) — `UNidalheimSurvivalComponent`, jauges
-  faim/soif/santé, `Consume()` / `Rest()` (la cible du `case Consumable` à câbler).
+  faim/soif/santé, `Consume()` / `Rest()`.
+- [Maladies](/docs/unreal-engine/diseases) — `InflictsDisease`, `InfectionChance`,
+  `CureTags` : le volet maladie d'un consommable.
 - [Armes](/docs/unreal-engine/weapons) — `UNidalheimWeaponsManagerComponent`,
   `EquipWeaponByClass`, déséquipement.
 - [HUD](/docs/unreal-engine/hud) — intégration des widgets inventaire/hotbar dans

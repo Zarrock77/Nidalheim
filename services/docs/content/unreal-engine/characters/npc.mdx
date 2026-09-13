@@ -14,9 +14,11 @@ Système des PNJ pilotés par IA. Deux classes complémentaires :
 ```
 ACharacter (Unreal)
 └── ANidalheimCharacterBase           (GAS shared)
-    └── ANidalheimNPCCharacter        (cerveau, double WebSocket vers api-game)
-        └── ANidalheimInGameNPC       (instance posée en niveau, InteractionSphere)
+    ├── ANidalheimNPCCharacter        (cerveau, double WebSocket vers api-game)
+    └── ANidalheimInGameNPC           (corps posé en niveau, InteractionSphere)
 ```
+
+> ⚠️ **Ce sont des siblings, pas une hiérarchie.** `ANidalheimInGameNPC` n'hérite **pas** de `ANidalheimNPCCharacter` — les deux dérivent séparément de `ANidalheimCharacterBase`. Ils ne sont liés que par un `NpcId` (`FString`) assorti **à la main**, jamais par le C++ ; le routage du chat entre les deux est câblé côté Blueprint. Ce diagramme les a longtemps montrés en parent/enfant, ce qui laissait croire à un lien que le code ne fait pas.
 
 ## Multi-instance — refactor récent
 

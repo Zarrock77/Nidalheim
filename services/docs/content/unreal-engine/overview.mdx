@@ -4,7 +4,7 @@ title: Aperçu
 
 # Client UE5 — Aperçu
 
-Le client jeu Unreal Engine 5.6 (`Nidalheim.uproject`) vit dans un **depot Perforce séparé** du monorepo backend (cf [Workflow Perforce](/docs/unreal-engine/perforce)). Il consomme les services backend documentés dans le reste de cette doc :
+Le client jeu Unreal Engine 5.8 (`Nidalheim.uproject`) vit dans un **depot Perforce séparé** du monorepo backend (cf [Workflow Perforce](/docs/unreal-engine/perforce)). Il consomme les services backend documentés dans le reste de cette doc :
 
 - **`api-auth`** via REST + Device Authorization Grant pour l'auth joueur ([détails](/docs/unreal-engine/auth))
 - **`api-game`** via WebSocket `/text` et `/audio` pour les PNJ pilotés par IA ([voice pipeline](/docs/backend/voice-pipeline)) et la **génération de quêtes contextuelles** ([Quêtes](/docs/unreal-engine/quests))
@@ -38,30 +38,42 @@ Source/Nidalheim/
 │
 ├── AbilitySystem/                   GAS — convention Nidalheim*
 │   ├── NidalheimAbilitySystemComponent
-│   ├── Abilities/                   Dash, Death, Melee{Attack,Combo,Swing}, Shield,
+│   ├── Abilities/                   Dash, Death, Melee{Attack,Combo,Swing},
 │   │                                ShootProjectile, ReactiveStaminaRegen, WeaponGameplayAbility,
 │   │                                EnemyMeleeAttack, GameplayAbility (base)
 │   ├── Attributes/                  Basic, Combat, Survival (3 attribute sets)
 │   └── Talents/                     NidalheimTalentDataAsset + NidalheimTalentTreeComponent
 │
-├── Weapons/                         WeaponBase → Sword/Bow/Staff, Projectile{Base,Arrow},
+├── Weapons/                         WeaponBase → Sword/Bow/Torch, Projectile{Base,Arrow},
 │   │                                WeaponsManagerComponent, NidalheimWeaponTypes.h
 │
 ├── Inventory/                       InventoryComponent, HotbarComponent, ItemPickup,
 │   │                                NidalheimItemTypes.h
 │
 ├── Survival/                        NidalheimSurvivalComponent (faim/soif, debuffs, Consume/Rest)
+│   │                                NidalheimDisease{Component,DataAsset,Types} (maladies)
 │
 ├── AI/                              NidalheimAIController + BTService_CombatUpdate +
 │   │                                BTTask_{ActivateAttackAbility,ClearTarget,FindPatrolPoint}
+│   └── Animals/                     IA animale (pipeline SÉPARÉ) : Wolf/Prey/Bird controllers,
+│                                    WolfPackSubsystem, WolfPackSpawner
 │
-├── Interaction/                     NidalheimDoorSubsystem
+├── Character/Animals/               Faune : Wolf, PackPredator, Prey, DeerStag/Doe, Fox, Pig, Crow
+│
+├── Interaction/                     NidalheimDoorSubsystem, NidalheimSleepPoint,
+│                                    NidalheimSkinnableComponent (depecage), NidalheimInteractable.h
+│
+├── World/                           NidalheimFireSourceComponent + NidalheimFireSubsystem
+│
+├── Settings/                        NidalheimGameUserSettings (source de verite des reglages)
+│
+├── NPC/                             NidalheimNPCRoutineController + NidalheimNPCPointOfInterest
 │
 ├── Core/                            NidalheimGameplayTags (tags natifs)
 │
 ├── System/                          GameInstance, GameMode, MenuGameMode, QuestSubsystem,
 │   │                                SaveSubsystem + SaveGame, + commandlets éditeur
-│   │                                (AddAimSpinePitch, ResampleBlendSpace, RestoreStaffSockets,
+│   │                                (AddAimSpinePitch, ResampleBlendSpace, SetMontageSlot,
 │   │                                SetMontageSlot)
 │
 ├── UI/
@@ -93,7 +105,9 @@ Détails par domaine : [GAS](/docs/unreal-engine/gas), [Armes](/docs/unreal-engi
 
 `PublicIncludePaths` inclut les sous-dossiers pour permettre les `#include "X.h"` sans préfixe de chemin.
 
-> ⚠️ **Include paths morts** : `Nidalheim/Audio`, `Nidalheim/Quest` et `Nidalheim/Quest/Objectives` sont encore listés dans `Build.cs` mais ces dossiers **n'existent pas** (le quest subsystem vit dans `System/`). `Nidalheim/AbilitySystem/Attributes` y figure aussi en double. À nettoyer.
+> ℹ️ Les include paths morts (`Nidalheim/Audio`, `Nidalheim/Quest`, `Nidalheim/Quest/Objectives`, et le doublon `AbilitySystem/Attributes`) signalés par cette page **ont été nettoyés**. `Build.cs` a depuis gagné `NPC`, `DungeonGen`, `PCG`, `Settings` et `World`.
+
+> ⚠️ Le projet a **deux modules C++**, pas un : `Nidalheim` (runtime) et `NidalheimEditor` (editor-only, ~20 commandlets de maintenance d'assets, jamais linké en build game).
 
 ## Configuration runtime
 

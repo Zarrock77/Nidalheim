@@ -16,9 +16,8 @@ Ces abilities couvrent le pilier **Combat (F12–F18)** de la beta Greenlight : 
 | `UNidalheimWeaponGameplayAbility` | `UNidalheimGameplayAbility` | Base abstraite des abilities d'arme | Gating via `RequiredWeaponTag` |
 | `UNidalheimDashAbility` | `UNidalheimGameplayAbility` | Esquive / dash directionnel (F15) | Coût + cooldown via GE `Dash` |
 | `UNidalheimMeleeAttackAbility` | `UNidalheimWeaponGameplayAbility` | Base mêlée (montage + sphère de dégâts) | Consomme `Data.Damage` |
-| `UNidalheimMeleeComboAbility` | `UNidalheimMeleeAttackAbility` | Combo épée (Primary) | Requiert `Weapon.Melee.Sword` |
-| `UNidalheimMeleeSwingAbility` | `UNidalheimMeleeAttackAbility` | Swing épée (Secondary) | Requiert `Weapon.Melee.Sword` |
-| `UNidalheimShieldAbility` | `UNidalheimWeaponGameplayAbility` | Bouclier défensif (bâton) | Requiert `Weapon.Magic.Staff` |
+| `UNidalheimMeleeComboAbility` | `UNidalheimMeleeAttackAbility` | Combo mêlée (Primary) | Requiert `Weapon.Melee` (**parent**) |
+| `UNidalheimMeleeSwingAbility` | `UNidalheimMeleeAttackAbility` | Swing mêlée (Secondary) | Requiert `Weapon.Melee` (**parent**) |
 | `UNidalheimShootProjectileAbility` | `UNidalheimWeaponGameplayAbility` | Tir à l'arc maintenu (F17) | Requiert `Weapon.Ranged.Bow`, consomme `Data.Damage` |
 | `UNidalheimReactiveStaminaRegenAbility` | `UNidalheimGameplayAbility` | Régen stamina passive (serveur) | Auto-activée, hors barre |
 | `UNidalheimDeathAbility` | `UNidalheimGameplayAbility` | Mort + ragdoll (serveur) | Asset tag `GameplayAbility.Death`, pose `State.Dead` |
@@ -140,32 +139,21 @@ Dérive de `UNidalheimMeleeAttackAbility`. Le constructeur fixe seulement le slo
 ```cpp
 // Source/Nidalheim/AbilitySystem/Abilities/NidalheimMeleeComboAbility.cpp
 AbilityInputID = EAbilityInputID::PrimaryAbility;       // clic gauche
-RequiredWeaponTag = NidalheimGameplayTags::Weapon_Melee_Sword;
+RequiredWeaponTag = NidalheimGameplayTags::Weapon_Melee;   // tag PARENT
 // + icône axe-combo + montage AM_Sword_Attack_Combo
 ```
 
 ### `UNidalheimMeleeSwingAbility`
 
-Identique en structure, mais sur le slot `SecondaryAbility` (clic droit) et avec le montage `AM_Sword_Attack_Swing`, icône `axe-swing`. Requiert lui aussi `Weapon.Melee.Sword`.
+Identique en structure, mais sur le slot `SecondaryAbility` (clic droit) et avec le montage `AM_Sword_Attack_Swing`, icône `axe-swing`. Requiert lui aussi `Weapon.Melee`.
+
+> ⚠️ **Le gating est sur le tag PARENT `Weapon.Melee`, pas sur `Weapon.Melee.Sword`.** `MatchesTag()` étant hiérarchique, ces abilities s'activent pour **toute** arme de mêlée — la torche comprise. C'est un choix de gameplay : une arme de mêlée est une arme de mêlée. Ne pas resserrer sur `.Sword` sans mesurer ce qu'on retire à la torche.
 
 ## 4. Défense — Shield
 
-### `UNidalheimShieldAbility`
-
-Dérive de `UNidalheimWeaponGameplayAbility`. Slot `DefensiveAbility` (R), requiert un **bâton** équipé (`Weapon.Magic.Staff`). Le constructeur charge l'icône `aura` et `ShieldEffect = GE_GiveShield`.
-
-```cpp
-// Source/Nidalheim/AbilitySystem/Abilities/NidalheimShieldAbility.cpp
-if (!CommitAbility(Handle, ActorInfo, ActivationInfo)) { EndAbility(...true, true); return; }
-if (ShieldEffect)
-{
-    ApplyGameplayEffectToOwner(Handle, ActorInfo, ActivationInfo,
-        ShieldEffect->GetDefaultObject<UGameplayEffect>(), GetAbilityLevel());
-}
-EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
-```
-
-`ActivateAbility` applique simplement le GE de bouclier au porteur puis termine immédiatement.
+> ⚠️ **`UNidalheimShieldAbility` n'existe pas.** Cette section a longtemps décrit une classe (`AbilitySystem/Abilities/NidalheimShieldAbility.cpp`, gatée sur `Weapon.Magic.Staff`) dont **aucun fichier n'est présent dans le dépôt** — pas plus que le bâton ou son tag. Le code cité était fictif.
+>
+> L'attribut `Shield` **existe** bien dans `UNidalheimBasicAttributeSet` et absorbe les dégâts, et les tags `Status.Buff.Shield` / `GameplayCue.ShieldUp` / `GameplayCue.ShieldDown` sont déclarés nativement — mais **aucune ability C++ ne les pose**. Si un bouclier est activable en jeu, il vient d'un Blueprint, pas d'ici.
 
 ## 5. Distance — Tir à l'arc (F17)
 
@@ -238,7 +226,9 @@ L'application de `GE_Death` pose le tag `State.Dead`, ce qui déclenche `HandleD
 
 Dérive de `UNidalheimGameplayAbility` (pas de `Weapon*` : l'ennemi n'a pas de loadout joueur). **Serveur uniquement**, `InstancedPerActor`. Activée par le Behavior Tree (`BTTask_ActivateAttackAbility`). Le constructeur charge `DamageEffect = GE_Damage_Instant` et le montage `AM_Sword_Attack_Swing`.
 
-Propriétés `EditDefaultsOnly` : `AttackRange = 150.f`, `AttackRadius = 120.f`, `DamageEffect`, `Damage = 15.f`, `AttackMontage`.
+Propriétés `EditDefaultsOnly` : `AttackRange = 150.f`, `AttackRadius = 120.f`, `DamageEffect`, `Damage = 15.f`, `AttackMontage`, plus le volet contagion : `TransmittedDisease` (`UNidalheimDiseaseDataAsset*`, nul par défaut) et `TransmissionChance = 0.f`.
+
+La contagion vit sur l'**ability**, pas sur la créature : une même espèce peut avoir une attaque saine et une attaque infectieuse, et régler la transmission revient à régler l'asset `GA_*`. L'infection est tentée **dans la boucle sur les cibles touchées**, jamais au déclenchement de l'attaque — une morsure esquivée n'infecte pas. Voir [Maladies](/docs/unreal-engine/diseases).
 
 ```cpp
 // Source/Nidalheim/AbilitySystem/Abilities/NidalheimEnemyMeleeAttackAbility.cpp

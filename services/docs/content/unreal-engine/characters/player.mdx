@@ -11,74 +11,62 @@ title: PlayerCharacter
 ```
 ACharacter (Unreal)
 └── ANidalheimCharacterBase           (GAS : ASC + Attributes + Abilities)
-    └── ANidalheimPlayerCharacter     (config capsule + character movement)
+    └── ANidalheimPlayerCharacter     (caméra + Enhanced Input + ~10 composants de gameplay)
 ```
 
 ## Responsabilités du C++
 
-> ⚠️ **Refactor récent** : tout le binding d'input + camera + spring arm a été retiré du C++. Le character C++ ne contient plus que la config capsule + character movement. Tout le reste (camera, spring arm, input handling) est en Blueprint.
+> ⚠️ **Cette page a longtemps affirmé l'inverse.** Elle décrivait un « refactor » ayant sorti caméra, spring arm et input du C++ vers `BP_PlayerCharacter`. C'est faux sur les deux points : **tout est en C++**, et **`BP_PlayerCharacter` n'existe pas** — `Content/Nidalheim/Characters/Player/` ne contient que des meshes, animations et matériaux.
+
+`ANidalheimPlayerCharacter` est un pion **entièrement C++**. Son constructeur règle la capsule et le
+mouvement, puis crée la caméra et une dizaine de composants de gameplay :
 
 ```cpp
 // Source/Nidalheim/Character/NidalheimPlayerCharacter.cpp
-ANidalheimPlayerCharacter::ANidalheimPlayerCharacter()
-{
-    GetCapsuleComponent()->InitCapsuleSize(42.f, 96.0f);
+GetCapsuleComponent()->InitCapsuleSize(42.f, 96.0f);
 
-    GetCharacterMovement()->bOrientRotationToMovement = true;
-    GetCharacterMovement()->RotationRate = FRotator(0.0f, 500.0f, 0.0f);
-    GetCharacterMovement()->JumpZVelocity = 500.f;
-    GetCharacterMovement()->AirControl = 0.35f;
-    GetCharacterMovement()->MaxWalkSpeed = 500.f;
-    GetCharacterMovement()->MinAnalogWalkSpeed = 20.f;
-    GetCharacterMovement()->BrakingDecelerationWalking = 2000.f;
-    GetCharacterMovement()->BrakingDecelerationFalling = 1500.0f;
-}
+GetCharacterMovement()->bOrientRotationToMovement = true;
+GetCharacterMovement()->RotationRate = FRotator(0.0f, 500.0f, 0.0f);
+GetCharacterMovement()->JumpZVelocity = 500.f;
+GetCharacterMovement()->AirControl = 0.35f;
+GetCharacterMovement()->MaxWalkSpeed = 500.f;
+
+CameraBoom     = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
+FollowCamera   = CreateDefaultSubobject<UCameraComponent>(TEXT("FollowCamera"));
+
+WeaponsManager = CreateDefaultSubobject<UNidalheimWeaponsManagerComponent>(TEXT("WeaponsManager"));
+Inventory      = CreateDefaultSubobject<UNidalheimInventoryComponent>(TEXT("Inventory"));
+Hotbar         = CreateDefaultSubobject<UNidalheimHotbarComponent>(TEXT("Hotbar"));
+TalentTree     = CreateDefaultSubobject<UNidalheimTalentTreeComponent>(TEXT("TalentTree"));
+Experience     = CreateDefaultSubobject<UNidalheimExperienceComponent>(TEXT("Experience"));
+Armor          = CreateDefaultSubobject<UNidalheimArmorComponent>(TEXT("Armor"));
+Survival       = CreateDefaultSubobject<UNidalheimSurvivalComponent>(TEXT("Survival"));
+Disease        = CreateDefaultSubobject<UNidalheimDiseaseComponent>(TEXT("Disease"));
+QuiverMesh     = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("QuiverMesh"));
+InteractionSphere = CreateDefaultSubobject<USphereComponent>(TEXT("InteractionSphere"));
 ```
 
-C'est tout. Tout le reste est en Blueprint.
+## Input — Enhanced Input, en C++
 
-## Input — full Blueprint
+Le pion déclare ses `UInputAction` en `UPROPERTY(EditDefaultsOnly, Category = "Input")` (une quinzaine :
+déplacement, caméra, saut, attaques, esquive, armes 1/2/3, interaction, talents…), les lie dans
+`SetupPlayerInputComponent()`, et les traite dans ses propres handlers (`Input_Move`, `Input_Look`,
+`Input_Interact`, `Input_AbilityPressed`…).
 
-### Qui fait quoi
+Trois `UInputMappingContext` cohabitent en permanence sur le pion — `IMC_Default` (clavier/souris),
+`IMC_MouseLook`, `IMC_Gamepad` — pendant qu'`IMC_UI` vit sur le **PlayerController** en priorité 10.
+Cette séparation n'est pas cosmétique : les touches d'interface doivent répondre **même quand le pion
+vient de mourir**, or le pion retire ses propres contextes à son `EndPlay`.
 
-| Composant | Responsabilité |
-|---|---|
-| `ANidalheimPlayerController` (C++) | `AddMappingContext` (IMC_Default) via `UEnhancedInputLocalPlayerSubsystem` au début du jeu |
-| `ANidalheimPlayerCharacter` (C++) | Capsule + CharacterMovement only |
-| `BP_PlayerCharacter` (BP) | Camera, spring arm, Enhanced Input Action events → `Add Movement Input` / `Add Controller Yaw Input` / `Jump` |
+`SetGameplayInputEnabled(bool)` suspend les contextes de **jeu** quand un menu s'ouvre, sans toucher à
+`IMC_UI` — sinon la touche qui a ouvert le menu ne pourrait plus le refermer.
 
-### Pourquoi tout en BP ?
+## Caméra
 
-- **Itération rapide** sans recompiler (sensibilité souris, courbes de mouvement)
-- **Branchement direct** d'effets (sons de pas, anim triggers, screen shake) sans passer par le C++
-- La logique input est triviale (`AddMovementInput` × 2, `AddControllerYawInput`, `Jump`) — pas de gain à la garder en C++
-
-### Câblage type dans `BP_PlayerCharacter`
-
-```
-[Enhanced Input Action IA_Move] (Action Value Vector2D)
-  ├─ Get Control Rotation → Break Rotator → Make Rotator(Yaw) → Get Forward Vector
-  │     × Action Value.Y → Add Movement Input
-  └─ Get Control Rotation → Break Rotator → Make Rotator(Yaw) → Get Right Vector
-        × Action Value.X → Add Movement Input
-
-[Enhanced Input Action IA_Look] / [IA_MouseLook] (Action Value Vector2D)
-  ├─ Action Value.X → Add Controller Yaw Input
-  └─ Action Value.Y → Add Controller Pitch Input
-
-[Enhanced Input Action IA_Jump]
-  ├─ Started   → Jump
-  └─ Completed → Stop Jumping
-```
-
-## Camera — full Blueprint
-
-Le `BP_PlayerCharacter` ajoute :
-- Un `SpringArmComponent` (camera boom) attaché au mesh ou au capsule
-- Une `CameraComponent` attachée au socket du spring arm
-- Configuration (target arm length, lag, rotation) directement en éditeur
-
-Pas de C++ pour ça — itère sur la sensation caméra sans recompile.
+`CameraBoom` (`USpringArmComponent`) et `FollowCamera` (`UCameraComponent`) sont créés en C++. La
+caméra interpole vers les réglages de l'arme équipée (`FieldOfView` + `CameraOffset`) sur
+`CameraLerpDuration = 0.3 s` via `HandleWeaponChanged` / `StartCameraLerp`, et `SetAiming(bool)` la
+bascule en épaule droite pour la visée à l'arc.
 
 ## GAS — Gameplay Ability System
 
@@ -86,7 +74,7 @@ Le character hérite de `ANidalheimCharacterBase` qui intègre la stack GAS, **e
 
 ### Composants
 
-La classe de base crée l'ASC + **deux** attribute sets (`Basic`, `Combat`). Le **PlayerCharacter** ajoute en plus le set `Survival` et le composant de survie :
+La classe de base crée l'ASC, **deux** attribute sets (`Basic`, `Combat`) et un `UNidalheimLevelComponent` (qui **ré-écrit les attributs au `BeginPlay`** selon le niveau). Le **PlayerCharacter** ajoute le set `Survival` et les composants de survie et de maladie :
 
 ```cpp
 // ANidalheimCharacterBase (base)
@@ -108,9 +96,14 @@ TObjectPtr<UNidalheimSurvivalAttributeSet> SurvivalAttributeSet;
 
 UPROPERTY(VisibleAnywhere)
 TObjectPtr<UNidalheimSurvivalComponent> Survival;
+
+UPROPERTY(VisibleAnywhere)
+TObjectPtr<UNidalheimDiseaseComponent> Disease;
 ```
 
 > ⚠️ Il y a **trois** attribute sets (`Basic`, `Combat`, `Survival`), et non plus un seul `UNidalheimAttributeSet`. Voir [Attribute Sets](/docs/unreal-engine/gas/attributes) et [Système de survie](/docs/unreal-engine/survival).
+
+> ⚠️ **Il n'existe aucun `BP_Player`.** `ANidalheimPlayerCharacter` est instancié directement en C++ — `Content/Nidalheim/Characters/Player/` ne contient que des meshes, animations et matériaux. Conséquence pratique : **tout réglage par défaut d'un composant du joueur doit vivre dans le code**, il n'y a pas de Blueprint où le poser. C'est pourquoi `UNidalheimDiseaseComponent` charge ses assets de maladie environnementale via `ConstructorHelpers` plutôt que de les attendre d'un éditeur. Voir [Maladies](/docs/unreal-engine/diseases).
 
 ### Lifecycle
 
@@ -125,7 +118,7 @@ OnRep_PlayerState()                   (client)
 
 1. Sous-classer `UNidalheimGameplayAbility` dans `Source/Nidalheim/AbilitySystem/Abilities/`
 2. Override `ActivateAbility` (et éventuellement `CanActivateAbility`, `EndAbility`)
-3. L'ajouter aux `StartingAbilities` du `BP_PlayerCharacter` (Class Defaults > Abilities)
+3. L'ajouter aux `StartingAbilities` de `ANidalheimCharacterBase` — en C++, puisqu'il n'y a pas de Blueprint joueur
 
 Voir le catalogue complet : [Gameplay Abilities](/docs/unreal-engine/gas/abilities).
 

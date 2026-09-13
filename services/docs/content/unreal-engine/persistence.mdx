@@ -180,10 +180,11 @@ La classe du widget (`MenuWidgetClass`) est exposée `EditDefaultsOnly` et vaut 
 ## Limites & avance de phase
 
 - **Hors scope beta** : ce système de sauvegarde n'est pas une feature Greenlight validée — il existe probablement pour le support du menu et reste partiel.
-- **Couverture partielle** : seuls position/rotation du pawn + état des talents sont persistés. Inventaire, hotbar, jauges de survie (faim/soif/santé), état des quêtes et progression GAS ne sont **pas** sauvegardés.
+- **Couverture partielle** : position/rotation du pawn, état des talents, **niveau et expérience** (`PlayerLevel`, `PlayerExperience`) sont persistés. Jauges de survie, maladies en cours et état des quêtes ne le sont **pas**.
+- **L'inventaire a sa propre sauvegarde**, séparée de `UNidalheimSaveGame` : `UNidalheimInventorySave` écrit son propre slot, avec une baseline `GameInitial/NidalheimInventory.sav` déclarée en `RuntimeDependencies` dans le `Build.cs`. Dire « l'inventaire n'est pas sauvegardé » est faux — il l'est, ailleurs.
 - **Talents niveau 1 au rechargement** : conséquence directe du fait que seuls les noms sont stockés (quirk d'origine conservé).
 - **Index utilisateur fixe `0`** : tous les appels passent par l'index `0` (`UGameplayStatics::*GameToSlot(..., 0)`) — pas de multi-profil.
-- **Pas de déclencheur automatique** : aucune sauvegarde périodique ni à un checkpoint ; l'appel est manuel.
+- **Il existe un déclencheur automatique** : `ANidalheimSleepPoint` appelle `SaveToSlot(AutoSaveSlotName)` au réveil, et `AutoSaveSlotName` vaut `"Slot1"` **par défaut** — l'auto-save est donc active sans configuration dès qu'un point de sommeil est posé. Cette page affirmait l'inverse. Il n'y a en revanche ni sauvegarde périodique ni checkpoint.
 
 ## Voir aussi
 
