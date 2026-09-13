@@ -7,6 +7,7 @@ export default {
   weapons: "Armes & projectiles",
   inventory: "Inventaire & hotbar",
   survival: "Système de survie",
+  diseases: "Maladies",
   talents: "Arbre de talents",
   "ai-enemy": "IA ennemie & Behavior Tree",
   quests: "Donjon & missions",

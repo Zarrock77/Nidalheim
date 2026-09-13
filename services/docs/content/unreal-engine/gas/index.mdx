@@ -302,10 +302,12 @@ Tous les tags du projet sont déclarés nativement en C++ (`UE_DECLARE_GAMEPLAY_
 
 | Catégorie | Constante C++ | Chaîne du tag |
 |---|---|---|
+| Armes | `Weapon_Melee` | `Weapon.Melee` (parent — gate toutes les armes de mêlée) |
 | Armes | `Weapon_Melee_Sword` | `Weapon.Melee.Sword` |
+| Armes | `Weapon_Melee_Torch` | `Weapon.Melee.Torch` |
 | Armes | `Weapon_Ranged_Bow` | `Weapon.Ranged.Bow` |
-| Armes | `Weapon_Magic_Staff` | `Weapon.Magic.Staff` |
 | Événements GAS | `Event_ActivateAbility_EquipWeapon` | `Event.ActivateAbility.EquipWeapon` |
+| Événements GAS | `Event_Input_Primary` | `Event.Input.Primary` |
 | État / activation | `GameplayAbility_Active` | `GameplayAbility.Active` |
 | État / activation | `GameplayAbility_HitReaction` | `GameplayAbility.HitReaction` |
 | État / activation | `GameplayAbility_Death` | `GameplayAbility.Death` |
@@ -318,6 +320,24 @@ Tous les tags du projet sont déclarés nativement en C++ (`UE_DECLARE_GAMEPLAY_
 | Survie (F19-F24) | `Status_Debuff_Starving` | `Status.Debuff.Starving` |
 | Survie (F19-F24) | `Status_Debuff_Dehydrated` | `Status.Debuff.Dehydrated` |
 | Survie (F19-F24) | `Status_Debuff_Exhausted` | `Status.Debuff.Exhausted` |
+| Survie (F19-F24) | `Status_Buff_WellRested` | `Status.Buff.WellRested` |
+| [Maladies](/docs/unreal-engine/diseases) | `Status_Disease` | `Status.Disease` (parent — gate toutes les maladies) |
+| Maladies | `Status_Disease_SwampFever` | `Status.Disease.SwampFever` |
+| Maladies | `Status_Disease_Infection` | `Status.Disease.Infection` |
+| Maladies | `Status_Disease_Chill` | `Status.Disease.Chill` |
+| Maladies | `Status_Disease_Weakness` | `Status.Disease.Weakness` |
+| Maladies — sévérité | `Status_Disease_Stage_Mild` | `Status.Disease.Stage.Mild` |
+| Maladies — sévérité | `Status_Disease_Stage_Severe` | `Status.Disease.Stage.Severe` |
+| Maladies — sévérité | `Status_Disease_Stage_Critical` | `Status.Disease.Stage.Critical` |
+| Remèdes | `Cure_Herbal` | `Cure.Herbal` |
+| Remèdes | `Cure_Antiseptic` | `Cure.Antiseptic` |
+| Remèdes | `Cure_Warmth` | `Cure.Warmth` |
+| Remèdes | `Cure_Nourishment` | `Cure.Nourishment` |
+| Remèdes | `Cure_Ritual` | `Cure.Ritual` (soin du PNJ guérisseur) |
+| Maladies — cues | `GameplayCue_Disease_Onset` | `GameplayCue.Disease.Onset` |
+| Maladies — cues | `GameplayCue_Disease_Worsen` | `GameplayCue.Disease.Worsen` |
+
+Les tags de **sévérité** sont transverses aux maladies : ils permettent de réagir à « le joueur est gravement malade » sans connaître la maladie en cours.
 
 ```cpp
 // Source/Nidalheim/Core/NidalheimGameplayTags.cpp

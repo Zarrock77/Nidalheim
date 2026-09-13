@@ -108,9 +108,14 @@ TObjectPtr<UNidalheimSurvivalAttributeSet> SurvivalAttributeSet;
 
 UPROPERTY(VisibleAnywhere)
 TObjectPtr<UNidalheimSurvivalComponent> Survival;
+
+UPROPERTY(VisibleAnywhere)
+TObjectPtr<UNidalheimDiseaseComponent> Disease;
 ```
 
 > ⚠️ Il y a **trois** attribute sets (`Basic`, `Combat`, `Survival`), et non plus un seul `UNidalheimAttributeSet`. Voir [Attribute Sets](/docs/unreal-engine/gas/attributes) et [Système de survie](/docs/unreal-engine/survival).
+
+> ⚠️ **Il n'existe aucun `BP_Player`.** `ANidalheimPlayerCharacter` est instancié directement en C++ — `Content/Nidalheim/Characters/Player/` ne contient que des meshes, animations et matériaux. Conséquence pratique : **tout réglage par défaut d'un composant du joueur doit vivre dans le code**, il n'y a pas de Blueprint où le poser. C'est pourquoi `UNidalheimDiseaseComponent` charge ses assets de maladie environnementale via `ConstructorHelpers` plutôt que de les attendre d'un éditeur. Voir [Maladies](/docs/unreal-engine/diseases).
 
 ### Lifecycle
 
