@@ -38,10 +38,11 @@ UFUNCTION(BlueprintCallable, Category = "Chat")
 void StartAudioCapture();
 
 UFUNCTION(BlueprintCallable, Category = "Chat")
-void StopAudioCapture();
+void StopAndCommitAudioCapture();   // une seule methode : arrete ET commit
 
 UFUNCTION(BlueprintCallable, Category = "Chat")
-void CommitAudioBuffer();
+void OpenChatForTyping();
+void RequestClearHistory();
 ```
 
 ## Flow proximity chat
@@ -67,17 +68,17 @@ PlayerController (touche P)
             → capture miniaudio (device WASAPI)
 
 (joueur relâche P)
-  → UNidalheimChatSubsystem::CommitAudioBuffer
+  → UNidalheimChatSubsystem::StopAndCommitAudioCapture
        → ANidalheimNPCCharacter::CommitAudioBuffer
             → WebSocket /audio reçoit le COMMIT, finalise l'utterance Deepgram
 ```
 
 ## Setup au démarrage
 
-> ⚠️ **Refactor récent** : la dépendance à `UNidalheimAuthSubsystem` (binding `OnAuthStateChanged`) a été supprimée. Le chat est setup unconditionellement au début du jeu — c'est le `NPCCharacter` lui-même qui gère son auth via `EnsureFreshAccessToken` au moment d'ouvrir les sockets.
+> ⚠️ **La dépendance à `UNidalheimAuthSubsystem` n'a PAS été supprimée** — cette page l'a longtemps affirmé. `NidalheimChatSubsystem.cpp` binde toujours `Auth->OnAuthStateChanged.AddDynamic(...)` et porte le handler correspondant. Le `NPCCharacter` gère en plus son propre rafraîchissement via `EnsureFreshAccessToken` à l'ouverture des sockets, mais les deux coexistent.
 
 ```cpp
-// Source/Nidalheim/UI/NidalheimChatSubsystem.cpp
+// Source/Nidalheim/UI/Chat/NidalheimChatSubsystem.cpp
 void UNidalheimChatSubsystem::OnWorldBeginPlay()
 {
     if (ULocalPlayer* LP = GetLocalPlayer())

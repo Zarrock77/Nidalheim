@@ -56,7 +56,7 @@ Une horloge (`HH:MM`) s'affiche automatiquement en haut du HUD, aucune configura
 ### Étapes
 
 1. Sur chaque `ANidalheimEnemyCharacter` (ou son Blueprint), régler `XP Reward` (**Enemy|Rewards**) — XP donnée au joueur à sa mort. Déjà présent avant ce changelist, juste jamais utilisé jusqu'ici.
-2. Le joueur monte de niveau automatiquement (courbe croissante configurable sur `UNidalheimExperienceComponent` : `Base XP To Level 2`, `XP Curve Growth`, `Max Level`, `Talent Points Per Level`).
+2. Le joueur monte de niveau automatiquement (courbe croissante configurable sur `UNidalheimExperienceComponent` : `Base XP To Level 2`, `XP Curve Growth`, `Talent Points Per Level` (⚠️ `Max Level` vit sur `UNidalheimLevelComponent`, pas ici)).
 
 Chaque niveau accorde des points de talent, utilisables normalement dans l'arbre de talents (touche T).
 

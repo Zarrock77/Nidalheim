@@ -10,11 +10,13 @@ Le système d'armes vit dans `Source/Nidalheim/Weapons/`. Une arme est un `AActo
 
 | Arme | Classe | Tag d'identité | Ability associée | Projectile |
 |---|---|---|---|---|
-| Épée | `ANidalheimWeaponSword` | `Weapon.Melee.Sword` | abilities de mêlée (`UNidalheimMeleeAttackAbility` & co., gated `Weapon.Melee.Sword`) | aucun |
+| Épée | `ANidalheimWeaponSword` | `Weapon.Melee.Sword` | abilities de mêlée, gated sur le tag **parent** `Weapon.Melee` | aucun |
 | Arc | `ANidalheimWeaponBow` | `Weapon.Ranged.Bow` | `UNidalheimShootProjectileAbility` | `ANidalheimProjectileArrow` (configurable) |
-| Bâton | `ANidalheimWeaponStaff` | `Weapon.Magic.Staff` | — (aucune ability de tir dédiée en C++) | — |
+| Torche | `ANidalheimWeaponTorch` | `Weapon.Melee.Torch` | mêmes abilities de mêlée (via le tag parent) | aucun |
 
-> ⚠️ **Le bâton ne tire rien aujourd'hui.** Seul l'arc instancie un projectile. `ANidalheimWeaponStaff` est une sous-classe data (mesh + sockets + tag `Weapon.Magic.Staff` + réglages caméra identiques à l'arc) ; aucune `UNidalheimShootProjectileAbility` (ni autre classe de projectile) ne référence le staff dans le code. La projectile/ability « magie » reste à câbler.
+> ⚠️ **La torche déclenche les attaques de mêlée.** Le gating se fait sur `Weapon.Melee`, pas sur `Weapon.Melee.Sword` : `MatchesTag()` étant hiérarchique, toute arme de mêlée active les mêmes abilities. Frapper à la torche est donc voulu, pas un bug.
+
+> ⚠️ **Il n'y a pas de bâton.** `ANidalheimWeaponStaff` et le tag `Weapon.Magic.Staff` ont longtemps été documentés ici : ni l'un ni l'autre n'existe dans le code. Rien à réparer — il n'y a rien.
 
 ## Hiérarchie des armes
 
@@ -23,7 +25,7 @@ AActor (Unreal)
 └── ANidalheimWeaponBase            (Abstract — mesh, SpawnPoint, Config, WeaponIdentityTag)
     ├── ANidalheimWeaponSword       (Weapon.Melee.Sword)
     ├── ANidalheimWeaponBow         (Weapon.Ranged.Bow — PoseableMesh corde + flèche encochée)
-    └── ANidalheimWeaponStaff       (Weapon.Magic.Staff)
+    └── ANidalheimWeaponTorch       (Weapon.Melee.Torch — flamme + source de feu pour le monde)
 ```
 
 `ANidalheimWeaponBase` est `UCLASS(Abstract)` : on n'instancie jamais la base, seulement les trois sous-classes concrètes. Chaque sous-classe règle nativement (dans son constructeur) son mesh, ses sockets, son `WeaponIdentityTag` et sa `Config` via `ConstructorHelpers::FObjectFinder` / `FClassFinder`.
@@ -69,14 +71,23 @@ struct FNidalheimWeaponConfig
 };
 ```
 
-Le seul « enum/struct » du module est ce struct ; il n'y a pas d'enum de type d'arme — l'identité passe par le `FGameplayTag` (`Weapon.Melee.Sword`, `Weapon.Ranged.Bow`, `Weapon.Magic.Staff`, définis dans `Core/NidalheimGameplayTags`).
+Le seul « enum/struct » du module est ce struct ; il n'y a pas d'enum de type d'arme — l'identité passe par le `FGameplayTag` (`Weapon.Melee` et ses enfants `Weapon.Melee.Sword` / `Weapon.Melee.Torch`, `Weapon.Ranged.Bow`, définis dans `Core/NidalheimGameplayTags`). C'est sur le **parent** `Weapon.Melee` que les abilities de mêlée gatent.
 
 ### Composants de `ANidalheimWeaponBase`
 
 - `WeaponMesh` (`UStaticMeshComponent`) — racine de l'acteur, sans collision (`NoCollision` / `ECR_Ignore`).
 - `SpawnPoint` (`USceneComponent`) — origine des tirs, position relative réglée par la sous-classe (pour l'arc, `FVector::ZeroVector` car le pivot de `SM_Bow` est au centre). Exposé via `GetSpawnPointLocation()`.
 
-L'arc ajoute deux composants supplémentaires : un `NockedArrow` (`UStaticMeshComponent`, `SM_Arrow` masqué hors visée) et un `PoseableBow` (`UPoseableMeshComponent`, le `SK_Bow` riggé dont l'os `string_nock` est posé sur la main chaque frame pour plier la corde). L'arc tick (suivi de corde géométrique) ; épée et bâton non.
+L'arc ajoute deux composants supplémentaires : un `NockedArrow` (`UStaticMeshComponent`, `SM_Arrow` masqué hors visée) et un `PoseableBow` (`UPoseableMeshComponent`, le `SK_Bow` riggé dont l'os `string_nock` est posé sur la main chaque frame pour plier la corde). L'arc tick (suivi de corde géométrique) ; épée et torche non.
+
+### La torche éclaire le monde, et le monde l'écoute
+
+`ANidalheimWeaponTorch` porte deux composants qui la distinguent d'une simple arme de mêlée :
+
+- `UNidalheimTorchFlameComponent` — synchronise la flamme selon que la torche est en main ou rangée dans le dos ;
+- **`UNidalheimFireSourceComponent`** — l'inscrit au `UNidalheimFireSubsystem`, l'annuaire des feux allumés du niveau (`FearRadius` 550 par défaut).
+
+C'est ce second composant qui fait de la torche un objet de gameplay et pas seulement une lumière : l'IA du loup interroge le subsystem, contourne les feux, n'y poursuit pas sa proie, et panique au-delà d'un seuil d'intensité. Voir [IA ennemie & animale](/docs/unreal-engine/ai-enemy).
 
 ## Réplication des armes
 

@@ -165,8 +165,14 @@ void UNidalheimBasicAttributeSet::PreAttributeChange(const FGameplayAttribute& A
 
 ### Pipeline de dégâts (`PostGameplayEffectExecute`)
 
-Le meta-attribute `Damage` est consommé ici : il est lu, remis à `0`, puis absorbé
-d'abord par le `Shield`, le reliquat retombant sur `Health`. Si l'effet porte le tag
+Le meta-attribute `Damage` est consommé ici : il est lu, remis à `0`, **mitigé par
+l'armure**, puis absorbé par le `Shield`, le reliquat retombant sur `Health`.
+
+> ⚠️ **L'armure s'applique AVANT le bouclier.** `NidalheimBasicAttributeSet.cpp` appelle
+> `TotalDamage = Combat->ApplyArmorMitigation(TotalDamage);` entre la lecture de `Damage` et
+> l'absorption par le `Shield`. Cette page a longtemps décrit un pipeline où les dégâts bruts
+> frappaient directement le bouclier — de quoi rendre incompréhensible tout calcul de dégâts
+> observé en jeu. Si l'effet porte le tag
 `Effects.HitReaction` avec une magnitude non nulle, l'ability `GameplayAbility.HitReaction`
 est déclenchée.
 
@@ -252,7 +258,16 @@ void UNidalheimCombatAttributeSet::GetLifetimeReplicatedProps(TArray<FLifetimePr
 
 `Armor` et `Strength` sont bornés entre `0` et leur Max dans `PreAttributeChange`. Le
 `PostGameplayEffectExecute` ne fait que re-clamper en réécrivant la valeur courante
-(`SetArmor(GetArmor())` / `SetStrength(GetStrength())`), sans logique de dégâts.
+(`SetArmor(GetArmor())` / `SetStrength(GetStrength())`).
+
+Mais le set Combat **porte bien de la logique de dégâts**, simplement appelée depuis le set
+Basic : `ApplyArmorMitigation(float)` (courbe `ArmorForHalfMitigation` + plafond de mitigation)
+et son pendant offensif basé sur `Strength`.
+
+> ⚠️ **Les valeurs d'init du constructeur ne sont pas celles du jeu.** `UNidalheimLevelComponent`
+> **ré-écrit** les attributs au `BeginPlay` selon le niveau du personnage (`MaxHealthPerLevel`,
+> `MaxStaminaPerLevel`, `StrengthPerLevel`, `ArmorPerLevel`). Une barre de vie à 140 alors que le
+> constructeur pose `100` n'est pas un bug.
 
 ```cpp
 // Source/Nidalheim/AbilitySystem/Attributes/NidalheimCombatAttributeSet.cpp

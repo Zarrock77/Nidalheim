@@ -210,14 +210,14 @@ int32 UNidalheimTalentTreeComponent::GetRequiredPoints(const UNidalheimTalentDat
 ## Les widgets UI
 
 ```
-UNidalheimTalentTreeWidget   (menu : 3 grilles Staff / Common / Axe + compteur de points)
+UNidalheimTalentTreeWidget   (menu : 2 grilles Common / Axe + compteur de points)
    └── UNidalheimTalentWidget        (nœud 130x130 : icône, badge de niveau, voile, barre de maintien)
          └── UNidalheimTalentDescriptionWidget  (tooltip au survol/focus : titre, descriptions, points requis)
 ```
 
 ### Le menu — `UNidalheimTalentTreeWidget`
 
-Construit son visuel en C++ (`RebuildWidget` → `BuildLayout`) : trois colonnes de talents (Staff / Common / Axe), une bande de preview du personnage à droite, et un compteur « Talent Points Available: N » en bas. Au `NativeConstruct` il retrouve le composant sur le pawn (`FindComponentByClass`), s'abonne à `OnPointsChanged`, câble les nœuds (`WireTalents`) puis se replie (`Collapsed`).
+Construit son visuel en C++ (`RebuildWidget` → `BuildLayout`) : deux colonnes de talents (Common / Axe), une bande de preview du personnage à droite, et un compteur « Talent Points Available: N » en bas. Au `NativeConstruct` il retrouve le composant sur le pawn (`FindComponentByClass`), s'abonne à `OnPointsChanged`, câble les nœuds (`WireTalents`) puis se replie (`Collapsed`).
 
 ```cpp
 // Source/Nidalheim/UI/Talents/NidalheimTalentTreeWidget.cpp
@@ -241,9 +241,9 @@ void UNidalheimTalentTreeWidget::NativeConstruct()
 
 `WireTalents` assigne chaque nœud à son talent par nom (`UNidalheimGameInstance::FindTalent`) puis appelle `SetTalentInfo`. `Show()` / `Hide()` jouent une anim de slide (translation `-1280 → 0` + fondu sur 0.25 s) et spawnent/détruisent un rig caméra `ANidalheimCharacterPreview` attaché au mesh du joueur (blend caméra). `ToggleMenu` / `NativeOnKeyDown` ouvrent/ferment via la touche `IA_ToggleTalentTree`.
 
-Sur `OnPointsChanged`, `HandlePointsChanged` rafraîchit le compteur puis chaque nœud des grilles Staff → Common → Axe (`UpdateGridTalents` → `Node->Refresh()`).
+Sur `OnPointsChanged`, `HandlePointsChanged` rafraîchit le compteur puis chaque nœud des grilles Common → Axe (`UpdateGridTalents` → `Node->Refresh()`).
 
-> ⚠️ **Contenu Staff non terminé (fidèle à l'original).** Les 6 nœuds Staff (`FireProjectile`, `LightningStrike`, `ShieldBubble`, `Burn`, `Freeze`, `IceProjectile`) **et** `MaxHealthNode` retombent tous sur le talent `Max Health` : dans le BP d'origine ces nœuds n'avaient pas d'override `TalentDA` et héritaient du défaut. Les talents réellement câblés sont `Dash`, `Max Stamina`, `Max Health`, `Stamina Regen`, `Sword Combo`, `Sword Swing`, `Fill Shields`.
+> ⚠️ **La colonne Staff a été retirée.** Cette page décrivait une troisième grille et six nœuds (`FireProjectile`, `LightningStrike`, `ShieldBubble`, `Burn`, `Freeze`, `IceProjectile`) qui retombaient tous sur `Max Health` — un bug réel à l'époque, mais **ces nœuds n'existent plus** : `UNidalheimTalentTreeWidget` ne construit que `BuildAxeSection()` et `BuildCommonSection()`. L'avertissement envoyait chercher un bug disparu avec l'arme qui le portait. Les talents câblés sont `Dash`, `Max Stamina`, `Max Health`, `Stamina Regen`, `Sword Combo`, `Sword Swing`, `Fill Shields`.
 
 ### Le nœud — `UNidalheimTalentWidget`
 

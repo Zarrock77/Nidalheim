@@ -250,8 +250,69 @@ ATTAQUE      ActivateAttackAbility (latent) ; CombatUpdate maintient distance/vi
 CLEAR        ClearTarget → retour PATROUILLE
 ```
 
+## IA animale — un pipeline séparé
+
+La faune **n'utilise pas** le Behavior Tree ci-dessus. `AI/Animals/` porte des contrôleurs à machine
+à états en Tick, volontairement découplés du pipeline ennemi.
+
+| Classe | Rôle |
+|---|---|
+| `ANidalheimWolfAIController` | États du loup : Repos / Errance / Alerte / Traque / Poursuite / Encerclement / Morsure / Décrochage / Pistage / Fuite / Retour au territoire |
+| `ANidalheimPreyAIController` | Proies (cerf, biche, sanglier) — fuite, pâturage, repos |
+| `ANidalheimBirdAIController` | Corbeau — vol, pose, picorage |
+| `UNidalheimWolfPackSubsystem` | `UWorldSubsystem` de meute : alerte des congénères, jetons d'attaque, places d'encerclement, hiérarchie alpha |
+| `ANidalheimWolfPackSpawner` | Acteur posable : fait apparaître N loups d'un même `PackId` sur le navmesh |
+
+Côté pions : `Character/Animals/` (`NidalheimWolfCharacter`, `NidalheimPackPredatorCharacter`,
+`NidalheimPreyCharacter`, `DeerStag`/`DeerDoe`, `Fox`, `Pig`, `Crow`, `NidalheimAnimalTypes.h`).
+
+Trois partis pris qui expliquent la séparation :
+
+- **Détection maison, pas d'`AIPerception`** — cône de vue avec ligne de mire **et** odorat sans
+  ligne de mire, dont les rayons sont des propriétés du pawn et **varient jour/nuit**.
+- **La hiérarchie passe par le NIVEAU, pas par un bonus de vie en dur.** Un alpha est élu par
+  `PackId` (sur le niveau, puis la vie max) et sa puissance vient d'`AlphaLevelBonus` sur
+  `UNidalheimLevelComponent` : un seul système de scaling, et un rang lisible sur la plaque de nom
+  (« Loup alpha · niv. 6 » face à des subordonnés niveau 4). L'alpha ouvre l'assaut — un subordonné
+  n'engage pas tant que le meneur n'est pas lancé sur la même proie, sauf riposte s'il est frappé.
+- **Le spawn est différé** (`SpawnActorDeferred`) : `PackId` et niveau sont posés **avant** le
+  `BeginPlay` du loup, sinon l'inscription au pack et le scaling se joueraient sur les valeurs par
+  défaut.
+
+### Le feu repousse la faune — `World/NidalheimFireSubsystem`
+
+`UNidalheimFireSourceComponent` marque un acteur comme source de feu (`FearRadius` 550 par défaut) et
+l'inscrit à `UNidalheimFireSubsystem`, l'annuaire des feux **allumés** du niveau. La torche du joueur
+le porte automatiquement — voir [Armes](/docs/unreal-engine/weapons).
+
+`FindStrongestFireAt()` classe par **profondeur d'entrée dans le rayon** (intensité `1 - dist/rayon`),
+pas par distance brute : un brasier lointain prime sur une flammèche proche. Le loup contourne les
+feux, n'y poursuit pas sa proie, et panique au-delà d'un seuil d'intensité. Le composant ne dessine
+rien — le visuel reste au Niagara et aux lumières.
+
+> ⚠️ `BP_Torch` (`/Game/VikingEnv/Blueprints/`, ~38 instances en niveau) ne porte **pas** ce
+> composant : le décor ne repousse donc pas encore la faune. À ajouter côté Blueprint.
+
+### Le dépeçage change la mort — `Interaction/NidalheimSkinnableComponent`
+
+La présence d'un `UNidalheimSkinnableComponent` **modifie `HandleDeath`** : le butin n'est plus
+distribué au coup fatal et le corps ne s'efface plus immédiatement. Il faut dépecer la carcasse pour
+récupérer viande et peau.
+
+| Réglage | Défaut |
+|---|---|
+| `SkinDuration` | 6 s |
+| `MaxSkinDistance` | 300 |
+| `IntactCorpseLifeSpan` | 180 s |
+| `SkinnedCorpseLifeSpan` | 20 s |
+
+Les délégués `OnSkinProgress` / `OnSkinEnded` sont prévus pour brancher une barre de progression au
+HUD. C'est aussi la source de la `RawMeat` — qui, mangée crue, peut rendre malade : voir
+[Maladies](/docs/unreal-engine/diseases).
+
 ## Voir aussi
 
-- [GAS — abilities](/docs/unreal-engine/gas/abilities) — `UNidalheimEnemyMeleeAttackAbility` et le système d'attaque
+- [GAS — abilities](/docs/unreal-engine/gas/abilities) — `UNidalheimEnemyMeleeAttackAbility`, son système d'attaque et son volet contagion
 - [NPCCharacter](/docs/unreal-engine/characters/npc) — l'autre branche de l'IA (PNJ conversationnels)
+- [Maladies](/docs/unreal-engine/diseases) — la morsure du loup transmet `DA_Disease_Infection`
 - [GAS](/docs/unreal-engine/gas) — vue d'ensemble du Gameplay Ability System

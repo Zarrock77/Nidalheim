@@ -202,9 +202,46 @@ Quatre branches (haut / gauche / bas / droite), chacune un `UImage` texturé, su
 | `UNidalheimDeathScreenWidget` | Écran de mort « VOUS ÊTES MORT » + flou | Machine à états interne (`NativeTick`) |
 | `UNidalheimMainMenuWidget` | Menu principal (Jouer / Quitter) | Callbacks `UFUNCTION` |
 | `ANidalheimCharacterPreview` | Rig caméra de prévisualisation (acteur) | Passif — `ViewTarget` du menu de talents |
+| `UNidalheimNameplateComponent` / `UNidalheimNameplateWidget` | Plaque nom / niveau / vie au-dessus d'un personnage | Poll `0.1 s`, porté par l'acteur lui-même |
+| `UNidalheimClockWidget` | Horloge « HH:MM » | Lit `UNidalheimDayNightSubsystem` |
+| `UNidalheimQuickAccessWidget` | Accès rapide (c'est lui que construit `UNidalheimHUDWidget`, pas la hotbar) | — |
+
+## Plaques de nom — `UI/HUD/NidalheimNameplateComponent`
+
+Composant porté par le personnage (ennemis, PNJ, faune), pas par le HUD : la plaque suit l'acteur.
+Elle affiche nom, niveau et barre de vie, et se fond avec la distance.
+
+| Réglage | Défaut | Rôle |
+|---|---|---|
+| `VisibleDistance` | `2200` | Au-delà, la plaque disparaît |
+| `FullSizeDistance` | `700` | En deçà, taille pleine |
+| `FarScale` | `0.55` | Échelle à distance maximale |
+| `FadeStartRatio` | `0.75` | Fraction de `VisibleDistance` où le fondu commence |
+| `RefreshInterval` | `0.1` | Cadence de rafraîchissement |
+| `bOnlyWhenRelevant` | — | N'affiche que ce qui compte pour le joueur |
+| `bHideHealthBarWhenFull` | — | Cache la barre tant que la cible est intacte |
+
+C'est ici que se lit la hiérarchie de meute : un alpha apparaît « Loup alpha · niv. 6 » face à des
+subordonnés niveau 4 — voir [IA ennemie & animale](/docs/unreal-engine/ai-enemy).
+
+## Panneau objectifs, horloge et feed de butin
+
+> ⚠️ `UNidalheimPlayerHUDWidget` **porte des données propres**, contrairement à ce que cette page
+> affirmait. Il construit `BuildObjectives()`, `BuildClock()` et `BuildLootFeed()`, et possède
+> `ObjectivesPanel`, `ObjectiveText`, `SecretsText`, `Clock` et `LootFeedBox`.
+
+Le **feed de butin** consomme `UNidalheimInventoryComponent::OnItemGained`, diffusé par `NotifyGain()`
+à chaque item réellement entré en inventaire. Deux garde-fous dans `NotifyGain` : rien n'est annoncé
+tant que `bInitialized` est faux (sinon tout l'inventaire défilerait au lancement de partie), et la
+quantité annoncée est celle **réellement entrée**, pas celle offerte — un stack plafonné ne ment pas.
+
+La barre de progression de dépeçage se branche sur `UNidalheimSkinnableComponent::OnSkinProgress` /
+`OnSkinEnded` (voir [IA ennemie & animale](/docs/unreal-engine/ai-enemy)) — les délégués existent,
+le widget reste à écrire.
 
 ## Voir aussi
 
 - [Attributs GAS](/docs/unreal-engine/gas/attributes)
 - [Survie](/docs/unreal-engine/survival)
+- [Maladies](/docs/unreal-engine/diseases) — les quatre délégués d'état de maladie n'ont pas encore de widget
 - [Chat PNJ](/docs/unreal-engine/chat)
