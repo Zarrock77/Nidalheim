@@ -1,0 +1,40 @@
+name: Fonctionnalité
+description: Proposer une évolution
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Le périmètre beta validé par l'école couvre **F01 à F24**. Hors de cette
+        liste — biomes additionnels, météo, cycle jour/nuit, crafting, sauvegarde,
+        alliés, types d'ennemis multiples — c'est **hors scope beta** et cela part
+        dans la feuille de route post-Greenlight.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Quel problème cela résout-il ?
+      description: Le besoin, pas la solution.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposition
+    validations:
+      required: true
+
+  - type: input
+    id: feature-id
+    attributes:
+      label: Feature Greenlight rattachée
+      placeholder: "F05, F13… ou : hors scope beta"
+
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact
+      description: >-
+        Services touchés, protocole partagé client ↔ backend modifié ou non,
+        migration de base nécessaire ou non.
