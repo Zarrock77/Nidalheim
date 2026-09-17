@@ -24,8 +24,14 @@ export const LinkClient: React.FC<LinkClientProps> = ({ initialCode }) => {
   const router = useRouter();
   const code = normalizeCode(initialCode);
 
-  const [phase, setPhase] = useState<Phase>("loading");
-  const [errorMessage, setErrorMessage] = useState<string>("");
+  // L'absence de code est connue des le premier rendu : on la refletent dans
+  // l'etat initial plutot que via un setState dans l'effect (react-hooks/
+  // set-state-in-effect), ce qui evite aussi un passage transitoire par
+  // l'ecran de chargement.
+  const [phase, setPhase] = useState<Phase>(code ? "loading" : "error");
+  const [errorMessage, setErrorMessage] = useState<string>(
+    code ? "" : "Missing or malformed device code."
+  );
   const [clientName, setClientName] = useState<string>("Nidalheim Game");
   const [expiresIn, setExpiresIn] = useState<number>(0);
   const [canApprove, setCanApprove] = useState(false);
@@ -34,11 +40,8 @@ export const LinkClient: React.FC<LinkClientProps> = ({ initialCode }) => {
   useEffect(() => {
     if (!isReady) return;
 
-    if (!code) {
-      setPhase("error");
-      setErrorMessage("Missing or malformed device code.");
-      return;
-    }
+    // Deja reflete dans l'etat initial.
+    if (!code) return;
 
     if (!user) {
       const rt = encodeURIComponent(`/link?code=${encodeURIComponent(code)}`);

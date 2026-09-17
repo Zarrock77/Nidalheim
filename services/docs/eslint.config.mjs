@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Artefacts generes : l'index de recherche pagefind est produit par
+    // `postbuild`, ce n'est pas du code source a linter.
+    "public/_pagefind/**",
   ]),
 ]);
 

@@ -1,0 +1,131 @@
+name: CI (qualité)
+
+# Contrôles bloquants avant fusion : typecheck, tests, lint, build.
+# Le scan de secrets vit dans gitleaks.yml ; le déploiement dans deploy.yml.
+
+on:
+  pull_request:
+  push:
+    branches: [main, staging]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  backend:
+    name: ${{ matrix.service }} — typecheck, tests, build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: api-auth
+            pm: npm
+          - service: api-game
+            pm: pnpm
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        if: matrix.pm == 'pnpm'
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: ${{ matrix.pm }}
+          cache-dependency-path: services/${{ matrix.service }}/${{ matrix.pm == 'pnpm' && 'pnpm-lock.yaml' || 'package-lock.json' }}
+
+      - name: Install
+        run: ${{ matrix.pm == 'pnpm' && 'pnpm install --frozen-lockfile' || 'npm ci' }}
+
+      - name: Typecheck
+        run: ${{ matrix.pm }} run typecheck --if-present
+
+      # Le secret est tiré au hasard à chaque run : les tests signent des JWT,
+      # ils n'ont pas besoin d'une valeur stable. Aucune chaîne ressemblant à
+      # un secret ne doit figurer dans ce fichier — gitleaks scanne l'historique.
+      - name: Tests
+        run: |
+          export JWT_SECRET="$(openssl rand -base64 32)"
+          ${{ matrix.pm }} run test --if-present
+
+      - name: Build
+        run: ${{ matrix.pm }} run build --if-present
+
+  web:
+    name: ${{ matrix.service }} — lint, build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [site, docs]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: services/${{ matrix.service }}/pnpm-lock.yaml
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      # Même principe : le build Next.js ne doit dépendre d'aucun secret réel.
+      # Si un build casse ici mais passe en local, c'est le signe qu'une valeur
+      # de production s'est glissée dans le code.
+      - name: Build
+        run: |
+          export AUTH_SECRET="$(openssl rand -base64 32)"
+          pnpm build
+        env:
+          NEXT_PUBLIC_API_AUTH_URL: http://localhost:3001
+          AUTH_API_URL: http://localhost:3001
+
+  db:
+    name: db — typecheck du schéma
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/db
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: services/db/pnpm-lock.yaml
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm exec tsc --noEmit
