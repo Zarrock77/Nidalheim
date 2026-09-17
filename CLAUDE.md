@@ -73,6 +73,10 @@ Pas de workspace racine. Chaque service gère ses deps indépendamment.
 - Branche `staging` : auto-deploy staging uniquement (`~/Nidalheim-staging`, scripts lances manuellement)
 - Commits : conventional commits (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`)
 - Ne pas committer : `.env`, `keys/`, `node_modules/`, `dist/`, `.next/`, `.claude/`
+- Ne jamais committer de secret : le hook `.githooks/pre-commit` (gitleaks) refuse le commit,
+  et `.github/workflows/gitleaks.yml` rescanne tout l'historique en CI. Activer le hook :
+  `./scripts/install-git-hooks.sh`. Regles : `.gitleaks.toml` ; exclusions justifiees :
+  `.gitleaksignore`. Depot **public** : un secret pousse doit etre revoque, pas seulement supprime.
 
 ## Variables d'environnement
 

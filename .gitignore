@@ -1,2 +1,14 @@
 .claude
+
+# Secrets — toutes les variantes d'env, sauf les gabarits versionnés
 .env
+.env.*
+!.env.example
+!.env.*.example
+
+# Clés et certificats
+*.pem
+*.key
+*.p12
+*.pfx
+keys/

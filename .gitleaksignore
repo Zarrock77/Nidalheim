@@ -1,0 +1,12 @@
+# Détections historiques passées en revue et écartées.
+# Une ligne = une empreinte `commit:chemin:règle:ligne` renvoyée par gitleaks.
+# N'ajouter une entrée qu'après avoir vérifié que la valeur n'est pas un
+# identifiant d'accès valide — sinon : révoquer d'abord, ignorer ensuite.
+#
+# Revue du 2026-09-17 :
+#   `SecurityToken` généré par l'éditeur Unreal dans un `Config/DefaultEngine.ini`
+#   du client UE5, à l'époque où le client vivait encore dans ce dépôt Git (il est
+#   passé sous Perforce depuis, le chemin n'existe plus au HEAD). Jeton local de
+#   session éditeur, il n'ouvre l'accès à aucun service.
+27cf166ab07e8d2d5fa757a561bb07ef99c2cff3:Config/DefaultEngine.ini:generic-api-key:75
+f7abc2066d5863f086c6a787a2664225ae3c6255:Config/DefaultEngine.ini:generic-api-key:239

@@ -128,6 +128,37 @@ Rollback en une ligne :
 ssh vps "cd ~/Nidalheim/infra && IMAGE_TAG=<sha-antérieur> docker compose up -d"
 ```
 
+## Scan de secrets (gitleaks)
+
+Aucune cle ne doit entrer dans l'historique Git. Deux filets :
+
+- **Pre-commit** : le hook `.githooks/pre-commit` scanne l'index et refuse le commit.
+  A activer une fois apres le clone :
+  ```bash
+  ./scripts/install-git-hooks.sh
+  ```
+  Il utilise le binaire `gitleaks` du PATH, sinon Docker. Sans ni l'un ni l'autre il
+  avertit sans bloquer (`git config nidalheim.gitleaksRequired true` pour rendre
+  l'absence bloquante).
+- **CI** : `.github/workflows/gitleaks.yml` rescanne **tout l'historique** a chaque push,
+  chaque PR et une fois par semaine. Les resultats remontent dans l'onglet *Security*
+  (code scanning) et en artefact SARIF.
+
+Regles et exclusions : `.gitleaks.toml` (regles par defaut + Groq, Cartesia, Deepgram,
+ElevenLabs, secrets partages, chaines de connexion Postgres, tickets Perforce) et
+`.gitleaksignore` (empreintes revues, une justification par entree).
+
+Scans manuels :
+```bash
+gitleaks git   --config .gitleaks.toml -v            # historique complet
+gitleaks dir . --config .gitleaks.toml -v            # arborescence, .env locaux inclus
+gitleaks git   --config .gitleaks.toml --staged -v   # ce qui est sur le point d'etre commite
+```
+
+**Si un secret a deja ete pousse**, le retirer du code ne suffit pas : il reste dans
+l'historique et le depot est public. Revoquer et faire tourner la cle chez le
+fournisseur d'abord, reecrire l'historique ensuite (`git filter-repo`).
+
 ## Base de données
 
 | Table | Description |

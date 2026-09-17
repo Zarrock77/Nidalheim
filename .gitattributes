@@ -1,0 +1,4 @@
+# Les scripts shell et les hooks Git doivent rester en LF, même checkoutés
+# sous Windows : sinon `#!/bin/sh` casse dès qu'ils tournent sous Linux.
+*.sh text eol=lf
+.githooks/* text eol=lf
