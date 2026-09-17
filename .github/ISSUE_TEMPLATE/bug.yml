@@ -1,0 +1,67 @@
+name: Bug
+description: Un comportement qui ne correspond pas à ce qui est attendu
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Une faille de sécurité ne se signale pas ici.** Voir [SECURITY.md](../blob/main/SECURITY.md).
+
+  - type: dropdown
+    id: service
+    attributes:
+      label: Service concerné
+      options:
+        - api-auth
+        - api-game
+        - db
+        - site
+        - docs
+        - infra
+        - je ne sais pas
+    validations:
+      required: true
+
+  - type: dropdown
+    id: env
+    attributes:
+      label: Environnement
+      options:
+        - local
+        - staging
+        - production
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Étapes pour reproduire
+      description: Numérotées, du point de départ jusqu'au problème.
+      placeholder: |
+        1. Se connecter sur …
+        2. Parler au PNJ …
+        3. …
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Comportement attendu
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Comportement constaté
+      description: Journaux, message d'erreur, capture. **Caviardez les jetons et les clés.**
+    validations:
+      required: true
+
+  - type: input
+    id: commit
+    attributes:
+      label: Commit ou tag
+      placeholder: d881374, ou v0.1.0

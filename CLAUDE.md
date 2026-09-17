@@ -163,7 +163,8 @@ Workflow `.github/workflows/deploy.yml` :
 ### Production (`main`)
 
 1. **Job `build`** (matrix sur 5 services) :
-   - `docker build` + `docker push` vers `ghcr.io/zarrock77/nidalheim-<service>:{sha,latest}`
+   - `docker build` (load local) puis transfert SSH vers le VPS : `docker save | gzip | docker load`.
+     Images nommees `nidalheim-<service>:{sha,latest}`, sans registre.
    - Cache GH Actions (`type=gha`) par service
 2. **Job `deploy-production`** (apres build) :
    - SSH sur VPS via `appleboy/ssh-action`
@@ -208,7 +209,8 @@ Les process staging sont lances manuellement et lisent `~/Nidalheim-staging/infr
 
 ## Points d'attention
 
-- Pas de tests configurés — pas de framework de test en place
+- Tests Jest : `api-auth` (1 suite, 5 tests) et `api-game` (10 suites, 53 tests) —
+  `npm test` / `pnpm test`. Aucun test sur `db`, `site`, `docs`
 - ESLint uniquement sur `services/site` et `services/docs`, pas sur les backends
 - Pas de Prettier configuré
 - Line endings mixtes (LF/CRLF)

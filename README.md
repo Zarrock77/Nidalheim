@@ -2,6 +2,19 @@
 
 Backend monorepo du jeu **Nidalheim** (UE5, dark fantasy nordique) : authentification JWT, API WebSocket temps-réel avec PNJ IA (voice + text), site vitrine, documentation interne et infrastructure Docker.
 
+## Statut
+
+| | |
+|---|---|
+| Maturité | **Beta** — périmètre Greenlight F01–F24 |
+| Support | Aucun engagement de délai ni de disponibilité |
+| Contributions | Voir [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Sécurité | Signalement privé — [SECURITY.md](SECURITY.md) |
+| Versions | [CHANGELOG.md](CHANGELOG.md) |
+
+Projet étudiant (EIP Epitech, promo 2027). Les interfaces peuvent changer sans
+préavis tant que la version `1.0.0` n'est pas publiée.
+
 ## Architecture
 
 ```
@@ -54,6 +67,18 @@ Génère un `JWT_SECRET` aléatoire :
 ```bash
 openssl rand -base64 64
 ```
+
+Chaque service a également son propre gabarit, à copier de la même façon :
+
+| Service | Gabarit | Destination |
+|---|---|---|
+| `api-auth` | `services/api-auth/.env.example` | `.env` |
+| `api-game` | `services/api-game/.env.example` | `.env` |
+| `db` | `services/db/.env.example` | `.env` |
+| `site` | `services/site/.env.example` | `.env.local` |
+| `docs` | `services/docs/.env.example` | `.env.local` |
+
+Aucun `.env` réel ne doit être versionné.
 
 ### 2 — Infra locale
 
@@ -120,13 +145,30 @@ Les services staging sont lances manuellement via les scripts `start-staging.sh`
 
 Le workflow `.github/workflows/deploy.yml` :
 
-- Push sur `main` : build/push des images Docker vers GHCR puis deploiement production via `docker compose`.
+- Push sur `main` : build des images Docker dans la CI, transfert direct vers le VPS
+  par SSH (`docker save | gzip | docker load`), puis deploiement via `docker compose`.
+  **Aucun registre** : ni GHCR, ni registre auto-heberge. Le VPS conserve les
+  `KEEP_VERSIONS` dernieres versions de chaque service (10 par defaut), ce qui
+  laisse de quoi revenir en arriere.
 - Push sur `staging` : mise a jour de `~/Nidalheim-staging`, installation des deps, migration de la DB staging. Aucun restart automatique des scripts staging.
 
-Rollback en une ligne :
+Rollback en une ligne, tant que le tag est encore sur le VPS
+(`docker images --filter reference=nidalheim-site` pour voir ce qui reste) :
 ```bash
 ssh vps "cd ~/Nidalheim/infra && IMAGE_TAG=<sha-antérieur> docker compose up -d"
 ```
+
+Le workflow `.github/workflows/ci.yml` tourne sur **chaque pull request** et sur
+les push vers `main` et `staging` :
+
+| Job | Contrôles |
+|---|---|
+| `api-auth`, `api-game` | typecheck, tests Jest, build TypeScript |
+| `site`, `docs` | ESLint, build Next.js |
+| `db` | typecheck du schéma Drizzle |
+
+Les builds y tournent avec des variables factices : si un build casse en CI mais
+passe en local, c'est le signe qu'une valeur de production s'est glissée dans le code.
 
 ## Scan de secrets (gitleaks)
 
@@ -179,6 +221,31 @@ pnpm push        # sync direct (dev uniquement)
 
 Une fois `services/docs` lancé et ton compte passé en `admin`, la doc complète (architecture, API, auth, voice pipeline, deploy) est sur http://localhost:3000/docs.
 
+## Contribuer
+
+Conventions de branche, format des commits, checklist de pull request et
+procédure de migration : [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Après le clone, une étape obligatoire :
+
+```bash
+./scripts/install-git-hooks.sh
+```
+
+## Sécurité
+
+Une vulnérabilité ne se signale pas dans une issue publique.
+Canal privé et procédure en cas de fuite de secret : [SECURITY.md](SECURITY.md).
+
 ## Licence
 
-Propriétaire — Epitech EIP 2027.
+**Propriétaire — tous droits réservés.** Voir [LICENSE](LICENSE).
+
+Aucune permission d'utilisation, de copie, de modification ou de
+redistribution n'est accordée sans autorisation écrite de l'équipe. Le code
+est visible à des fins de consultation, d'évaluation pédagogique et de
+démonstration ; cette visibilité n'emporte aucune cession de droits.
+
+Le dépôt a été distribué sous Apache-2.0 du 24/04/2026 au 17/09/2026 : cette
+licence reste valable pour les copies obtenues durant cette période. Les
+dépendances tierces conservent leurs licences propres.
