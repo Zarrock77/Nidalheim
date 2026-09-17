@@ -1,0 +1,65 @@
+#!/bin/sh
+# Nidalheim — refuse un commit qui contient un secret.
+# Activation : ./scripts/install-git-hooks.sh  (ou `git config core.hooksPath .githooks`)
+#
+# Contournement ponctuel (uniquement sur un faux positif déjà analysé) :
+#   git commit --no-verify
+# Rendre l'absence de gitleaks bloquante :
+#   git config nidalheim.gitleaksRequired true
+
+REPO_ROOT=$(git rev-parse --show-toplevel) || exit 0
+cd "$REPO_ROOT" || exit 0
+
+GITLEAKS_IMAGE="ghcr.io/gitleaks/gitleaks:v8.30.1"
+# 2 = secret détecté ; tout autre code non nul = problème d'outillage.
+LEAK_EXIT=2
+ARGS="git --staged --config .gitleaks.toml --redact --no-banner --verbose --exit-code $LEAK_EXIT"
+
+if [ -n "$GITLEAKS_BIN" ] && [ -x "$GITLEAKS_BIN" ]; then
+  # shellcheck disable=SC2086
+  "$GITLEAKS_BIN" $ARGS
+  status=$?
+elif command -v gitleaks >/dev/null 2>&1; then
+  # shellcheck disable=SC2086
+  gitleaks $ARGS
+  status=$?
+elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  MSYS_NO_PATHCONV=1 docker run --rm -v "$REPO_ROOT:/repo" --entrypoint sh "$GITLEAKS_IMAGE" \
+    -c "git config --global --add safe.directory /repo && cd /repo && exec gitleaks $ARGS"
+  status=$?
+else
+  status=127
+fi
+
+[ "$status" -eq 0 ] && exit 0
+
+if [ "$status" -eq "$LEAK_EXIT" ]; then
+  cat >&2 <<'MSG'
+
+Commit refuse : gitleaks a detecte au moins un secret dans les fichiers indexes.
+
+  1. Retirer la valeur du code et la lire depuis une variable d'environnement.
+  2. Si elle a deja ete poussee : la revoquer et la faire tourner chez le fournisseur.
+  3. Faux positif ? Relancer avec --report-path pour recuperer l'empreinte, puis
+     l'ajouter a .gitleaksignore avec une ligne de justification.
+
+MSG
+  exit 1
+fi
+
+if [ "$status" -eq 127 ]; then
+  reason="gitleaks introuvable (ni binaire, ni Docker)"
+else
+  reason="gitleaks s'est termine sur le code $status sans avoir pu scanner"
+fi
+
+msg="$reason — le commit n'a PAS ete scanne.
+  Installer : https://github.com/gitleaks/gitleaks/releases (ou demarrer Docker Desktop)"
+
+if [ "$(git config --bool nidalheim.gitleaksRequired 2>/dev/null)" = "true" ]; then
+  echo "ERREUR: $msg" >&2
+  exit 1
+fi
+
+echo "AVERTISSEMENT: $msg" >&2
+exit 0

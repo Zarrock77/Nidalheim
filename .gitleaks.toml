@@ -1,0 +1,103 @@
+# Gitleaks — configuration Nidalheim backend
+# Doc : https://github.com/gitleaks/gitleaks#configuration
+#
+# Scanner l'historique complet :   gitleaks git   --config .gitleaks.toml -v
+# Scanner l'index (pre-commit) :   gitleaks git   --config .gitleaks.toml --staged -v
+# Scanner l'arborescence :         gitleaks dir . --config .gitleaks.toml -v
+
+title = "Nidalheim backend"
+
+[extend]
+# Reprend les ~170 règles par défaut (AWS, GitHub, Stripe, clés privées PEM, JWT…)
+useDefault = true
+
+# ---------------------------------------------------------------------------
+# Règles spécifiques au pipeline vocal / infra Nidalheim
+# ---------------------------------------------------------------------------
+
+[[rules]]
+id = "nidalheim-groq-api-key"
+description = "Clé API Groq (LLM_API_KEY)"
+regex = '''\bgsk_[A-Za-z0-9]{32,60}\b'''
+keywords = ["gsk_"]
+
+[[rules]]
+id = "nidalheim-cartesia-api-key"
+description = "Clé API Cartesia (TTS)"
+regex = '''\bsk_car_[A-Za-z0-9_\-]{16,}\b'''
+keywords = ["sk_car_"]
+
+[[rules]]
+id = "nidalheim-elevenlabs-api-key"
+description = "Clé API ElevenLabs (TTS de repli)"
+regex = '''(?i)(?:elevenlabs[_-]?api[_-]?key|xi-api-key)["'\s:=]{1,10}\b([a-f0-9]{32}|sk_[a-f0-9]{40,64})\b'''
+secretGroup = 1
+keywords = ["elevenlabs", "xi-api-key"]
+
+[[rules]]
+id = "nidalheim-deepgram-api-key"
+description = "Clé API Deepgram (STT)"
+regex = '''(?i)deepgram[_-]?api[_-]?key["'\s:=]{1,10}\b([a-f0-9]{40})\b'''
+secretGroup = 1
+keywords = ["deepgram"]
+
+[[rules]]
+id = "nidalheim-shared-secret"
+description = "Secret partagé en dur (JWT_SECRET, AUTH_SECRET, mot de passe Postgres…)"
+regex = '''(?i)\b(?:JWT_SECRET|AUTH_SECRET|NEXTAUTH_SECRET|POSTGRES_PASSWORD|DB_PASSWORD|SESSION_SECRET|ADMIN_PASSWORD)\b\s*[:=]\s*["']?([^\s"'#$<{,;]{8,})'''
+secretGroup = 1
+keywords = ["jwt_secret", "auth_secret", "nextauth_secret", "postgres_password", "db_password", "session_secret", "admin_password"]
+
+[[rules]]
+id = "nidalheim-db-connection-string"
+description = "Chaîne de connexion Postgres avec mot de passe littéral"
+regex = '''(?i)postgres(?:ql)?://[^\s:/@"']+:([^\s:/@"'${]{6,})@'''
+secretGroup = 1
+keywords = ["postgres://", "postgresql://"]
+
+[[rules]]
+id = "nidalheim-perforce-ticket"
+description = "Ticket ou mot de passe Perforce"
+regex = '''(?i)\b(?:P4PASSWD|P4TICKET)\b\s*[:=]\s*["']?([A-Za-z0-9]{16,})'''
+secretGroup = 1
+keywords = ["p4passwd", "p4ticket"]
+
+# ---------------------------------------------------------------------------
+# Allowlist — placeholders, gabarits et fichiers générés
+# ---------------------------------------------------------------------------
+
+[allowlist]
+description = "Placeholders, fichiers d'exemple et artefacts générés"
+
+paths = [
+  '''(^|/)\.env\.example$''',
+  '''(^|/)[^/]*\.example$''',
+  '''(^|/)[^/]*\.(sample|template|tmpl)$''',
+  '''(^|/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$''',
+  '''(^|/)\.gitleaks\.toml$''',
+  '''(^|/)\.gitleaksignore$''',
+  '''(^|/)node_modules/''',
+  '''(^|/)(dist|build|\.next|\.turbo|out)/''',
+  '''\.(png|jpe?g|gif|webp|ico|svg|woff2?|ttf|eot|mp3|wav|ogg|mp4|pdf)$''',
+]
+
+# On teste la ligne entière : un `${{ secrets.X }}` ou un `changeme` sur la
+# même ligne suffit à classer le match comme gabarit.
+regexTarget = "line"
+
+regexes = [
+  # Interpolations : GitHub Actions, docker-compose, shell, Terraform
+  '''\$\{\{\s*secrets\.''',
+  '''\$\{\{\s*vars\.''',
+  '''\$\{[A-Za-z_][A-Za-z0-9_]*(:[-?+][^}]*)?\}''',
+  '''process\.env\.[A-Za-z_]''',
+  '''os\.environ''',
+  # Placeholders explicites
+  '''(?i)\b(changeme|change-me|replace-?me|your[-_][a-z0-9-]*(key|secret|token|id)|my[-_]?secret|xxx+|placeholder|dummy|fake|redacted|example\.com|todo)\b''',
+  # Gabarits entre chevrons ou doubles accolades : <password>, {{ password }}
+  '''<[A-Za-z0-9_.-]{2,30}>''',
+  '''\{\{\s*[A-Za-z0-9_.-]{2,30}\s*\}\}''',
+  '''(?i)\bsk-xxx\b''',
+  # Valeurs de test/dev assumées (fixtures, docker-compose de dev local)
+  '''(?i)\b(test|dev|local)[-_](secret|password|key)\b''',
+]
