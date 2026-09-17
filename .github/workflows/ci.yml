@@ -52,7 +52,7 @@ jobs:
         run: ${{ matrix.pm == 'pnpm' && 'pnpm install --frozen-lockfile' || 'npm ci' }}
 
       - name: Typecheck
-        run: ${{ matrix.pm }} run typecheck --if-present
+        run: ${{ matrix.pm }} run --if-present typecheck
 
       # Le secret est tiré au hasard à chaque run : les tests signent des JWT,
       # ils n'ont pas besoin d'une valeur stable. Aucune chaîne ressemblant à
@@ -60,10 +60,10 @@ jobs:
       - name: Tests
         run: |
           export JWT_SECRET="$(openssl rand -base64 32)"
-          ${{ matrix.pm }} run test --if-present
+          ${{ matrix.pm }} run --if-present test
 
       - name: Build
-        run: ${{ matrix.pm }} run build --if-present
+        run: ${{ matrix.pm }} run --if-present build
 
   web:
     name: ${{ matrix.service }} — lint, build
