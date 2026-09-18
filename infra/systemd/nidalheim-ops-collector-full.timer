@@ -1,0 +1,11 @@
+[Unit]
+Description=Nidalheim — relevé quotidien des dépendances des services
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+Persistent=true
+RandomizedDelaySec=15min
+Unit=nidalheim-ops-collector-full.service
+
+[Install]
+WantedBy=timers.target
