@@ -1,18 +1,16 @@
-import { Geist, Geist_Mono } from "next/font/google";
+import type { Metadata } from "next";
 import "./globals.css";
 import { Navigation } from "@/components/Layout/Navigation";
 import { Footer } from "@/components/Layout/Footer";
 import { AuthProvider } from "@/lib/auth/AuthContext";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
+export const metadata: Metadata = {
+  title: {
+    default: "Nidalheim",
+    template: "%s: Nidalheim",
+  },
+  metadataBase: new URL("https://www.nidalheim.com"),
+};
 
 export default function RootLayout({
   children,
@@ -21,15 +19,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-        style={
-          {
-            "--font-geist-sans": geistSans.style.fontFamily,
-            "--font-geist-mono": geistMono.style.fontFamily,
-          } as React.CSSProperties
-        }
-      >
+      <body className="antialiased">
         <AuthProvider>
           <div className="min-h-screen bg-background text-foreground">
             <Navigation />

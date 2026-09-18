@@ -1,27 +1,30 @@
 import { Metadata } from "next";
 import { HeroSection } from "@/features/home/HeroSection";
-import { AboutSection } from "@/features/home/AboutSection";
+import { NpcDemoSection } from "@/features/home/NpcDemoSection";
+import { WorldSection } from "@/features/home/WorldSection";
+import { TechProofSection } from "@/features/home/TechProofSection";
 import { PatchSection } from "@/features/home/PatchSection";
 import { CommunitySection } from "@/features/home/CommunitySection";
+import { CtaSection } from "@/features/home/CtaSection";
 
 export const metadata: Metadata = {
-  title: "Nidalheim: Dark Fantasy RPG with AI-Powered NPCs",
+  title: "Nidalheim: NPCs that answer you out loud",
   description:
-    "Enter the mythic world of Nidalheim, a dark fantasy RPG where your choices shape intelligent AI NPCs and the fate of gods and mortals.",
+    "A Norse dark fantasy action-adventure where NPCs are not given their lines. Ask them anything and they answer out loud, in under two seconds. Free open beta on Windows.",
   keywords: [
     "Nidalheim",
-    "RPG",
+    "AI NPC",
+    "generative dialogue",
+    "voiced NPCs",
     "Action RPG",
     "Dark Fantasy",
-    "AI NPC",
     "Unreal Engine 5",
-    "Tech4 Project",
-    "Interactive Storytelling",
+    "open beta",
   ],
   openGraph: {
-    title: "Nidalheim: AI-Driven Dark Fantasy RPG",
+    title: "Nidalheim: NPCs that answer you out loud",
     description:
-      "Discover Nidalheim, an immersive RPG with advanced AI NPCs that remember your choices and evolve with you.",
+      "Generated quests and voiced NPCs with their own memory, in a Norse dark fantasy world. Free open beta on Windows.",
     url: "https://www.nidalheim.com",
     siteName: "Nidalheim",
     // images: [
@@ -29,7 +32,7 @@ export const metadata: Metadata = {
     //     url: "https://www.nidalheim.com/og-cover.jpg",
     //     width: 1200,
     //     height: 630,
-    //     alt: "Nidalheim — Dark Fantasy RPG",
+    //     alt: "Nidalheim — NPCs that answer you out loud",
     //   },
     // ],
     locale: "en_US",
@@ -38,7 +41,6 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "https://www.nidalheim.com",
   },
-  metadataBase: new URL("https://www.nidalheim.com"),
   other: {
     discord: "https://discord.gg/yKyHQyANvm",
   },
@@ -48,9 +50,12 @@ export default async function HomePage() {
   return (
     <>
       <HeroSection />
-      <AboutSection />
+      <NpcDemoSection />
+      <WorldSection />
+      <TechProofSection />
       <PatchSection />
       <CommunitySection />
+      <CtaSection />
     </>
   );
 }
