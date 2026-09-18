@@ -36,6 +36,8 @@ jobs:
             context: ./services/site
           - service: docs
             context: ./services/docs
+          - service: admin
+            context: ./services/admin
           - service: api-auth
             context: ./services/api-auth
           - service: api-game
@@ -124,7 +126,9 @@ jobs:
             POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
             POSTGRES_DB=${{ secrets.POSTGRES_DB }}
             AUTH_SECRET=${{ secrets.AUTH_SECRET }}
+            ADMIN_AUTH_SECRET=${{ secrets.ADMIN_AUTH_SECRET }}
             JWT_SECRET=${{ secrets.JWT_SECRET }}
+            MFA_ENCRYPTION_KEY=${{ secrets.MFA_ENCRYPTION_KEY }}
             ENVEOF
             chmod 600 infra/.env
 
@@ -145,7 +149,7 @@ jobs:
             # `docker images` liste du plus récent au plus ancien ; on saute
             # donc les KEEP premiers et on retire tout ce qui suit.
             KEEP=${{ env.KEEP_VERSIONS }}
-            for svc in site docs api-auth api-game db-migrate; do
+            for svc in site docs admin api-auth api-game db-migrate; do
               docker images --filter "reference=nidalheim-$svc" --format '{{.Tag}}' | grep -v '^latest$' | grep -v "^${{ github.sha }}$" | tail -n +$((KEEP + 1)) | while read -r tag; do
                 docker rmi "nidalheim-$svc:$tag" || true
               done
@@ -206,7 +210,9 @@ jobs:
             POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
             POSTGRES_DB=${{ secrets.POSTGRES_DB }}
             AUTH_SECRET=${{ secrets.AUTH_SECRET }}
+            ADMIN_AUTH_SECRET=${{ secrets.ADMIN_AUTH_SECRET }}
             JWT_SECRET=${{ secrets.JWT_SECRET }}
+            MFA_ENCRYPTION_KEY=${{ secrets.MFA_ENCRYPTION_KEY }}
             ENVEOF
             chmod 600 infra/.env
 
@@ -228,6 +234,12 @@ jobs:
             pnpm install --frozen-lockfile
 
             cd "$STAGING_ROOT/services/docs"
+            pnpm install --frozen-lockfile
+
+            # Le checkout staging sert aussi de reference au collecteur d'etat :
+            # c'est le seul endroit ou les node_modules existent hors conteneur,
+            # donc le seul ou `pnpm outdated` a du sens.
+            cd "$STAGING_ROOT/services/admin"
             pnpm install --frozen-lockfile
 
             echo "Staging checkout updated in $STAGING_ROOT."

@@ -59,7 +59,7 @@ export default async function LoginPage({
               <div className="reverse-radius-sm-inner bg-[#25131c] px-3.5 py-2.5 text-sm text-[#eaeaea]">
                 {isForbidden
                   ? "This account isn't allowed in the keep. Sign out and try an admin account."
-                  : "Invalid email or password."}
+                  : "Invalid email or password, or a missing or expired verification code."}
               </div>
             </div>
           )}
@@ -104,6 +104,23 @@ export default async function LoginPage({
                 autoComplete="current-password"
                 className="h-11 w-full border border-[#d6af36]/30 bg-[#1a1a24] px-3.5 text-[#eaeaea] outline-none transition-colors duration-200 focus:border-[#d6af36] focus:bg-[#1f1f2a]"
               />
+            </label>
+
+            <label className="flex flex-col gap-2">
+              <span className="text-[11px] uppercase tracking-[0.2em] text-[#9b9ba8]">
+                Verification code
+              </span>
+              <input
+                id="code"
+                name="code"
+                type="text"
+                autoComplete="one-time-code"
+                className="h-11 w-full border border-[#d6af36]/30 bg-[#1a1a24] px-3.5 text-center font-mono tracking-[0.35em] text-[#eaeaea] outline-none transition-colors duration-200 focus:border-[#d6af36] focus:bg-[#1f1f2a]"
+              />
+              <span className="text-[11px] text-[#9b9ba8]">
+                Only if two-factor authentication is enabled on this account. A backup code
+                works too.
+              </span>
             </label>
 
             <button

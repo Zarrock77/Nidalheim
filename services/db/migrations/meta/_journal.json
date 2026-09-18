@@ -50,6 +50,20 @@
       "when": 1782052371819,
       "tag": "0006_olaf_concise",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1789723459834,
+      "tag": "0007_admin_moderation",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1789725755675,
+      "tag": "0008_auth_factors",
+      "breakpoints": true
     }
   ]
 }

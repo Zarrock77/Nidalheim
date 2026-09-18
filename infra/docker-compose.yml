@@ -28,6 +28,31 @@ services:
     networks:
       - nidalheim-network
 
+  nidalheim-admin:
+    image: nidalheim-admin:${IMAGE_TAG:-latest}
+    build:
+      context: ../services/admin
+      dockerfile: Dockerfile
+    container_name: nidalheim-admin
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      # Secret distinct de celui des docs : un cookie de session docs ne doit
+      # pas ouvrir la console d'administration.
+      - AUTH_SECRET=${ADMIN_AUTH_SECRET}
+      - AUTH_API_URL=http://nidalheim-api-auth:3001
+      - AUTH_URL=https://admin.nidalheim.com
+      - AUTH_TRUST_HOST=true
+      - HOST_SNAPSHOT_PATH=/var/lib/nidalheim/ops/host.json
+    volumes:
+      # Lecture seule, et rien d'autre : pas de socket Docker, pas de sudo.
+      # Le collecteur systemd de l'hôte est le seul à écrire ici.
+      - /var/lib/nidalheim/ops:/var/lib/nidalheim/ops:ro
+    depends_on:
+      - api-auth
+    networks:
+      - nidalheim-network
+
   api-auth:
     image: nidalheim-api-auth:${IMAGE_TAG:-latest}
     build:
@@ -44,6 +69,15 @@ services:
       - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       - DEVICE_VERIFICATION_BASE_URL=https://www.nidalheim.com
       - CORS_ORIGINS=https://www.nidalheim.com,https://docs.nidalheim.com
+      # Facteurs forts. Sans MFA_ENCRYPTION_KEY, le service démarre quand même
+      # mais dérive sa clé de JWT_SECRET : une rotation du JWT rendrait alors
+      # illisibles tous les seeds TOTP enrôlés.
+      - MFA_ENCRYPTION_KEY=${MFA_ENCRYPTION_KEY}
+      - MFA_ISSUER=Nidalheim
+      # Le RP ID lie les passkeys à un domaine : le changer les invalide toutes.
+      - WEBAUTHN_RP_ID=nidalheim.com
+      - WEBAUTHN_RP_NAME=Nidalheim
+      - WEBAUTHN_ORIGINS=https://www.nidalheim.com
     depends_on:
       - postgres
     networks:
@@ -124,6 +158,7 @@ services:
     depends_on:
       - nidalheim-site
       - nidalheim-docs
+      - nidalheim-admin
       - api-auth
       - api-game
     command: '/bin/sh -c ''while :; do sleep 6h & wait $${!}; nginx -s reload; done & nginx -g "daemon off;"'''

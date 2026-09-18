@@ -9,13 +9,22 @@ import React, {
   useState,
 } from "react";
 import * as api from "./api";
-import type { AuthUser } from "./types";
+import { isMfaChallenge } from "./types";
+import type { AuthUser, LoginResult, MfaChallenge } from "./types";
 
 interface AuthContextValue {
   user: AuthUser | null;
   accessToken: string | null;
   isReady: boolean;
-  login: (username: string, password: string) => Promise<void>;
+  /**
+   * Returns the raw outcome instead of just signing in: an account with a
+   * second factor gets a challenge back, and the caller owns that second step.
+   */
+  login: (username: string, password: string) => Promise<LoginResult>;
+  /** Second step of a two-step sign-in — TOTP or backup code. */
+  completeMfa: (challenge: MfaChallenge, code: string) => Promise<void>;
+  /** Sign in with a passkey: no username, no password, no second step. */
+  loginWithPasskey: () => Promise<void>;
   register: (
     username: string,
     email: string,
@@ -111,8 +120,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = useCallback(
-    async (username: string, password: string) => {
+    async (username: string, password: string): Promise<LoginResult> => {
       const res = await api.login(username, password);
+
+      // A pending challenge is not a session: nothing is stored until the
+      // second factor has been verified.
+      if (!isMfaChallenge(res)) {
+        applyAuth({
+          user: res.user,
+          accessToken: res.accessToken,
+          refreshToken: res.refreshToken,
+        });
+      }
+
+      return res;
+    },
+    [applyAuth],
+  );
+
+  const completeMfa = useCallback(
+    async (challenge: MfaChallenge, code: string) => {
+      const res = await api.verifyMfa(challenge.mfaToken, code);
       applyAuth({
         user: res.user,
         accessToken: res.accessToken,
@@ -121,6 +149,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     },
     [applyAuth],
   );
+
+  const loginWithPasskey = useCallback(async () => {
+    // Imported lazily so the WebAuthn bundle only loads for people who use it.
+    const { startAuthentication } = await import("@simplewebauthn/browser");
+
+    const { options, challengeId } = await api.passkeyLoginOptions();
+    const assertion = await startAuthentication({ optionsJSON: options });
+    const res = await api.passkeyLoginVerify(challengeId, assertion);
+
+    applyAuth({
+      user: res.user,
+      accessToken: res.accessToken,
+      refreshToken: res.refreshToken,
+    });
+  }, [applyAuth]);
 
   const register = useCallback(
     async (username: string, email: string, password: string) => {
@@ -214,6 +257,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         accessToken,
         isReady,
         login,
+        completeMfa,
+        loginWithPasskey,
         register,
         logout,
         authedFetch,
