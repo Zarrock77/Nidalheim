@@ -50,7 +50,9 @@ mem_total_kb="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
 mem_avail_kb="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
 swap_total_kb="$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)"
 swap_free_kb="$(awk '/^SwapFree:/ {print $2}' /proc/meminfo)"
-mem_used_pct="$(awk -v t="$mem_total_kb" -v a="$mem_avail_kb" 'BEGIN { printf "%.1f", t > 0 ? (t - a) * 100 / t : 0 }')"
+# Le ternaire est entierement parenthese : sans cela awk lit le `>` de `t > 0`
+# comme une redirection vers un fichier nomme "0", et refuse la ligne.
+mem_used_pct="$(awk -v t="$mem_total_kb" -v a="$mem_avail_kb" 'BEGIN { printf "%.1f", (t > 0 ? (t - a) * 100 / t : 0) }')"
 
 disks_json="$(
   df -P -k -x tmpfs -x devtmpfs -x overlay -x squashfs 2>/dev/null \
