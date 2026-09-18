@@ -24,10 +24,12 @@ nidalheim/
 │   ├── api-game/             # API WebSocket temps-réel (PNJ IA text + voice)
 │   ├── db/                   # Schéma PostgreSQL et migrations (Drizzle ORM)
 │   ├── site/                 # Site vitrine + register/login (Next.js 16, Tailwind 4)
-│   └── docs/                 # Documentation interne (Nextra 4, admin-only)
+│   ├── docs/                 # Documentation interne (Nextra 4, admin-only)
+│   └── admin/                # Console d'administration (Next.js 16, admin-only)
 └── infra/
     ├── docker-compose.yml
-    ├── nginx/                # Reverse proxy (4 sous-domaines + TLS direct api-game)
+    ├── nginx/                # Reverse proxy (5 sous-domaines + TLS direct api-game)
+    ├── ops/                  # Collecteur d'état de l'hôte (systemd) pour la console admin
     ├── init-letsencrypt.sh   # Bootstrap Let's Encrypt (1× sur le VPS)
     ├── p4d/                  # Serveur Perforce (assets UE5) — stack Docker séparé
     └── .env.example
@@ -37,9 +39,10 @@ nidalheim/
 
 | Couche | Technologies |
 |--------|--------------|
-| Runtime | Node.js 22, TypeScript (api-auth, db, site, docs), JavaScript ESM (api-game) |
+| Runtime | Node.js 22, TypeScript (api-auth, db, site, docs, admin), JavaScript ESM (api-game) |
 | Backend | Express 5, `ws` (WebSocket) |
 | Frontend | Next.js 16, React 19, Tailwind CSS 4, Nextra 4 (docs) |
+| Observabilité | Sondes HTTP internes + collecteur systemd (`infra/ops`), lu en lecture seule par la console admin |
 | Auth | JWT HS256, bcrypt 12 rounds, refresh tokens en Redis |
 | Base de données | PostgreSQL 16 (via Drizzle ORM), Redis 7 |
 | IA — text chat | Groq (Llama 3.1 8B) via API OpenAI-compatible |
@@ -77,6 +80,7 @@ Chaque service a également son propre gabarit, à copier de la même façon :
 | `db` | `services/db/.env.example` | `.env` |
 | `site` | `services/site/.env.example` | `.env.local` |
 | `docs` | `services/docs/.env.example` | `.env.local` |
+| `admin` | voir `services/admin/README.md` | `.env.local` |
 
 Aucun `.env` réel ne doit être versionné.
 
@@ -102,6 +106,7 @@ cd services/api-auth  && npm install  && npm run dev    # :3001
 cd services/api-game  && pnpm install && pnpm start     # :3002
 cd services/site      && pnpm install && pnpm dev       # :3000
 cd services/docs      && pnpm install && pnpm dev       # :3000 (ou premier port libre)
+cd services/admin     && pnpm install && pnpm dev       # :3005
 ```
 
 > `services/site` et `services/docs` veulent tous les deux le port `3000`. Lance le second avec `--port 3001` (attention au conflit avec `api-auth`) ou un port libre :
@@ -112,7 +117,7 @@ cd services/docs      && pnpm install && pnpm dev       # :3000 (ou premier port
 ### 5 — S'enregistrer + devenir admin
 
 1. Register sur http://localhost:3000/register (sur `services/site`)
-2. Passer son user en admin pour accéder à `services/docs` :
+2. Passer son user en admin pour accéder à `services/docs` et `services/admin` :
    ```sql
    UPDATE users SET role = 'admin' WHERE username = 'ton_username';
    ```
@@ -124,6 +129,7 @@ cd services/docs      && pnpm install && pnpm dev       # :3000 (ou premier port
 |---------|---------|-----------------|
 | `www.nidalheim.com` | Site vitrine | Cloudflare (proxied) |
 | `docs.nidalheim.com` | Documentation interne (admin-only) | Cloudflare (proxied) |
+| `admin.nidalheim.com` | Console d'administration (admin-only) | Cloudflare (proxied) |
 | `api-auth.nidalheim.com` | API Auth (REST) | Cloudflare (proxied) |
 | `api-game.nidalheim.com` | API Game (WebSocket) | **VPS direct (Let's Encrypt)** |
 
@@ -239,7 +245,7 @@ Canal privé et procédure en cas de fuite de secret : [SECURITY.md](SECURITY.md
 
 ## Licence
 
-**Propriétaire — tous droits réservés.** Voir [LICENSE](LICENSE).
+**Propriétaire — tous droits réservés.** Voir [LICENSE](LICENSE.md).
 
 Aucune permission d'utilisation, de copie, de modification ou de
 redistribution n'est accordée sans autorisation écrite de l'équipe. Le code

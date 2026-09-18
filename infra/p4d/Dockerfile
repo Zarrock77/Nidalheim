@@ -24,6 +24,10 @@ RUN mkdir /metadata && mkdir /library && mkdir /journals && mkdir /backup && mkd
 RUN chown $DOCKER_USER:$DOCKER_USER /metadata /library /journals /backup /ssl
 RUN chmod 700 /metadata /library /journals /backup /ssl
 
+RUN mkdir -p /opt/scripts
+COPY scripts/notify_discord.sh /opt/scripts/notify_discord.sh
+RUN chmod 555 /opt/scripts/notify_discord.sh
+
 USER $DOCKER_USER
 
 ENV P4PORT=ssl:1666
