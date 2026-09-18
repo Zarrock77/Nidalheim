@@ -120,6 +120,8 @@ Source de vérité : `infra/.env` (copié depuis `infra/.env.example`, gitignore
 | `CORS_ORIGINS` | api-auth | Liste séparée par virgules (default `https://www.nidalheim.com,http://localhost:3000`) |
 | `MFA_ENCRYPTION_KEY` | api-auth | 32 octets (hex ou base64) chiffrant les seeds TOTP. **À défaut, dérivée de `JWT_SECRET`** : une rotation du JWT rendrait alors tous les seeds illisibles |
 | `MFA_ISSUER` | api-auth | Nom affiché dans l'application d'authentification (default `Nidalheim`) |
+| `ADMIN_MFA_REQUIRED` | api-auth | Exige un facteur fort des comptes `admin` (default `true`). Interrupteur de secours, voir plus bas |
+| `SITE_URL` | services/admin | Où renvoyer un admin qui doit s'équiper (default `https://www.nidalheim.com`) |
 | `WEBAUTHN_RP_ID` | api-auth | Domaine auquel les passkeys sont liées. **Le changer les invalide toutes** (default : déduit de la première origine) |
 | `WEBAUTHN_RP_NAME` | api-auth | Nom présenté à l'authentificateur (default `Nidalheim`) |
 | `WEBAUTHN_ORIGINS` | api-auth | Origines autorisées à présenter une passkey (default : `CORS_ORIGINS`) |
@@ -151,6 +153,17 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
     `DELETE /admin/users/:id` (anonymisation RGPD)
   - Le middleware `requireAdmin` **relit rôle et statut en base** à chaque requête :
     le `role` du JWT est figé 15 min, il ne fait pas autorité
+  - Il exige aussi un **facteur fort** (TOTP confirmé **ou** passkey) : sans lui, toutes
+    les routes `/admin/*` répondent `403` avec `code: "admin_mfa_required"`, que la
+    console distingue d'un simple refus de rôle pour afficher le bon écran
+  - Le blocage porte sur `/admin/*`, **jamais sur la connexion** — un admin non équipé
+    doit pouvoir se connecter au site pour aller justement s'enrôler. Personne n'est
+    enfermé dehors : l'enrôlement est la porte de sortie
+  - Soupape : `ADMIN_MFA_REQUIRED=false` lève l'exigence sans redéploiement de code,
+    pour le jour où plus aucun administrateur ne peut s'enrôler (site en panne). Elle
+    est lue une fois au démarrage et ne désarme que cette vérification, pas le rôle
+  - `GET /admin/me` : sentinelle appelée par la console pour savoir si elle peut
+    afficher un tableau de bord ou doit réclamer un second facteur
   - Garde-fous : pas d'action sur soi-même, refus de toucher au dernier admin actif,
     toute sanction coupe les sessions, toute écriture est inscrite dans `admin_audit_log`
 - `GET /health` teste la base et répond `503` si elle est injoignable

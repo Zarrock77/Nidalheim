@@ -2,7 +2,11 @@ import Link from "next/link";
 import { auth } from "@/lib/auth";
 import { logout } from "@/app/login/actions";
 import { Nav } from "@/components/nav";
-import { Notice } from "@/components/ui";
+import { Notice, Panel } from "@/components/ui";
+import { getMe, AdminApiError, ADMIN_MFA_ERROR_CODE } from "@/lib/api";
+
+/** Le site porte les réglages de sécurité ; la console ne sait pas les éditer. */
+const SITE_URL = process.env.SITE_URL || "https://www.nidalheim.com";
 
 export default async function DashboardLayout({
   children,
@@ -10,6 +14,22 @@ export default async function DashboardLayout({
   children: React.ReactNode;
 }) {
   const session = await auth();
+
+  /**
+   * Une seule requête sentinelle plutôt que de laisser chaque page échouer
+   * séparément : un admin sans facteur fort verrait autrement une console
+   * criblée d'erreurs, sans jamais apprendre ce qu'on attend de lui.
+   *
+   * Les autres erreurs sont laissées aux pages, qui savent les présenter dans
+   * leur contexte.
+   */
+  let needsSecondFactor = false;
+  try {
+    await getMe();
+  } catch (err) {
+    needsSecondFactor =
+      err instanceof AdminApiError && err.code === ADMIN_MFA_ERROR_CODE;
+  }
 
   return (
     <div className="min-h-screen">
@@ -54,9 +74,11 @@ export default async function DashboardLayout({
           </div>
         </div>
 
-        <div className="mx-auto max-w-[1400px] px-6">
-          <Nav />
-        </div>
+        {!needsSecondFactor && (
+          <div className="mx-auto max-w-[1400px] px-6">
+            <Nav />
+          </div>
+        )}
       </header>
 
       <main className="mx-auto max-w-[1400px] px-6 py-8">
@@ -68,7 +90,7 @@ export default async function DashboardLayout({
             </Notice>
           </div>
         )}
-        {children}
+        {needsSecondFactor ? <SecondFactorRequired /> : children}
       </main>
 
       <footer className="border-t border-[#d6af36]/10 px-6 py-6">
@@ -79,5 +101,48 @@ export default async function DashboardLayout({
         </p>
       </footer>
     </div>
+  );
+}
+
+/**
+ * Écran opposé à un administrateur qui n'a pas encore de facteur fort.
+ *
+ * Il dit où aller plutôt que de se contenter de refuser : l'enrôlement se fait
+ * sur le site, la console ne sait pas éditer les réglages de sécurité. Rien
+ * n'est définitivement fermé — c'est une porte à ouvrir, pas un mur.
+ */
+function SecondFactorRequired() {
+  return (
+    <Panel title="Double authentification requise" tone="danger">
+      <div className="flex flex-col gap-4 text-[13px] text-[#eaeaea]">
+        <p>
+          Cette console permet de bannir des comptes, de réinitialiser des mots de passe
+          et de lire les échanges des joueurs. Un mot de passe seul n&apos;y donne plus
+          accès.
+        </p>
+        <p className="text-[#9b9ba8]">
+          Activez une <strong className="text-[#eaeaea]">passkey</strong> ou la{" "}
+          <strong className="text-[#eaeaea]">double authentification</strong> sur votre
+          compte, puis rechargez cette page. L&apos;une ou l&apos;autre suffit.
+        </p>
+
+        <a
+          href={`${SITE_URL}/settings/security`}
+          target="_blank"
+          rel="noreferrer"
+          className="reverse-radius-sm font-display inline-flex h-11 w-fit items-center border border-[#d6af36] bg-[#d6af36] px-5 text-[12px] uppercase tracking-[0.2em] text-[#0a0a0f] transition-colors hover:border-[#b89520] hover:bg-[#b89520]"
+        >
+          Régler ma sécurité
+        </a>
+
+        <p className="border-t border-[#d6af36]/10 pt-4 text-[11px] text-[#9b9ba8]">
+          Plus aucun administrateur ne peut s&apos;enrôler — site indisponible, par
+          exemple ? La variable <code className="text-[#d6af36]">ADMIN_MFA_REQUIRED</code>{" "}
+          d&apos;<code className="text-[#d6af36]">api-auth</code>, mise à{" "}
+          <code className="text-[#d6af36]">false</code>, lève cette exigence le temps de
+          rétablir la situation.
+        </p>
+      </div>
+    </Panel>
   );
 }

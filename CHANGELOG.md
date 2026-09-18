@@ -41,6 +41,11 @@ Ce que chaque incrément signifie ici :
 - **Double authentification TOTP** (RFC 6238) et dix codes de secours à usage
   unique. Seed chiffré en AES-256-GCM, anti-rejeu par mémorisation du dernier
   pas de temps accepté. Révocation possible depuis la console, journalisée.
+- **Second facteur obligatoire pour les comptes `admin`** : sans TOTP confirmé ni
+  passkey, les routes `/admin/*` répondent `403` et la console affiche un écran
+  d'enrôlement au lieu du tableau de bord. La connexion, elle, reste ouverte —
+  sans quoi un administrateur non équipé ne pourrait plus aller s'enrôler.
+  `ADMIN_MFA_REQUIRED=false` lève l'exigence en cas d'urgence.
 - **Limitation de débit** sur `/login`, `/mfa/verify` et `/webauthn/login/*`,
   jusqu'ici absente.
 - Tables `webauthn_credentials`, `webauthn_challenges`, `user_mfa`,

@@ -17,7 +17,7 @@ import {
   getActivitySeries,
   listNpcs,
 } from '../services/admin.js';
-import { clearAllFactors } from '../services/mfa.js';
+import { clearAllFactors, getMfaState } from '../services/mfa.js';
 import pool from '../services/db.js';
 
 const router = Router();
@@ -42,6 +42,22 @@ async function isLastAdmin(userId: string): Promise<boolean> {
 }
 
 // ---------------------------------------------------------------- lecture
+
+/**
+ * Sentinelle de la console : la route la moins coûteuse qui passe par
+ * `requireAdmin`. La console l'appelle en premier pour savoir si elle a le
+ * droit d'afficher un tableau de bord, ou si elle doit réclamer un second
+ * facteur — sans avoir à interpréter l'échec de chaque page.
+ */
+router.get('/admin/me', async (req: Request, res: Response) => {
+  const actor = req.admin!;
+  try {
+    res.json({ ...actor, factors: await getMfaState(actor.id) });
+  } catch (err) {
+    console.error('[admin] me failed', err);
+    res.status(500).json({ error: 'Failed to load current admin' });
+  }
+});
 
 router.get('/admin/stats', async (_req: Request, res: Response) => {
   try {

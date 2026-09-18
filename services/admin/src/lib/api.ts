@@ -22,11 +22,20 @@ export class AdminApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    /**
+     * Code machine rendu par api-auth quand le refus appelle une conduite
+     * particuliere. Aujourd'hui un seul : `admin_mfa_required`, qui distingue
+     * « equipez-vous » de « vous n'avez rien a faire ici ».
+     */
+    public readonly code?: string,
   ) {
     super(message);
     this.name = "AdminApiError";
   }
 }
+
+/** Le compte est bien administrateur, mais il lui manque un facteur fort. */
+export const ADMIN_MFA_ERROR_CODE = "admin_mfa_required";
 
 /**
  * Appelle une route /admin de api-auth avec le bearer de la session courante.
@@ -59,13 +68,15 @@ export async function adminFetch<T>(
 
   if (!res.ok) {
     let message = `Request failed with ${res.status}`;
+    let code: string | undefined;
     try {
-      const body = (await res.json()) as { error?: string };
+      const body = (await res.json()) as { error?: string; code?: string };
       if (body.error) message = body.error;
+      code = body.code;
     } catch {
       // Corps non JSON : on garde le message par defaut.
     }
-    throw new AdminApiError(res.status, message);
+    throw new AdminApiError(res.status, message, code);
   }
 
   return (await res.json()) as T;
@@ -216,4 +227,24 @@ export function getAudit(limit = 50, offset = 0) {
 
 export function getNpcs() {
   return adminFetch<{ npcs: AdminNpc[] }>("/admin/npcs");
+}
+
+export interface AdminMe {
+  id: string;
+  username: string;
+  role: string;
+  factors: {
+    totpEnabled: boolean;
+    backupCodesRemaining: number;
+    passkeys: number;
+  };
+}
+
+/**
+ * Sentinelle : la route /admin la moins couteuse. Le layout l'appelle pour
+ * savoir s'il peut afficher un tableau de bord — un refus `admin_mfa_required`
+ * y repond mieux qu'une page d'erreur par section.
+ */
+export function getMe() {
+  return adminFetch<AdminMe>("/admin/me");
 }

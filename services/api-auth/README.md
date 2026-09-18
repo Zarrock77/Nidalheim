@@ -91,6 +91,11 @@ insensibles au hameçonnage auquel un code à six chiffres reste exposé.
 - **Limitation de débit en mémoire de processus** (`middleware/rateLimit.ts`) :
   compter en base transformerait une attaque en charge PostgreSQL. À remplacer
   le jour où le service tournera en plusieurs répliques.
+- **Un compte `admin` sans facteur fort n'ouvre plus la console** : `requireAdmin`
+  exige un TOTP confirmé ou une passkey, et répond sinon `403` avec
+  `code: "admin_mfa_required"`. Le blocage porte sur `/admin/*`, jamais sur la
+  connexion — sans quoi un admin non équipé ne pourrait plus aller s'enrôler.
+  `ADMIN_MFA_REQUIRED=false` lève l'exigence en cas d'urgence.
 - **Rien n'expire tout seul** depuis l'abandon de Redis : les lectures filtrent
   sur `expires_at`, et `index.ts` balaie les lignes périmées toutes les dix
   minutes.
@@ -119,6 +124,7 @@ Le serveur démarre sur le port `3001`. Les variables sont lues depuis
 | `DEVICE_VERIFICATION_BASE_URL` | Base de la page d'approbation `/device` | déduit de `X-Forwarded-Host` |
 | `MFA_ENCRYPTION_KEY` | 32 octets (hex ou base64) pour chiffrer les seeds TOTP | dérivé de `JWT_SECRET` |
 | `MFA_ISSUER` | Nom affiché dans l'application d'authentification | `Nidalheim` |
+| `ADMIN_MFA_REQUIRED` | Exige un facteur fort des comptes `admin` | `true` |
 | `WEBAUTHN_RP_ID` | Domaine auquel les passkeys sont liées | déduit de la première origine |
 | `WEBAUTHN_RP_NAME` | Nom présenté à l'authentificateur | `Nidalheim` |
 | `WEBAUTHN_ORIGINS` | Origines autorisées à présenter une passkey | `CORS_ORIGINS` |

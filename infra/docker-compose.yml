@@ -44,6 +44,9 @@ services:
       - AUTH_URL=https://admin.nidalheim.com
       - AUTH_TRUST_HOST=true
       - HOST_SNAPSHOT_PATH=/var/lib/nidalheim/ops/host.json
+      # Où envoyer un admin qui doit encore s'équiper d'un second facteur :
+      # les réglages de sécurité vivent sur le site, pas dans la console.
+      - SITE_URL=https://www.nidalheim.com
     volumes:
       # Lecture seule, et rien d'autre : pas de socket Docker, pas de sudo.
       # Le collecteur systemd de l'hôte est le seul à écrire ici.
@@ -74,6 +77,9 @@ services:
       # illisibles tous les seeds TOTP enrôlés.
       - MFA_ENCRYPTION_KEY=${MFA_ENCRYPTION_KEY}
       - MFA_ISSUER=Nidalheim
+      # Interrupteur de secours : à passer à "false" le jour où plus aucun
+      # administrateur ne peut s'enrôler, et à remettre aussitôt après.
+      - ADMIN_MFA_REQUIRED=${ADMIN_MFA_REQUIRED:-true}
       # Le RP ID lie les passkeys à un domaine : le changer les invalide toutes.
       - WEBAUTHN_RP_ID=nidalheim.com
       - WEBAUTHN_RP_NAME=Nidalheim

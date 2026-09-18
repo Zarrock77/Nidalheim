@@ -22,6 +22,9 @@ function actorRow(overrides: Record<string, unknown> = {}) {
     role: "admin",
     status: "active",
     deleted_at: null,
+    // Somme « TOTP confirme + passkeys », telle que la calcule requireAdmin.
+    // Par defaut un admin equipe : les tests de moderation portent sur autre chose.
+    strong_factors: "1",
     ...overrides,
   };
 }
@@ -132,7 +135,7 @@ describe("garde des routes /admin", () => {
 
   it("laisse passer un admin actif", async () => {
     query.mockImplementation(async (text: string) => {
-      if (text.includes("FROM users WHERE id = $1")) {
+      if (text.includes("FROM users u WHERE u.id = $1")) {
         return { rows: [actorRow()], rowCount: 1 };
       }
       return { rows: [{}], rowCount: 1 };
@@ -150,7 +153,7 @@ describe("garde-fous de moderation", () => {
 
   beforeEach(() => {
     query.mockImplementation(async (text: string) => {
-      if (text.includes("FROM users WHERE id = $1")) {
+      if (text.includes("FROM users u WHERE u.id = $1")) {
         return { rows: [actorRow()], rowCount: 1 };
       }
       return { rows: [{}], rowCount: 1 };
@@ -188,7 +191,7 @@ describe("garde-fous de moderation", () => {
 
   it("refuse de retirer le dernier admin actif", async () => {
     query.mockImplementation(async (text: string) => {
-      if (text.includes("FROM users WHERE id = $1")) {
+      if (text.includes("FROM users u WHERE u.id = $1")) {
         return { rows: [actorRow()], rowCount: 1 };
       }
       // isLastAdmin : plus aucun autre admin actif.
@@ -223,5 +226,85 @@ describe("garde-fous de moderation", () => {
     });
 
     expect(res.status).toBe(400);
+  });
+});
+
+/**
+ * Un compte d'administration sans facteur fort n'ouvre plus la console.
+ * Le refus doit rester distinct de « ce compte n'est pas admin » : ce n'est
+ * pas le meme ecran cote console, ni la meme conduite a tenir.
+ */
+describe("second facteur obligatoire pour les administrateurs", () => {
+  const token = () => signAccessToken({ id: ADMIN_ID, username: "eirik", role: "admin" });
+
+  /** `strong_factors` est la somme « TOTP confirme + passkeys » calculee en base. */
+  function withStrongFactors(count: string) {
+    query.mockImplementation(async (text: string) => {
+      if (text.includes("FROM users u WHERE u.id = $1")) {
+        return { rows: [actorRow({ strong_factors: count })], rowCount: 1 };
+      }
+      return { rows: [{}], rowCount: 1 };
+    });
+  }
+
+  it.each(ROUTES)("$method $path refuse un admin sans facteur fort", async (route) => {
+    withStrongFactors("0");
+
+    const res = await call(route, token());
+
+    expect(res.status).toBe(403);
+  });
+
+  it("dit pourquoi il refuse, sans se confondre avec un compte non admin", async () => {
+    withStrongFactors("0");
+
+    const res = await call(ROUTES[0], token());
+    const body = (await res.json()) as { error: string; code?: string };
+
+    expect(res.status).toBe(403);
+    expect(body.code).toBe("admin_mfa_required");
+    expect(body.error).toMatch(/second factor/i);
+  });
+
+  it("ne met pas ce code sur un refus de role", async () => {
+    query.mockImplementation(async (text: string) => {
+      if (text.includes("FROM users u WHERE u.id = $1")) {
+        return { rows: [actorRow({ role: "player" })], rowCount: 1 };
+      }
+      return { rows: [{}], rowCount: 1 };
+    });
+
+    const res = await call(ROUTES[0], signAccessToken({ id: ADMIN_ID, username: "eirik", role: "player" }));
+    const body = (await res.json()) as { error: string; code?: string };
+
+    expect(res.status).toBe(403);
+    expect(body.code).toBeUndefined();
+  });
+
+  it("laisse passer un admin qui porte un TOTP ou une passkey", async () => {
+    withStrongFactors("1");
+
+    const res = await call(ROUTES[0], token());
+
+    expect(res.status).toBe(200);
+  });
+
+  it("compte indifferemment TOTP et passkeys", async () => {
+    // Deux facteurs, peu importe lesquels : la somme seule est consultee.
+    withStrongFactors("2");
+
+    const res = await call(ROUTES[0], token());
+
+    expect(res.status).toBe(200);
+  });
+
+  it("n'accepte pas un compte dont les facteurs ont ete revoques", async () => {
+    withStrongFactors("1");
+    expect((await call(ROUTES[0], token())).status).toBe(200);
+
+    // Revocation depuis la console : l'acces doit tomber a la requete suivante,
+    // sans attendre l'expiration du jeton.
+    withStrongFactors("0");
+    expect((await call(ROUTES[0], token())).status).toBe(403);
   });
 });
