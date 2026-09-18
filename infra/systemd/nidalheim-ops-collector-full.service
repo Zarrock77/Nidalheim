@@ -1,0 +1,34 @@
+[Unit]
+Description=Nidalheim — instantané complet (dépendances incluses)
+Documentation=file:///home/ubuntu/Nidalheim/infra/ops/README.md
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+Environment=NIDALHEIM_ROOT=/home/ubuntu/Nidalheim
+Environment=OUTPUT_DIR=/var/lib/nidalheim/ops
+# Mettre a 1 pour rafraichir l'index apt a chaque passage. Laisse a 0 : le
+# timer apt-daily d'Ubuntu s'en charge deja, et le collecteur reste ainsi
+# strictement passif.
+Environment=APT_REFRESH=0
+# Le relevé des dépendances se fait sur le checkout staging : c'est le seul où
+# les node_modules existent hors conteneur.
+Environment=DEPS_ROOT=/home/ubuntu/Nidalheim-staging
+# ProtectHome est en lecture seule : les gestionnaires de paquets doivent donc
+# écrire leur cache ailleurs que dans ~/.
+Environment=XDG_CACHE_HOME=/var/lib/nidalheim/cache
+Environment=npm_config_cache=/var/lib/nidalheim/cache/npm
+ExecStart=/home/ubuntu/Nidalheim/infra/ops/collect-host-snapshot.sh --full
+
+# Le script a besoin de root pour lire le socket Docker et les certificats,
+# mais rien ne justifie qu'il puisse ecrire ailleurs que dans son dossier.
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/nidalheim
+PrivateTmp=true
+NoNewPrivileges=true
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

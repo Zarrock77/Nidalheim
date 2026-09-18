@@ -305,3 +305,116 @@ html {
  
  
  
+
+/* ---------------------------------------------------------------------------
+   Design system — maquette « Nidalheim Home » (Claude Design)
+   Typographie fluide récurrente + animations de la démonstration PNJ.
+   --------------------------------------------------------------------------- */
+
+@layer components {
+  /* Surtitre numéroté des sections : « 01 — Live dialogue » */
+  .eyebrow {
+    font: 500 11px/1 "Inter", sans-serif;
+    letter-spacing: 0.34em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+  }
+
+  /* Titre de section */
+  .section-title {
+    font: 600 clamp(24px, 3.4vw, 38px) / 1.2 "Cinzel", serif;
+    letter-spacing: 0.14em;
+    color: var(--foreground);
+  }
+
+  /* Chapô / texte d'introduction */
+  .lede {
+    font: 300 clamp(15px, 1.8vw, 17px) / 1.85 "Inter", sans-serif;
+    text-wrap: pretty;
+  }
+
+  /* Annotations techniques et métadonnées (poids du build, latences, specs) */
+  .mono-note {
+    font: 400 11px/1.6 ui-monospace, monospace;
+    color: var(--muted-foreground);
+  }
+
+  /* Fond de substitution affiché tant qu'aucune capture n'est fournie */
+  .asset-hatch {
+    background: repeating-linear-gradient(
+      135deg,
+      #121218 0 14px,
+      #15151c 14px 28px
+    );
+  }
+}
+
+/* Animations de la section de démonstration PNJ */
+@keyframes wf {
+  0%,
+  100% {
+    transform: scaleY(0.2);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes caret {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes scrollrule {
+  0% {
+    transform: translateY(-100%);
+  }
+  100% {
+    transform: translateY(100%);
+  }
+}
+
+/* Focus clavier visible partout (defaut n°16 du cahier des charges).
+   Hors @layer a dessein : le `* { outline-ring/50 }` de la base ecraserait
+   la couleur si cette regle vivait dans le meme layer. */
+:focus-visible {
+  outline: 2px solid var(--secondary);
+  outline-offset: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Teintes complementaires introduites par la maquette home.
+   - primary-bright : bleu eclairci, seul lisible en 11px sur #0a0a0f
+   - secondary-dim  : or eteint, barres creuses de la waveform
+   - surface-gold   : fond or tres sombre des bandeaux de piliers */
+:root {
+  --primary-bright: #6fd0ef;
+  --secondary-dim: #8a6f1c;
+  --surface-gold: #16130d;
+}
+
+@theme inline {
+  --color-primary-bright: var(--primary-bright);
+  --color-secondary-dim: var(--secondary-dim);
+  --color-surface-gold: var(--surface-gold);
+}

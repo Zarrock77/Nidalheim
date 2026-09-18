@@ -5,6 +5,8 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     hostname: perforce
+    env_file:
+      - .env
     environment:
       - P4PORT=ssl:1666
       - P4NAME=perforceserver
@@ -14,7 +16,6 @@ services:
       - "serverjournals:/journals"
       - "servercheckpoints:/checkpoints"
       - "ssl:/ssl"
-      - /opt/scripts/notify_discord.sh:/opt/scripts/notify_discord.sh:ro
     ports:
       - 1666:1666
 

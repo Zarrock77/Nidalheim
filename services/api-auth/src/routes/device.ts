@@ -11,18 +11,14 @@ import {
 import { signAccessToken, signRefreshToken, verifyToken, AccessTokenPayload } from '../services/jwt.js';
 import { storeRefreshToken } from '../services/sessions.js';
 import { getUserById } from '../services/user.js';
+// Mêmes chaînes d'erreur que les autres routes porteuses : le client web les
+// compare pour déclencher son renouvellement transparent, elles n'ont donc
+// qu'une seule définition (middleware/requireUser.ts).
+import { ERR_MISSING_AUTH, ERR_INVALID_TOKEN } from '../middleware/requireUser.js';
 
 const router = Router();
 
 const CLIENT_NAME = 'Nidalheim Game';
-
-/**
- * Error strings matched by the web client's transparent refresh logic
- * (see services/site/src/lib/auth/AuthContext.tsx). Don't reword without
- * updating the client.
- */
-const ERR_MISSING_AUTH = 'Missing or invalid Authorization header';
-const ERR_INVALID_TOKEN = 'Invalid or expired access token';
 
 function deviceVerificationBaseUrl(req: Request): string {
   const fromEnv = process.env.DEVICE_VERIFICATION_BASE_URL;

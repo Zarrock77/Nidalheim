@@ -1,0 +1,27 @@
+[Unit]
+Description=Nidalheim — instantané de l'hôte pour le dashboard admin
+Documentation=file:///home/ubuntu/Nidalheim/infra/ops/README.md
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+Environment=NIDALHEIM_ROOT=/home/ubuntu/Nidalheim
+Environment=OUTPUT_DIR=/var/lib/nidalheim/ops
+# Mettre a 1 pour rafraichir l'index apt a chaque passage. Laisse a 0 : le
+# timer apt-daily d'Ubuntu s'en charge deja, et le collecteur reste ainsi
+# strictement passif.
+Environment=APT_REFRESH=0
+ExecStart=/home/ubuntu/Nidalheim/infra/ops/collect-host-snapshot.sh
+
+# Le script a besoin de root pour lire le socket Docker et les certificats,
+# mais rien ne justifie qu'il puisse ecrire ailleurs que dans son dossier.
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/nidalheim
+PrivateTmp=true
+NoNewPrivileges=true
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

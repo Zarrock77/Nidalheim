@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, LogOut, User } from "lucide-react";
+import { ChevronDown, LogOut, Shield, User } from "lucide-react";
 import { useAuth } from "@/lib/auth/AuthContext";
 
 export const UserMenu: React.FC = () => {
@@ -75,6 +76,14 @@ export const UserMenu: React.FC = () => {
                   </div>
                 )}
               </div>
+              <Link
+                href="/settings/security"
+                onClick={() => setOpen(false)}
+                className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-foreground hover:bg-[#1a1a24]"
+              >
+                <Shield size={14} className="text-muted-foreground" />
+                Security
+              </Link>
               <button
                 type="button"
                 onClick={() => {

@@ -1,10 +1,11 @@
-"use client";
-
 import React from "react";
-import { motion } from "motion/react";
 import Link from "next/link";
 import { PatchNoteMeta } from "@/features/patch-notes/types";
 
+/**
+ * Carte de patch note : liseré or et coins concaves, comme le reste du site
+ * (l'ancienne carte utilisait un border-left et un rounded-lg incohérents).
+ */
 export const PatchNoteCard: React.FC<PatchNoteMeta> = ({
   slug,
   title,
@@ -13,25 +14,25 @@ export const PatchNoteCard: React.FC<PatchNoteMeta> = ({
   summary,
 }) => {
   return (
-    <Link href={`/patch-notes/${slug}`}>
-      <motion.div
-        initial={{ opacity: 0, x: -30 }}
-        whileInView={{ opacity: 1, x: 0 }}
-        viewport={{ once: true }}
-        transition={{ duration: 0.5, delay: 0.1 }}
-        className="bg-gradient-to-r from-card to-muted border-l-4 border-secondary p-6 rounded-lg hover:border-primary transition-all duration-300 mb-6"
+    <Link
+      href={`/patch-notes/${slug}`}
+      className="rr-mask block bg-secondary p-px"
+      style={{ "--rr": "10px" } as React.CSSProperties}
+    >
+      <div
+        className="rr-mask bg-card px-[clamp(22px,3vw,34px)] py-[clamp(24px,3vw,32px)]"
+        style={{ "--rr": "10px", "--rr-off": "1px" } as React.CSSProperties}
       >
-        <div className="flex justify-between items-start mb-3">
-          <span className="text-primary font-mono text-3xl font-semibold">
-            {version}
-          </span>
-          <span className="text-muted-foreground text-lg">{date}</span>
-        </div>
-        <h4 className="text-3xl md:text-4xl font-['Cinzel'] text-secondary mb-4">
+        <p className="m-0 mb-3.5 font-['Inter'] text-[10px] leading-none font-medium tracking-[0.3em] text-secondary uppercase">
+          {version} &middot; {date}
+        </p>
+        <h3 className="m-0 mb-2.5 font-['Cinzel'] text-[clamp(19px,2.2vw,23px)] leading-[1.25] font-semibold tracking-[0.06em] text-foreground">
           {title}
-        </h4>
-        <p className="text-muted-foreground text-lg">{summary}</p>
-      </motion.div>
+        </h3>
+        <p className="m-0 font-['Inter'] text-sm leading-[1.75] font-light text-muted-foreground [text-wrap:pretty]">
+          {summary}
+        </p>
+      </div>
     </Link>
   );
 };
