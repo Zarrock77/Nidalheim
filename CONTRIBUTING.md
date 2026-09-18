@@ -1,7 +1,7 @@
 # Contribuer à Nidalheim (backend)
 
 Ce dépôt est le monorepo backend de **Nidalheim**, projet EIP Epitech (promo 2027).
-Le code est **propriétaire, tous droits réservés** ([LICENSE](LICENSE)) : le
+Le code est **propriétaire, tous droits réservés** ([LICENSE](LICENSE.md)) : le
 développement est porté par l'équipe projet et les contributions externes ne sont
 pas sollicitées. Toute contribution acceptée le serait sous ce même régime.
 
@@ -13,7 +13,7 @@ Ces règles valent pour toute l'équipe, y compris les mainteneurs.
 |---|---|
 | Maturité | Beta — périmètre Greenlight F01–F24 |
 | Support garanti | Aucun. Pas de SLA, pas d'engagement de réponse |
-| Contributions externes | Non sollicitées — projet propriétaire, voir [LICENSE](LICENSE). Une issue reste la bienvenue |
+| Contributions externes | Non sollicitées — projet propriétaire, voir [LICENSE](LICENSE.md). Une issue reste la bienvenue |
 | Mainteneurs | *à compléter — 1 à 2 noms, avec leur handle GitHub* |
 
 ## Mise en route
