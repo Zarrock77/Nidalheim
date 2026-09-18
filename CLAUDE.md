@@ -8,7 +8,7 @@ Nidalheim — monorepo backend pour un jeu UE5 (dark fantasy nordique). Auth JWT
 
 ```
 services/api-auth/   # API REST auth (Express 5, JWT HS256, bcrypt, passkeys, TOTP, PostgreSQL)
-services/api-game/   # API WebSocket temps-réel (ws, Groq LLM, Deepgram STT, Cartesia TTS)
+services/api-game/   # API WebSocket temps-réel (ws, TypeScript, OpenAI LLM + Groq en secours, Deepgram STT, Cartesia TTS)
 services/db/         # Schéma + migrations PostgreSQL (Drizzle ORM)
 services/site/       # Site vitrine + register/login (Next.js 16, React 19, Tailwind 4)
 services/docs/       # Documentation interne (Nextra 4, admin-only)
@@ -28,7 +28,7 @@ cd services/db && pnpm migrate
 
 # Dev services
 cd services/api-auth && npm run dev     # :3001
-cd services/api-game && pnpm start      # :3002
+cd services/api-game && pnpm dev        # :3002 (tsx watch ; `pnpm start` exige `pnpm build`)
 cd services/site && pnpm dev            # :3000
 cd services/docs && pnpm dev --port 3004 # :3000 conflict avec site, utiliser un autre port
 cd services/admin && pnpm dev           # :3005
@@ -57,7 +57,7 @@ cd services/admin && pnpm build
 - **Quotes** : double quotes (`"`)
 - **Semicolons** : oui, toujours
 - **Indentation** : 2 espaces
-- **TypeScript strict** : activé partout sauf `services/api-game` (JavaScript ESM pur)
+- **TypeScript strict** : activé partout, `services/api-game` compris (migré depuis le JavaScript ESM ; `tsc` vers `dist/`)
 - **Imports backend** : relatifs avec extension `.js` (`import foo from './routes/register.js'`)
 - **Imports frontend** : alias `@/` vers `src/` (`import { X } from "@/components/X"`)
 - **Composants React** : PascalCase, server components par défaut, `"use client"` si nécessaire
@@ -131,10 +131,15 @@ Source de vérité : `infra/.env` (copié depuis `infra/.env.example`, gitignore
 | `HOST_SNAPSHOT_PATH` | services/admin | Instantané de l'hôte, monté en lecture seule (default `/var/lib/nidalheim/ops/host.json`) |
 | `PROBE_*_URL` | services/admin | Surcharge des cibles de sonde de santé (default : noms du réseau Docker) |
 | `NEXT_PUBLIC_API_AUTH_URL` | services/site | URL de api-auth, inliné au build (default fallback `https://api-auth.nidalheim.com`) |
-| `OPENAI_API_KEY` | api-game | Clé OpenAI (fallback LLM, jamais utilisé en pratique) |
+| `OPENAI_API_KEY` | api-game | Clé OpenAI — **provider primaire** du chat PNJ et de l'extension de donjon |
 | `DEEPGRAM_API_KEY` | api-game | Speech-to-text (voice pipeline) |
-| `LLM_API_KEY` | api-game | Clé Groq (text + voice chat) |
-| `LLM_BASE_URL` / `LLM_MODEL` | api-game | Override LLM (default Groq + llama-3.1-8b-instant) |
+| `LLM_API_KEY` | api-game | Clé Groq — provider de **secours** du chat, primaire du générateur de quêtes |
+| `LLM_BASE_URL` | api-game | Endpoint du provider principal (default `https://api.groq.com/openai/v1`) |
+| `LLM_MODEL` | api-game | Modèle du **générateur de quêtes** uniquement (default `llama-3.1-8b-instant`) — ne touche pas au chat |
+| `CHAT_LLM_MODEL` | api-game | Modèle **Groq** de secours du chat PNJ (default `llama-3.3-70b-versatile`) |
+| `OPENAI_FALLBACK_MODEL` | api-game | **Nom trompeur** : modèle OpenAI *primaire*, chat (default effectif `gpt-4o-mini`) et donjon (default `gpt-5.4-mini`) |
+| `QUEST_LLM_API_KEY` / `QUEST_LLM_BASE_URL` / `QUEST_LLM_MODEL` | api-game | Surcharges du générateur de quêtes, sinon retombe sur les `LLM_*` |
+| `DUNGEON_LLM_MODEL` | api-game | Modèle Groq de secours pour l'extension de donjon |
 | `TTS_PROVIDER` | api-game | `cartesia` (default) ou `elevenlabs` |
 | `CARTESIA_API_KEY` / `CARTESIA_VOICE_ID` / `CARTESIA_MODEL` | api-game | Provider TTS principal |
 | `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` | api-game | Provider TTS fallback (optionnel) |
@@ -202,13 +207,18 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
 - bcrypt 12 rounds
 - Users et `player_profiles` dans PostgreSQL (schéma partagé avec `services/db`)
 
-### api-game (WebSocket + JavaScript ESM + pnpm)
+### api-game (WebSocket + TypeScript + pnpm)
 - Endpoints WS : `/text` (chat LLM simple) et `/audio` (pipeline voice streaming)
 - Auth par query param `?token=<JWT>` (vérif HS256 avec `JWT_SECRET`)
 - Sélection du PNJ via query param `?npc=<id>` (fallback `default` si absent ou inconnu)
 - Heartbeat ping/pong toutes les 30s
-- **`/text`** : Groq Llama 3.1 8B par défaut, historique persistant (table `chat_messages` scopée par `(user_id, npc_id)`)
-- **`/audio`** : Deepgram STT → Groq Llama 3.3 70B (streaming) → Cartesia TTS (streaming, persistent WS) ou ElevenLabs (per-turn)
+- **`/text`** : OpenAI `gpt-4o-mini` par défaut, historique persistant (table `chat_messages` scopée par `(user_id, npc_id)`)
+- **`/audio`** : Deepgram STT → OpenAI (streaming) → Cartesia TTS (streaming, persistent WS) ou ElevenLabs (per-turn)
+- **Un seul `ChatEngine`** pour le texte et le vocal (`providers/chatEngine.ts`) : **OpenAI en primaire, Groq en secours** si OpenAI manque, échoue ou rate-limit (tool-calling fiable, `temperature: 0` + seed supportés ; Llama flanche sur les outils). En streaming, une bascule n'a plus lieu dès que du texte est parti — le TTS recevrait la réponse en double
+- ⚠️ **Les commentaires de `index.ts` et le docblock de `ChatEngine` disent encore l'inverse** (« Groq en primaire »). Ils sont périmés depuis `f1cebb3`, qui a inversé l'ordre de `providers` dans `respond()` sans les toucher. L'ordre du tableau fait foi, pas les commentaires — ni le nom de `OPENAI_FALLBACK_MODEL`
+- ⚠️ **Le modèle OpenAI diffère selon le canal**, parce que `ChatEngine` est instancié deux fois. `index.ts` (canal `/text`) passe un `openaiModel` valant `gpt-4o-mini` tant que `OPENAI_FALLBACK_MODEL` n'est pas défini — le cas en prod. `audioPipeline.ts` (canal `/audio`) ne le passe pas, donc le default interne de `chatEngine.ts` s'applique : `gpt-5.4-mini`. Le vocal et l'écrit partagent l'historique mais pas le modèle
+- ⚠️ **La colonne `llm_model` de la table `npcs` n'est consommée nulle part** : `npcStore` la lit, `ChatRespondOptions.model` existe pour elle, aucun appelant ne la passe à `respond()`. La modifier en base n'a aucun effet
+- **Trois usages LLM distincts, ne pas les confondre** : le chat PNJ (**OpenAI** primaire, Groq secours), le générateur de quêtes (`questGenerator.ts`, `LLM_MODEL`, default `llama-3.1-8b-instant` — donc Groq) et l'extension de donjon (`dungeonExpansion.ts`, **OpenAI `gpt-5.4-mini`** primaire, Groq secours)
 - Client envoie `audio_config` pour régler le sample rate STT, `COMMIT` pour finaliser une utterance
 - Historique conversationnel par PNJ partagé entre `/text` et `/audio` via `ConversationStore` (Postgres)
 - Chaque PNJ a son propre `system_prompt` + `voice_id` + `llm_model` dans la table `npcs` (cache mémoire process via `npcStore`)

@@ -49,7 +49,7 @@ Le LLM est le même moteur que le chat texte (`providers/chatEngine.ts`) : appel
 | Type | Payload | Description |
 |------|---------|-------------|
 | JSON control | `{ type: "audio_config", sample_rate: 48000, device: "...", bluetooth_hfp: false }` | **Première frame obligatoire**. Permet à Deepgram d'être ouvert au bon sample rate. |
-| PCM base64 | `"<base64>"` (>100 bytes) | Chunk audio mono, 16-bit LE |
+| PCM base64 | `"<base64>"` (chaîne de plus de 100 caractères) | Chunk audio mono, 16-bit LE. Une frame plus courte qui n'est ni `COMMIT` ni un contrôle connu est **silencieusement ignorée** |
 | Control | `"COMMIT"` | Force la finalisation de l'utterance courante (push-to-talk release) |
 
 ### Server → Client (JSON uniquement)
@@ -58,9 +58,12 @@ Le LLM est le même moteur que le chat texte (`providers/chatEngine.ts`) : appel
 |--------|------------------|-------------|
 | `user_transcript_partial` | `"bonj..."` | Transcript interim Deepgram (affichable en typing) |
 | `user_transcript` | `"bonjour"` | Transcript final |
-| `text` | `"<full NPC reply>"` | Réponse complète du LLM (après `onComplete`) |
-| `audio` | `"<base64-pcm>"` | Chunk audio TTS streaming |
-| `error` | `"stt: ...", "llm: ...", "tts: ..."` | Erreur d'un composant |
+| `audio_start` | — | Ouvre une réponse vocale : `request_id`, `sample_rate: 24000`, `channels: 1`, `encoding: "pcm_s16le"` |
+| `audio` | `"<base64-pcm>"` | Chunk audio TTS streaming, porte le `request_id` de son `audio_start` |
+| `audio_end` | — | Clôt la réponse : `request_id`, `status`, `audio_frames`, `audio_chunks` |
+| `text` | `"<full NPC reply>"` | Réponse complète du LLM, envoyée **après** le dernier delta streamé |
+| `mission_started` / `mission_validation_result` | — | Events de mission, émis aussi sur ce canal (règles déterministes, cf. [api-game](/docs/backend/services/api-game)) |
+| `error` | `message` | Message en clair, destiné à l'affichage — voir **Gestion d'erreurs** |
 
 ## Déroulement d'un tour
 
@@ -81,7 +84,7 @@ Sur une utterance courte ("salut") :
 | Step | Latency observée |
 |------|------------------|
 | STT final (Deepgram) | 100-200 ms après fin d'élocution |
-| LLM first token (gpt-5.4-mini) | 200-400 ms |
+| LLM first token (OpenAI) | 200-400 ms |
 | TTS first chunk (Cartesia persistent) | 200-400 ms |
 | **Total** (fin élocution → first audio) | **~500-900 ms** |
 
@@ -93,7 +96,7 @@ Le gain principal de Cartesia vs ElevenLabs : **connexion WS persistante** pour 
 
 Le client envoie son `sample_rate` dans la première frame JSON. On attend cette info avant d'ouvrir Deepgram pour éviter un reconfigure au premier chunk audio (qui produit des transcripts vides sur les premiers 200ms).
 
-Pendant l'attente, les chunks PCM reçus sont mis en buffer (capped à ~1s d'audio @ 48kHz pour éviter l'OOM).
+Pendant l'attente, les chunks PCM reçus sont mis en buffer, capé à **200 chunks** (les plus anciens sont jetés). Une fois le tour en cours, la file d'entrée est capée à **15 s d'audio** au sample rate courant.
 
 ### 2. Cartesia persistent WS
 
@@ -107,18 +110,12 @@ tts.flush();               // finalise la synthèse
 ### 3. Hydrate + TTS warmup en parallèle
 
 ```js
-const hydrate = (async () => {
-  const history = await conversationStore.loadRecent(user.id);
-  if (history.length > 0) llm.setHistory(history);
-})();
-
 if (ttsRoute.persistent) {
-  await ttsRoute.instance.start();  // warm Cartesia
+  await ttsRoute.instance.start();  // warm Cartesia des pipeline.start()
 }
-await hydrate;
 ```
 
-Aucun des deux ne bloque le premier PTT.
+Le TTS est chauffé au démarrage du pipeline, sans attendre le premier PTT. L'historique, lui, **n'est pas hydraté une fois pour toutes** : `_handleUtterance` appelle `conversationStore.loadRecent(userId, npcId)` à **chaque** tour, pour que le fil reste synchrone avec le canal `/text` du même joueur. Un échec de chargement est journalisé et le tour continue sans historique.
 
 ### 4. Audio config mid-session
 
@@ -126,26 +123,36 @@ Si le user switche de micro (Bluetooth HFP ↔ micro intégré), le client renvo
 
 ## Gestion d'erreurs
 
-- **STT error** → `{ type: "error", message: "speech-to-text: ..." }`
-- **LLM error** → `{ type: "error", message: "llm: ..." }`
-- **TTS error** → `{ type: "error", message: "text-to-speech: ..." }`
+Les messages sont rédigés pour être affichés tels quels au joueur, pas pour être parsés :
 
-Les erreurs **ne coupent pas** la connexion — le pipeline peut retenter à l'utterance suivante.
+| Situation | `message` | Connexion |
+|---|---|---|
+| Erreur du socket Deepgram | `stt: <détail>` | maintenue |
+| Aucune parole reconnue à la finalisation | `Aucune parole reconnue. Reessayez votre phrase.` | maintenue |
+| Plus de 4 utterances en attente | `Trop de demandes vocales en attente. Attendez la reponse du PNJ.` | maintenue |
+| Tour LLM ou TTS en échec | `Le dialogue vocal a ete interrompu.` | maintenue |
+| Réponse vocale annulée en cours | `La generation vocale a ete interrompue. Vous pouvez reessayer.` | maintenue |
+| Entrée vocale en échec (STT déconnecté) | ex. `La reconnaissance vocale est deconnectee. Reessayez.` | **fermée** (`close(1011)`) |
+| Échec de `pipeline.start()` | `pipeline start: <détail>` | **fermée** |
 
-**Exception** : échec du `pipeline.start()` → `clientWs.close()` avec un message d'erreur JSON avant fermeture.
+Les deux derniers cas coupent la socket : une timeline STT cassée ne doit pas laisser des résultats du tour précédent contaminer le suivant. Tous les autres laissent le joueur réessayer.
+
+### Tours sérialisés
+
+Un seul tour vocal est traité à la fois. Pendant qu'un tour est en vol, les utterances suivantes sont empilées (**4 maximum**) et rejouées à la fin du tour courant ; au-delà, l'utterance est refusée par un `error`.
 
 ## Historique conversationnel
 
-Le contexte LLM est hydraté avec les 20 derniers tours (table `chat_messages`, ordre chronologique). Les tours user+assistant sont insérés **en transaction** après chaque `onComplete` du LLM pour éviter un état desynchronisé en cas de crash.
+Le contexte LLM est rechargé à chaque tour avec les 20 derniers échanges du couple `(user_id, npc_id)` (table `chat_messages`, ordre chronologique). Les tours user+assistant sont insérés **en transaction** une fois la réponse complète, en parallèle de la fin du TTS — la latence de la base ne retarde pas le dernier chunk audio.
 
 Le même historique est partagé avec l'endpoint `/text` — un utilisateur qui switch text ↔ voice retrouve son fil. Schéma de la table dans [Services / Database](/docs/backend/services/database#chat_messages).
 
 ## Debug
 
-`DEBUG_AUDIO_DUMP=1` → `/tmp/nidalheim-audio-<user>-<timestamp>.raw` contient le PCM16LE mono reçu du client. Relecture offline :
+`DEBUG_AUDIO_DUMP=1` → `/tmp/nidalheim-audio-<user>-<timestamp>.raw` contient le PCM16LE mono **16 kHz** reçu du client (le chemin `/tmp` est en dur). Relecture offline :
 
 ```bash
-ffplay -f s16le -ar 48000 -ac 1 /tmp/nidalheim-audio-Zarrock-1714000000.raw
+ffplay -f s16le -ar 16000 -ac 1 /tmp/nidalheim-audio-Zarrock-1714000000.raw
 ```
 
 À ne **jamais** activer en prod (disk usage).

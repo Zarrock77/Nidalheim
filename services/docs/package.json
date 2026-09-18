@@ -12,8 +12,10 @@
   },
   "dependencies": {
     "@tailwindcss/typography": "^0.5.19",
-    "next-auth": "^5.0.0-beta.25",
+    "@theguild/remark-mermaid": "^0.3.0",
+    "mermaid": "^12.0.0",
     "next": "16.2.4",
+    "next-auth": "^5.0.0-beta.25",
     "nextra": "^4.6.0",
     "nextra-theme-docs": "^4.6.0",
     "react": "19.2.5",
@@ -31,6 +33,9 @@
     "typescript": "^5"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["sharp", "unrs-resolver"]
+    "onlyBuiltDependencies": [
+      "sharp",
+      "unrs-resolver"
+    ]
   }
 }
