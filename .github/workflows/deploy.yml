@@ -106,6 +106,13 @@ jobs:
             ssh-add ~/.ssh/system
             cd "${{ env.PRODUCTION_ROOT }}"
 
+            # Le depot est prive depuis le 2026-09-18 : un remote HTTPS ne peut
+            # plus s'authentifier depuis le VPS, git reclame un identifiant et
+            # meurt en status 128. L'agent charge deja la cle juste au-dessus,
+            # on bascule donc le remote en SSH. Idempotent : si c'est deja fait,
+            # la commande ne change rien.
+            git remote set-url origin "git@github.com:${{ github.repository }}.git"
+
             git fetch origin main
             git checkout main
             git pull --ff-only origin main
@@ -174,19 +181,24 @@ jobs:
             eval $(ssh-agent -s)
             ssh-add ~/.ssh/system
 
-            PROD_ROOT="${{ env.PRODUCTION_ROOT }}"
             STAGING_ROOT="${{ env.STAGING_ROOT }}"
-            if [ -d "$PROD_ROOT/.git" ]; then
-              REPO_URL="$(git -C "$PROD_ROOT" config --get remote.origin.url)"
-            else
-              REPO_URL="git@github.com:Zarrock77/Nidalheim.git"
-            fi
+            # URL construite, plus deduite du checkout de production : celui-ci
+            # portait un remote HTTPS herite de l'epoque ou le depot etait
+            # public, et staging en heritait a son tour. Le job de production ne
+            # tourne pas sur un push staging, le corriger la-bas n'aurait donc
+            # rien change ici.
+            REPO_URL="git@github.com:${{ github.repository }}.git"
 
             if [ ! -d "$STAGING_ROOT/.git" ]; then
               git clone "$REPO_URL" "$STAGING_ROOT"
             fi
 
             cd "$STAGING_ROOT"
+            # Meme raison qu'en production : un checkout cree du temps ou le
+            # depot etait public a garde son remote HTTPS, que le clone
+            # ci-dessus ne corrige pas puisqu'il ne s'execute que la premiere
+            # fois. Idempotent.
+            git remote set-url origin "$REPO_URL"
             git fetch origin staging
             if ! git diff --quiet || ! git diff --cached --quiet; then
               echo "Staging checkout has local changes; refusing to overwrite it."
