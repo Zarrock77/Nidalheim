@@ -14,7 +14,7 @@ L'auth échoue (destroy socket) si :
 - le token est manquant
 - le JWT ne vérifie pas avec `JWT_SECRET` (HS256)
 
-Le paramètre `npc` sélectionne le PNJ (table `npcs` : `system_prompt`, `voice_id`, `llm_model`) ; fallback sur `default`.
+Le paramètre `npc` sélectionne le PNJ (table `npcs` : `system_prompt`, `voice_id`, `tts_model`, `llm_model`) ; fallback sur `default`, et un `npc` inconnu retombe dessus avec un avertissement. Les PNJ sont mis en cache mémoire par processus (`npcStore`) : une modification en base n'est vue qu'après redémarrage. `voice_id` et `tts_model` surchargent `CARTESIA_VOICE_ID` / `CARTESIA_MODEL` ; `llm_model`, lui, n'est consommé nulle part (voir plus bas).
 
 ### `/text` — chat + messages de contrôle
 
@@ -25,7 +25,10 @@ Le paramètre `npc` sélectionne le PNJ (table `npcs` : `system_prompt`, `voice_
 | `{"type":"mission_sync","missions":[...]}` | état des missions défini par le client (IR du donjon) |
 | `{"type":"inventory_sync","items":[...]}` | inventaire entier du joueur (fouille du PNJ) |
 | `{"type":"dungeon_expand","plan":{...},"items":[...]}` | demande d'extension du donjon (asynchrone) |
-| `{"type":"clear_history"}` | vide l'historique `chat_messages` du couple (user, npc) |
+| `{"type":"player_sync","level":...,"maxLevel":...}` | niveau du joueur, poussé à la connexion et à chaque montée |
+| `{"type":"clear_history"}` | vide l'historique `chat_messages` du joueur — **tous PNJ confondus**, la requête ne filtre pas sur `npc_id` |
+
+Un JSON dont le `type` est inconnu est **consommé et journalisé**, jamais transmis au LLM. Un texte qui ne commence pas par `{`, ou un JSON invalide, part au LLM comme une réplique ordinaire.
 
 **Server → Client** : texte brut (réplique du PNJ), **ou** un event JSON :
 
@@ -37,13 +40,17 @@ Le paramètre `npc` sélectionne le PNJ (table `npcs` : `system_prompt`, `voice_
 
 ### `/audio` — voice chat streaming
 
-Pipeline `STT → LLM → TTS` streaming bout-en-bout (voir **[Voice pipeline](/docs/backend/voice-pipeline)**). Latency target : **first audio chunk < 1s** après fin d'élocution. Les messages de contrôle missions sont acceptés sur les deux canaux ; l'état est **partagé** (registre par couple user+npc, `missionState.ts`).
+Pipeline `STT → LLM → TTS` streaming bout-en-bout (voir **[Voice pipeline](/docs/backend/voice-pipeline)**). Latency target : **first audio chunk < 1s** après fin d'élocution.
+
+⚠️ **Ce canal n'accepte que `audio_config` et `COMMIT`** ; les contrôles de mission (`mission_sync`, `inventory_sync`, `player_sync`, `dungeon_expand`, `clear_history`) ne sont reconnus que sur `/text`. Ce qui est partagé entre les deux canaux, c'est **l'état** : `missionState.ts` tient un registre par couple (user, npc), donc les épreuves confiées ou validées depuis le texte valent aussi en vocal, et les events `mission_started` / `mission_validation_result` sont bien émis sur les deux.
 
 ## Le moteur de chat — `providers/chatEngine.ts`
 
 Moteur unifié texte + vocal :
 
-- **Providers** : **OpenAI en primaire** (`gpt-5.4-mini` par défaut), **Groq en secours** (`llama-3.3-70b-versatile` ; le `llm_model` par PNJ ne s'applique qu'à ce secours). Bascule automatique sur erreur — sauf en plein stream (éviter un doublon TTS).
+- **Providers** : **OpenAI en primaire**, **Groq en secours** (`llama-3.3-70b-versatile`). Bascule automatique sur erreur — sauf en plein stream (éviter un doublon TTS).
+- ⚠️ **Le modèle OpenAI n'est pas le même sur les deux canaux.** `ChatEngine` est instancié deux fois : `index.ts` (canal `/text`) lui passe un `openaiModel`, qui vaut `gpt-4o-mini` tant que `OPENAI_FALLBACK_MODEL` n'est pas défini — le cas en prod. `audioPipeline.ts` (canal `/audio`) ne le passe pas, donc le default interne de `chatEngine.ts` s'applique : `gpt-5.4-mini`. **Le vocal et l'écrit ne répondent donc pas avec le même modèle**, alors qu'ils partagent l'historique.
+- ⚠️ La colonne `llm_model` de la table `npcs` est **lue mais jamais consommée** : `npcStore` la remonte, `ChatRespondOptions.model` existe pour elle, mais aucun appelant ne la passe à `respond()`. Changer `llm_model` en base n'a aujourd'hui aucun effet.
 - **Déterminisme** : tous les appels à `temperature: 0` + `seed` fixe — mêmes entrées → mêmes sorties (fiabilité démo).
 - **Aucun tool exposé** : les décisions de gameplay sont prises par le code (voir ci-dessous), le texte du LLM ne peut donc pas fuiter de nom d'outil.
 - Garde anti-réponse-vide : une réponse vide est relancée une fois avec consigne explicite.
@@ -67,7 +74,11 @@ Les clés du plan reçu sont **canonicalisées sans casse** (`canonicalizeKeys`)
 
 ## Historique persistant
 
-Les deux endpoints partagent la table `chat_messages` via `ConversationStore` (20 derniers tours rechargés **à chaque tour** → sync live voix/texte). Tours user + assistant insérés en transaction.
+Les deux endpoints partagent la table `chat_messages` via `ConversationStore` (20 derniers tours du couple `(user_id, npc_id)`, rechargés **à chaque tour** → sync live voix/texte). Tours user + assistant insérés en transaction, avec la colonne `channel` (`text` ou `audio`). `clearHistory`, lui, ne prend que l'`user_id` : il efface le fil de tous les PNJ.
+
+## Endpoints HTTP
+
+Le même serveur répond en HTTP à côté du WebSocket : `GET /health` → `{ status: "ok", service: "nidalheim-game" }`, plus les routes REST `/quests/*` enregistrées par `questRoutes.ts`.
 
 ## Heartbeat
 
@@ -81,7 +92,7 @@ Les deux endpoints partagent la table `chat_messages` via `ConversationStore` (2
 | `JWT_SECRET` | Secret HS256 partagé avec `api-auth` |
 | `DATABASE_URL` | Postgres (`chat_messages`, `npcs`, quêtes REST) |
 | `OPENAI_API_KEY` | **LLM primaire** (chat + expansion) |
-| `OPENAI_FALLBACK_MODEL` | Modèle OpenAI (default `gpt-5.4-mini`) |
+| `OPENAI_FALLBACK_MODEL` | Modèle OpenAI **primaire**, malgré son nom. Non défini : `/text` prend `gpt-4o-mini`, `/audio` et le donjon `gpt-5.4-mini` |
 | `LLM_API_KEY` | Clé Groq — LLM de **secours** (fallback `GROQ_API_KEY`) |
 | `LLM_BASE_URL` | Default `https://api.groq.com/openai/v1` |
 | `CHAT_LLM_MODEL` / `DUNGEON_LLM_MODEL` | Modèles Groq de secours |
@@ -97,20 +108,29 @@ Les deux endpoints partagent la table `chat_messages` via `ConversationStore` (2
 ```
 services/api-game/src/
 ├── index.ts                  # ws server + auth + routing /text vs /audio + contrôle missions
+├── auth.ts                   # Vérification du JWT HS256, extraction de l'utilisateur
+├── httpRouter.ts             # Routeur HTTP minimal (/health + routes quêtes)
+├── npcStore.ts               # Chargement des PNJ depuis npcs, cache mémoire process
+├── types.ts                  # AuthenticatedUser, ChatMessage, Npc
 ├── audioPipeline.ts          # Orchestration STT → LLM → TTS pour /audio
+├── speechTurn.ts             # Un tour de parole TTS : audio_start / audio / audio_end
 ├── systemPrompt.ts           # Prompt système (personnalité + missions + inventaire + règles)
 ├── missionState.ts           # Registre état missions/inventaire par (user, npc), partagé texte/vocal
 ├── missionTool.ts            # Règles déterministes (confier / valider) + notes système
+├── missionCatalog.ts         # Définitions de tools mission — plus référencé nulle part
 ├── dungeonExpansion.ts       # Génération LLM de l'extension du donjon (+ validation, auto-réparation)
-├── conversationStore.ts      # Persistence chat_messages (loadRecent, appendTurn)
-├── questGenerator|Store|Routes|Validator.ts   # Canal REST /quests/* (séparé, non consommé par le client)
+├── conversationStore.ts      # Persistence chat_messages (loadRecent, appendTurn, clearHistory)
+├── questGenerator|Store|Routes|Validator|Tags|Types.ts   # Canal REST /quests/* (séparé, non consommé par le client)
 ├── db.ts                     # Pool pg lazy
 └── providers/
     ├── chatEngine.ts         # Moteur LLM unifié (OpenAI primaire, Groq secours, streaming)
-    ├── deepgram.ts           # DeepgramStreamingSTT
+    ├── llm.ts                # Ancien client LLM — plus importé nulle part
+    ├── deepgram.ts           # DeepgramStreamingSTT (nova-3)
     ├── cartesia.ts           # CartesiaStreamingTTS (WS persistant)
     └── elevenlabs.ts         # ElevenLabsStreamingTTS
 ```
+
+`missionCatalog.ts` et `providers/llm.ts` ne sont importés par aucun module : ils datent d'une version antérieure du moteur (tools exposés au LLM, client LLM dédié) et n'ont pas été retirés.
 
 ## Voir aussi
 

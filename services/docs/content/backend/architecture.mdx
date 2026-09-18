@@ -27,39 +27,53 @@ Pas de workspace racine — chaque package gère ses deps indépendamment (mixed
 
 ## Diagramme des flux
 
+### Vue d'ensemble
+
+```mermaid
+flowchart LR
+  site["site<br/>(Next.js)"] -->|"POST /register · /login"| auth
+  docs["docs<br/>(NextAuth)"] -->|"POST /login"| auth
+  ue5["UE5 client<br/>(jeu)"] -->|"device flow → JWT"| auth
+  auth["api-auth<br/>(Express)"] -->|"bcrypt + SQL"| pg[("PostgreSQL")]
+  ue5 <-->|"WS ?token=JWT<br/>/text · /audio"| game["api-game<br/>(ws + IA)"]
+  game -->|"historique PNJ"| pg
+  subgraph ia["Providers IA"]
+    direction TB
+    dg["Deepgram<br/>STT"]
+    llm["OpenAI<br/>gpt-5.4-mini"]
+    tts["Cartesia<br/>TTS"]
+  end
+  game <-->|"1 · audio → texte"| dg
+  game <-->|"2 · prompt → réponse"| llm
+  game <-->|"3 · texte → audio"| tts
 ```
-┌─────────────┐      POST /register             ┌──────────────┐
-│    site     │ ───────────────────────────▶   │              │
-│  (Next.js)  │ ◀─ { accessToken, refresh } ──  │   api-auth   │
-└─────────────┘                                 │  (Express)   │
-                                                │              │
-┌─────────────┐      POST /login                │              │
-│    docs     │ ───────────────────────────▶   │              │
-│  (NextAuth) │ ◀─ { user, accessToken } ─────  │              │
-└─────────────┘                                 └──────┬───────┘
-                                                       │
-                                                       │ bcrypt + SQL
-                                                       ▼
-┌─────────────┐       WS ?token=<JWT>           ┌──────────────┐
-│   UE5 game  │ ───────────────────────────▶   │              │
-│  (client)   │ ◀─ JSON frames / PCM audio ───  │   api-game   │
-└─────────────┘                                 │   (ws + IA)  │
-                                                │              │
-                                                └──────┬───────┘
-                                                       │
-                    ┌──────────────────────────────────┼──────────────────┐
-                    ▼                                  ▼                  ▼
-             ┌──────────────┐                   ┌─────────────┐    ┌────────────┐
-             │  PostgreSQL  │                   │   Deepgram  │    │  Cartesia  │
-             │              │                   │    (STT)    │    │   (TTS)    │
-             └──────────────┘                   └─────────────┘    └────────────┘
-                                                       │
-                                                       ▼
-                                                ┌─────────────┐
-                                                │   OpenAI    │
-                                                │ (Llama LLM) │
-                                                └─────────────┘
+
+### Un tour de parole avec un PNJ
+
+Le joueur parle, `api-game` enchaîne **STT → LLM → TTS** et lui renvoie la voix du PNJ. Tout est streaming : chaque étage commence à travailler avant que le précédent ait fini.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant J as Joueur UE5
+  participant G as api-game
+  participant D as Deepgram STT
+  participant O as OpenAI LLM
+  participant C as Cartesia TTS
+
+  J->>G: PCM16 48 kHz du micro (WS /audio)
+  G->>D: chunks audio
+  D-->>G: transcript partiel, puis final
+  G-->>J: user_transcript
+  G->>O: transcript + system_prompt du PNJ + historique
+  O-->>G: réponse en deltas (streaming)
+  G->>C: chaque delta texte, au fil de l'eau
+  C-->>G: PCM synthétisé (streaming)
+  G-->>J: frames audio + texte complet
+  G->>G: persist du tour (user + assistant) en Postgres
 ```
+
+Les clés providers ne quittent jamais le serveur : le client UE5 ne parle qu'à `api-game`, qui seul appelle Deepgram, OpenAI et Cartesia. Détail des frames et du budget de latence dans [Voice pipeline](/docs/backend/voice-pipeline).
 
 ## Services
 
@@ -132,7 +146,7 @@ La clé `JWT_SECRET` est partagée entre `api-auth` et `api-game` via `infra/.en
 | JWT **HS256** (vs RS256) | 2 services contrôlés en interne → la symétrique est suffisante et simplifie l'opérationnel (pas de PEM à gérer) |
 | Monorepo **non-workspace** | Chaque service a sa propre lifecycle ; pas de besoin de sharing de code cross-service |
 | **Drizzle** (vs Prisma) | Plus léger, génération SQL explicite, type-safe sans codegen runtime |
-| **OpenAI** (`gpt-5.4-mini`) en LLM primaire | tool-calling et suivi de consignes fiables, `temperature: 0` + seed supportés (déterminisme démo) ; Groq Llama 70B en secours (rapide et quasi gratuit) |
+| **OpenAI** en LLM primaire | tool-calling et suivi de consignes fiables, `temperature: 0` + seed supportés (déterminisme démo) ; Groq Llama 70B en secours (rapide et quasi gratuit). Modèle : `gpt-5.4-mini` en vocal et sur le donjon, `gpt-4o-mini` sur le chat écrit (voir [api-game](/docs/backend/services/api-game)) |
 | **Cartesia** (vs ElevenLabs) TTS par défaut | Latency first-chunk < 400ms, connexion WS persistante → pas de handshake par tour |
 | **Registry-based deploy** (vs build-on-VPS) | Build parallèle sur GH runners, rollback par SHA, pas de charge CPU pendant le deploy |
 | Convention **Lyra-style** côté UE5 | Reconnaissable par tout dev UE5, scalable par domaine fonctionnel — sans adopter les patterns lourds (GameFeatures, ExperienceDefinitions). Détails [Client UE5 → Conventions](/docs/unreal-engine/conventions) |
