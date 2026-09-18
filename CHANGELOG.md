@@ -20,18 +20,59 @@ Ce que chaque incrément signifie ici :
 ## [Non publié]
 
 ### Ajouté
+- **`services/admin`** : console d'administration `admin.nidalheim.com`
+  (Next.js 16, accès réservé au rôle `admin`). Santé des services, population
+  et activité, fiche joueur, état de l'infrastructure, journal d'audit.
+  La console est en **lecture seule sur l'infrastructure** : elle n'exécute
+  aucune commande sur le VPS.
+- **`infra/ops/`** : collecteur d'état de l'hôte piloté par systemd. Il écrit un
+  instantané JSON que la console monte en lecture seule — conteneurs, disques,
+  mémoire, paquets apt en attente, certificats TLS, dépendances en retard.
+  Installation : `sudo bash ./infra/ops/install-collector.sh`.
+- **Modération des comptes** dans `api-auth` (`/admin/*`, réservé au rôle
+  `admin`, rôle relu en base à chaque requête) : suspension avec échéance,
+  bannissement, révocation des sessions, réinitialisation de mot de passe,
+  changement de rôle, suppression RGPD par anonymisation.
+- Table `admin_audit_log` : toute écriture d'administration y est tracée.
+- **Passkeys (WebAuthn)** sur `api-auth` et le site : connexion sans mot de
+  passe ni identifiant, avec `residentKey` et `userVerification` à `required`.
+  Liée à l'origine, donc insensible au hameçonnage. Enrôlement, renommage et
+  révocation depuis `/settings/security`.
+- **Double authentification TOTP** (RFC 6238) et dix codes de secours à usage
+  unique. Seed chiffré en AES-256-GCM, anti-rejeu par mémorisation du dernier
+  pas de temps accepté. Révocation possible depuis la console, journalisée.
+- **Limitation de débit** sur `/login`, `/mfa/verify` et `/webauthn/login/*`,
+  jusqu'ici absente.
+- Tables `webauthn_credentials`, `webauthn_challenges`, `user_mfa`,
+  `mfa_backup_codes` et `mfa_challenges` (migration `0008`).
+- Suites de tests `totp`, `secretBox`, `mfa-routes` et `webauthn-routes` :
+  les six vecteurs de la RFC 6238, la détection d'altération du chiffre,
+  l'anti-rejeu, l'usage unique des codes de secours et les gardes de routes.
+- Suite de tests `admin-guard` : chacune des dix routes `/admin/*` est vérifiée
+  sans jeton, avec un jeton invalide et avec un compte non admin ; un jeton
+  portant `role: "admin"` est rejeté si le compte est banni ou supprimé en base.
 - `CONTRIBUTING.md`, `SECURITY.md`, gabarits d'issue et de pull request.
 - Workflow `ci.yml` : typecheck, tests, lint et build sur chaque pull request.
 - `.env.example` pour `api-game`, `db`, `site` et `docs`.
 - Ce changelog.
 
 ### Modifié
+- **`POST /login` a désormais deux issues** : le couple de jetons habituel, ou
+  `{ mfaRequired: true, mfaToken }` si le compte a un second facteur confirmé.
+  Les comptes sans second facteur ne voient aucun changement, et le client UE5
+  n'est pas concerné — il passe par le Device Authorization Grant.
 - **Licence** : passage d'Apache-2.0 à propriétaire, tous droits réservés
   (2026-09-17). L'Apache-2.0 reste applicable aux copies obtenues entre le
   24/04/2026 et cette date.
 - Déploiement sans registre : les images sont buildées en CI puis transférées
   directement au VPS par SSH. Plus de dépendance à GHCR. Le VPS conserve les
   10 dernières versions de chaque service.
+- `POST /login` répond désormais `403` avec le statut du compte lorsque
+  celui-ci est suspendu ou banni, au lieu de `401`. Une suspension arrivée à
+  échéance se lève d'elle-même à la connexion suivante.
+- `GET /health` d'`api-auth` vérifie la base et répond `503` si elle est
+  injoignable, pour que la console distingue « service debout » de « service
+  debout mais base morte ».
 
 ### Sécurité
 - Scan de secrets gitleaks : hook `pre-commit` et rescan de tout l'historique en CI.

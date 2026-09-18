@@ -71,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [site, docs]
+        service: [site, docs, admin]
     defaults:
       run:
         working-directory: services/${{ matrix.service }}
