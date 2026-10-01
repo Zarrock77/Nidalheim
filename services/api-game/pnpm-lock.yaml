@@ -21,8 +21,8 @@ importers:
         specifier: ^8.13.1
         version: 8.20.0
       voice-turn-pipeline:
-        specifier: github:Zarrock77/voice-turn-pipeline#ac374b5
-        version: https://codeload.github.com/Zarrock77/voice-turn-pipeline/tar.gz/ac374b57707fe8c5ef49bd4281cf50ce71b3a982(ws@8.19.0)
+        specifier: github:Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs#6529ad7
+        version: https://codeload.github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/tar.gz/6529ad74ed1d4e44ab7a780e42ba1a60e84bb9f8(ws@8.19.0)
       ws:
         specifier: ^8.19.0
         version: 8.19.0
@@ -1563,8 +1563,8 @@ packages:
     resolution: {integrity: sha512-kiGUalWN+rgBJ/1OHZsBtU4rXZOfj/7rKQxULKlIzwzQSvMJUUNgPwJEEh7gU6xEVxC0ahoOBvN2YI8GH6FNgA==}
     engines: {node: '>=10.12.0'}
 
-  voice-turn-pipeline@https://codeload.github.com/Zarrock77/voice-turn-pipeline/tar.gz/ac374b57707fe8c5ef49bd4281cf50ce71b3a982:
-    resolution: {tarball: https://codeload.github.com/Zarrock77/voice-turn-pipeline/tar.gz/ac374b57707fe8c5ef49bd4281cf50ce71b3a982}
+  voice-turn-pipeline@https://codeload.github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/tar.gz/6529ad74ed1d4e44ab7a780e42ba1a60e84bb9f8:
+    resolution: {tarball: https://codeload.github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/tar.gz/6529ad74ed1d4e44ab7a780e42ba1a60e84bb9f8}
     version: 0.1.0
     peerDependencies:
       ws: ^8.19.0
@@ -3389,7 +3389,7 @@ snapshots:
       '@types/istanbul-lib-coverage': 2.0.6
       convert-source-map: 2.0.0
 
-  voice-turn-pipeline@https://codeload.github.com/Zarrock77/voice-turn-pipeline/tar.gz/ac374b57707fe8c5ef49bd4281cf50ce71b3a982(ws@8.19.0):
+  voice-turn-pipeline@https://codeload.github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/tar.gz/6529ad74ed1d4e44ab7a780e42ba1a60e84bb9f8(ws@8.19.0):
     dependencies:
       '@deepgram/sdk': 3.13.0
       ws: 8.19.0

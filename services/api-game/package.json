@@ -21,7 +21,7 @@
     "jsonwebtoken": "^9.0.3",
     "openai": "^6.21.0",
     "pg": "^8.13.1",
-    "voice-turn-pipeline": "github:Zarrock77/voice-turn-pipeline#ac374b5",
+    "voice-turn-pipeline": "github:Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs#6529ad7",
     "ws": "^8.19.0"
   },
   "pnpm": {
