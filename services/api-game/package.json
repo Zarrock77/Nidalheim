@@ -17,12 +17,17 @@
   "license": "ISC",
   "description": "",
   "dependencies": {
-    "@deepgram/sdk": "^3.11.0",
     "dotenv": "^17.2.4",
     "jsonwebtoken": "^9.0.3",
     "openai": "^6.21.0",
     "pg": "^8.13.1",
+    "voice-turn-pipeline": "github:Zarrock77/voice-turn-pipeline#ac374b5",
     "ws": "^8.19.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "voice-turn-pipeline"
+    ]
   },
   "devDependencies": {
     "@jest/globals": "^29.7.0",

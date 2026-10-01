@@ -8,9 +8,6 @@ importers:
 
   .:
     dependencies:
-      '@deepgram/sdk':
-        specifier: ^3.11.0
-        version: 3.13.0
       dotenv:
         specifier: ^17.2.4
         version: 17.2.4
@@ -23,6 +20,9 @@ importers:
       pg:
         specifier: ^8.13.1
         version: 8.20.0
+      voice-turn-pipeline:
+        specifier: github:Zarrock77/voice-turn-pipeline#ac374b5
+        version: https://codeload.github.com/Zarrock77/voice-turn-pipeline/tar.gz/ac374b57707fe8c5ef49bd4281cf50ce71b3a982(ws@8.19.0)
       ws:
         specifier: ^8.19.0
         version: 8.19.0
@@ -1562,6 +1562,12 @@ packages:
   v8-to-istanbul@9.3.0:
     resolution: {integrity: sha512-kiGUalWN+rgBJ/1OHZsBtU4rXZOfj/7rKQxULKlIzwzQSvMJUUNgPwJEEh7gU6xEVxC0ahoOBvN2YI8GH6FNgA==}
     engines: {node: '>=10.12.0'}
+
+  voice-turn-pipeline@https://codeload.github.com/Zarrock77/voice-turn-pipeline/tar.gz/ac374b57707fe8c5ef49bd4281cf50ce71b3a982:
+    resolution: {tarball: https://codeload.github.com/Zarrock77/voice-turn-pipeline/tar.gz/ac374b57707fe8c5ef49bd4281cf50ce71b3a982}
+    version: 0.1.0
+    peerDependencies:
+      ws: ^8.19.0
 
   walker@1.0.8:
     resolution: {integrity: sha512-ts/8E8l5b7kY0vlWLewOkDXMmPdLcVV4GmOQLyxuSswIJsweeFZtAsMF7k1Nszz+TYBQrlYRmzOnr398y1JemQ==}
@@ -3382,6 +3388,15 @@ snapshots:
       '@jridgewell/trace-mapping': 0.3.31
       '@types/istanbul-lib-coverage': 2.0.6
       convert-source-map: 2.0.0
+
+  voice-turn-pipeline@https://codeload.github.com/Zarrock77/voice-turn-pipeline/tar.gz/ac374b57707fe8c5ef49bd4281cf50ce71b3a982(ws@8.19.0):
+    dependencies:
+      '@deepgram/sdk': 3.13.0
+      ws: 8.19.0
+    transitivePeerDependencies:
+      - bufferutil
+      - encoding
+      - utf-8-validate
 
   walker@1.0.8:
     dependencies:
