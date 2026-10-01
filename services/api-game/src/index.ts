@@ -3,7 +3,7 @@ import http from "http";
 import { config } from "dotenv";
 import type { IncomingMessage } from "http";
 import type { Duplex } from "stream";
-import { AudioPipeline } from "./audioPipeline.js";
+import { VoicePipeline } from "./voicePipeline.js";
 import { assertJwtSecretConfigured, userFromJwtPayload, verifyToken } from "./auth.js";
 import { ConversationStore } from "./conversationStore.js";
 import { HttpRouter, sendJson } from "./httpRouter.js";
@@ -40,8 +40,11 @@ function startHeartbeat(ws: WebSocket): void {
   }, 30000);
 }
 
-// Moteur de chat unifie texte + vocal : Groq en primaire, OpenAI en fallback.
+// Moteur de chat unifie texte + vocal : OpenAI en primaire, Groq en secours (ordre fixe dans
+// ChatEngine.respond(), pas ici) — OPENAI_FALLBACK_MODEL nomme donc le modele PRIMAIRE.
 // Modele dedie au chat (function-calling fiable) — distinct du LLM_MODEL du generateur de quetes.
+// Sans OPENAI_FALLBACK_MODEL, ce canal /text tourne sur gpt-4o-mini la ou /audio (voicePipeline.ts)
+// retombe sur le default interne de ChatEngine, gpt-5.4-mini.
 const chatEngine = new ChatEngine({
   groqApiKey: process.env.LLM_API_KEY,
   groqBaseUrl: process.env.LLM_BASE_URL,
@@ -223,7 +226,7 @@ function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc
   console.log(`Client connected to audio endpoint (user: ${user.username}, npc: ${npc.id})`);
   startHeartbeat(clientWs);
 
-  const pipeline = new AudioPipeline(clientWs, user, npc, {
+  const pipeline = new VoicePipeline(clientWs, user, npc, {
     deepgramKey: process.env.DEEPGRAM_API_KEY,
     debugAudioDump: process.env.DEBUG_AUDIO_DUMP === "1",
 
