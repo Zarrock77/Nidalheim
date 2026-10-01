@@ -78,12 +78,13 @@ function normalizeToolCalls(text: string, structured: SdkToolCall[]): { text: st
 
 /**
  * Moteur de chat unifie pour le texte ET le vocal.
- * Groq en primaire, bascule sur OpenAI si Groq echoue (cle absente, erreur, rate-limit).
+ * OpenAI en primaire, bascule sur Groq si OpenAI echoue (cle absente, erreur, rate-limit).
+ * Attention : `OPENAI_FALLBACK_MODEL` nomme le modele PRIMAIRE malgre son nom — voir respond().
  * Function-calling en DEUX phases : un appel "decision" (tools, interne, texte ignore) puis un
  * appel "dialogue" SANS tool -> le texte montre au joueur ne peut pas contenir de fuite d'outil.
  *
- * En streaming : si Groq lache APRES avoir deja emis du texte, on ne rebascule PAS sur OpenAI
- * (sinon le TTS recevrait la reponse en double) — on remonte l'erreur.
+ * En streaming : si le primaire lache APRES avoir deja emis du texte, on ne rebascule PAS sur le
+ * secours (sinon le TTS recevrait la reponse en double) — on remonte l'erreur.
  */
 export class ChatEngine {
   private readonly groq: OpenAI | null;
