@@ -11,7 +11,7 @@ class FakeSession {
   onClientAudioConfig = jest.fn(async () => {});
   shutdown = jest.fn();
 }
-jest.unstable_mockModule("voice-turn-pipeline", () => ({
+jest.unstable_mockModule("nidalheim-voice-turn-pipeline", () => ({
   VoiceTurnSession: FakeSession,
   DeepgramStreamingSTT: class { constructor() {} },
   CartesiaStreamingTTS: class { constructor() {} },
