@@ -9,7 +9,7 @@ import {
   type TTSRoute,
   type VoiceTurnSessionMessages,
   type AudioConfigMessage,
-} from "voice-turn-pipeline";
+} from "nidalheim-voice-turn-pipeline";
 import { ChatEngine } from "./providers/chatEngine.js";
 import { buildSystemPrompt } from "./systemPrompt.js";
 import { ConversationStore } from "./conversationStore.js";
@@ -36,7 +36,7 @@ export interface VoicePipelineConfig {
   llmBaseUrl?: string;
 }
 
-// Textes conserves a l'identique de l'ancien audioPipeline.ts : le plugin voice-turn-pipeline
+// Textes conserves a l'identique de l'ancien audioPipeline.ts : le plugin nidalheim-voice-turn-pipeline
 // est generique (messages par defaut en anglais), on restaure ici l'UX francaise existante.
 const FRENCH_MESSAGES: VoiceTurnSessionMessages = {
   queuedAudioOverflow: "Trop de paroles en attente. Reessayez dans un instant.",
@@ -73,7 +73,7 @@ function makeTTSRoute(config: VoicePipelineConfig): TTSRoute {
 }
 
 /**
- * Cable voice-turn-pipeline (generique) avec tout ce qui est specifique a Nidalheim :
+ * Cable nidalheim-voice-turn-pipeline (generique) avec tout ce qui est specifique a Nidalheim :
  * ChatEngine, historique Postgres, systeme de quetes. Seul point de contact avec le
  * plugin : le callback `onUtterance`, appele une fois par tour de parole finalise.
  */

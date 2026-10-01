@@ -14,15 +14,15 @@ importers:
       jsonwebtoken:
         specifier: ^9.0.3
         version: 9.0.3
+      nidalheim-voice-turn-pipeline:
+        specifier: github:Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs#3789b47
+        version: https://codeload.github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/tar.gz/3789b47ee800994e9bb54c30ec17248510bdc197(ws@8.19.0)
       openai:
         specifier: ^6.21.0
         version: 6.21.0(ws@8.19.0)
       pg:
         specifier: ^8.13.1
         version: 8.20.0
-      voice-turn-pipeline:
-        specifier: github:Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs#6529ad7
-        version: https://codeload.github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/tar.gz/6529ad74ed1d4e44ab7a780e42ba1a60e84bb9f8(ws@8.19.0)
       ws:
         specifier: ^8.19.0
         version: 8.19.0
@@ -1207,6 +1207,12 @@ packages:
   neo-async@2.6.2:
     resolution: {integrity: sha512-Yd3UES5mWCSqR+qNT93S3UoYUkqAZ9lLg8a7g9rimsWmYGK8cVToA4/sF3RrshdyV3sAGMXVUmpMYOw+dLpOuw==}
 
+  nidalheim-voice-turn-pipeline@https://codeload.github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/tar.gz/3789b47ee800994e9bb54c30ec17248510bdc197:
+    resolution: {tarball: https://codeload.github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/tar.gz/3789b47ee800994e9bb54c30ec17248510bdc197}
+    version: 0.1.0
+    peerDependencies:
+      ws: ^8.19.0
+
   node-fetch@2.7.0:
     resolution: {integrity: sha512-c4FRfUm/dbcWZ7U+1Wq0AwCyFL+3nt2bEw05wfxSz+DWpWsitgmSgYmy2dQdWyKC1694ELPqMs/YzUSNozLt8A==}
     engines: {node: 4.x || >=6.0.0}
@@ -1562,12 +1568,6 @@ packages:
   v8-to-istanbul@9.3.0:
     resolution: {integrity: sha512-kiGUalWN+rgBJ/1OHZsBtU4rXZOfj/7rKQxULKlIzwzQSvMJUUNgPwJEEh7gU6xEVxC0ahoOBvN2YI8GH6FNgA==}
     engines: {node: '>=10.12.0'}
-
-  voice-turn-pipeline@https://codeload.github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/tar.gz/6529ad74ed1d4e44ab7a780e42ba1a60e84bb9f8:
-    resolution: {tarball: https://codeload.github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/tar.gz/6529ad74ed1d4e44ab7a780e42ba1a60e84bb9f8}
-    version: 0.1.0
-    peerDependencies:
-      ws: ^8.19.0
 
   walker@1.0.8:
     resolution: {integrity: sha512-ts/8E8l5b7kY0vlWLewOkDXMmPdLcVV4GmOQLyxuSswIJsweeFZtAsMF7k1Nszz+TYBQrlYRmzOnr398y1JemQ==}
@@ -3107,6 +3107,15 @@ snapshots:
 
   neo-async@2.6.2: {}
 
+  nidalheim-voice-turn-pipeline@https://codeload.github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/tar.gz/3789b47ee800994e9bb54c30ec17248510bdc197(ws@8.19.0):
+    dependencies:
+      '@deepgram/sdk': 3.13.0
+      ws: 8.19.0
+    transitivePeerDependencies:
+      - bufferutil
+      - encoding
+      - utf-8-validate
+
   node-fetch@2.7.0:
     dependencies:
       whatwg-url: 5.0.0
@@ -3388,15 +3397,6 @@ snapshots:
       '@jridgewell/trace-mapping': 0.3.31
       '@types/istanbul-lib-coverage': 2.0.6
       convert-source-map: 2.0.0
-
-  voice-turn-pipeline@https://codeload.github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/tar.gz/6529ad74ed1d4e44ab7a780e42ba1a60e84bb9f8(ws@8.19.0):
-    dependencies:
-      '@deepgram/sdk': 3.13.0
-      ws: 8.19.0
-    transitivePeerDependencies:
-      - bufferutil
-      - encoding
-      - utf-8-validate
 
   walker@1.0.8:
     dependencies:
