@@ -4,6 +4,8 @@
 
 Nidalheim — monorepo backend pour un jeu UE5 (dark fantasy nordique). Auth JWT HS256, API WebSocket temps-réel avec PNJ IA (text + voice), site vitrine Next.js, docs Nextra admin-only, console d'administration admin-only.
 
+Versionné sous **Git** (dépôt GitHub). Son jumeau, le client UE5, vit dans `../client/` sous **Perforce** et a son propre `CLAUDE.md` : toute modification du protocole partagé (JWT, endpoints `/device/*`, paramètres WebSocket, table `npcs`) se coordonne des deux côtés. Ne jamais lancer de commande `p4` depuis ce dossier.
+
 ## Structure
 
 ```
@@ -73,9 +75,12 @@ Pas de workspace racine. Chaque service gère ses deps indépendamment.
 
 ## Git
 
-- Branche `main` : auto-deploy production
+Règles complètes dans `CONTRIBUTING.md` (qui fait foi) ; gabarit de PR : `.github/PULL_REQUEST_TEMPLATE.md`.
+
+- Branche `main` : auto-deploy production. **Ne jamais pousser directement dessus.**
 - Branche `staging` : auto-deploy staging uniquement (`~/Nidalheim-staging`, scripts lances manuellement)
-- Commits : conventional commits (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`)
+- Branches de travail `feat/…`, `fix/…`, `docs/…` ouvertes depuis `staging` ; chemin : PR vers `staging` → validation → PR `staging` → `main`. CI verte et relecture d'un mainteneur avant fusion.
+- Commits : conventional commits `<type>(<portée>): <description à l'impératif, en minuscule>` (`feat`, `fix`, `refactor`, `docs`, `chore`, `test`, `style`, `perf` ; portée = le service touché)
 - Ne pas committer : `.env`, `keys/`, `node_modules/`, `dist/`, `.next/`, `.claude/`
 - Ne jamais committer de secret : le hook `.githooks/pre-commit` (gitleaks) refuse le commit,
   et `.github/workflows/gitleaks.yml` rescanne tout l'historique en CI. Activer le hook :
@@ -86,15 +91,22 @@ Pas de workspace racine. Chaque service gère ses deps indépendamment.
   (il exige Code Security) ; l'etape est en `continue-on-error` et le `exit 1` sur
   detection reste actif.
 
-## Suivi du travail — une issue par tâche
+## Suivi du travail — GitHub Project, une issue par tâche
 
-Règle complète dans le `CLAUDE.md` de la racine du workspace. En résumé : toute tâche a
-son issue, créée avant de commencer, fermée par le commit ou la PR.
+Règle complète dans le `CLAUDE.md` de la racine du workspace. **Toute la gestion des tâches
+passe par le GitHub Project de l'équipe.** Toute tâche a son issue, créée avant de commencer,
+fermée par le commit ou la PR.
 
 **Les issues vivent sur le dépôt Epitech, pas ici.** Le tracker de l'équipe est
 `EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz` ; il couvre client **et** backend
 (les tâches d'infra du backend y sont, #129 à #140 depuis le 2026-09-18).
 `Zarrock77/Nidalheim` ne porte que le code, la CI et les pull requests.
+
+Les règles de contribution sont **déjà définies dans ce dépôt** et font foi : `CONTRIBUTING.md`
+(branches, commits, PR, norme du tracker), formulaires d'issue dans `.github/ISSUE_TEMPLATE/`
+(blank issues désactivées), gabarit de PR. Norme du tracker : un Type natif (Feature, Bug, Task)
++ au moins un label `area:`, une seule Priority, dates en jeudis, pas de milestones ni de
+sous-issues, titre en anglais à l'impératif.
 
 Une issue ouverte ici n'est pas vue par l'équipe, et **ne pourra pas être déplacée** :
 GitHub refuse le transfert entre un compte personnel et une organisation. Il faudrait la
@@ -103,8 +115,7 @@ recréer à la main. Donc : vérifier le dépôt avant de créer.
 Pour fermer une issue du tracker depuis un commit de ce dépôt :
 `Closes EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#N`.
 
-Gabarits d'issue de ce dépôt : `.github/ISSUE_TEMPLATE/`. Failles de sécurité : jamais
-en issue publique, voir `SECURITY.md`.
+Failles de sécurité : jamais en issue publique, voir `SECURITY.md`.
 
 ## Variables d'environnement
 
