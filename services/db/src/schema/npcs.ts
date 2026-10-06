@@ -7,6 +7,9 @@ export const npcs = pgTable('npcs', {
   voiceId: varchar('voice_id', { length: 100 }),
   ttsModel: varchar('tts_model', { length: 50 }),
   llmModel: varchar('llm_model', { length: 100 }),
+  // Fiche du glossaire en jeu (onglet Glossaire, page Personnages). Un PNJ sans titre ET sans texte n'a pas d'entrée.
+  codexTitle: varchar('codex_title', { length: 120 }),
+  codexDescription: text('codex_description'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

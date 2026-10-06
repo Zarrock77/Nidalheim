@@ -64,6 +64,20 @@
       "when": 1789725755675,
       "tag": "0008_auth_factors",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1791277338785,
+      "tag": "0009_hesitant_vindicator",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1791277368008,
+      "tag": "0010_olaf_codex",
+      "breakpoints": true
     }
   ]
 }
