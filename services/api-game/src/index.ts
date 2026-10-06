@@ -6,6 +6,7 @@ import type { Duplex } from "stream";
 import { VoicePipeline } from "./voicePipeline.js";
 import { assertJwtSecretConfigured, userFromJwtPayload, verifyToken } from "./auth.js";
 import { ConversationStore } from "./conversationStore.js";
+import { GlossaryStore, loadGlossaryEvent } from "./glossaryStore.js";
 import { HttpRouter, sendJson } from "./httpRouter.js";
 import { getNpc } from "./npcStore.js";
 import { ChatEngine } from "./providers/chatEngine.js";
@@ -26,6 +27,8 @@ const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 
 // Generation d'extension en cours par joueur (une seule a la fois, l'appel LLM prend plusieurs secondes).
 const expansionInFlight = new Set<string>();
+// Sans etat : une seule instance pour tous les joueurs (le glossaire se lit en base a chaque demande).
+const glossaryStore = new GlossaryStore();
 
 function startHeartbeat(ws: WebSocket): void {
   let interval: NodeJS.Timeout;
@@ -205,6 +208,18 @@ function handleTextControlMessage(
         expansionInFlight.delete(user.id);
       }
     })();
+    return true;
+  }
+
+  if (ctrl.type === "glossary_request") {
+    // Glossaire : le client demande la liste des PNJ rencontres avec leur fiche et leur derniere replique ;
+    // on repond par un event `glossary` (liste vide + error si la base echoue, jamais d'exception).
+    void loadGlossaryEvent(glossaryStore, user.id).then((event) => {
+      if (websocket.readyState === WebSocket.OPEN) {
+        websocket.send(JSON.stringify(event));
+      }
+      console.log(`[text ${user.username}/${npc.id}] glossary -> ${event.entries.length} entree(s)${event.error ? ` (${event.error})` : ""}`);
+    });
     return true;
   }
 

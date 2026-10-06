@@ -234,9 +234,23 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
 - Client envoie `audio_config` pour régler le sample rate STT, `COMMIT` pour finaliser une utterance
 - Historique conversationnel par PNJ partagé entre `/text` et `/audio` via `ConversationStore` (Postgres)
 - Chaque PNJ a son propre `system_prompt` + `voice_id` + `llm_model` dans la table `npcs` (cache mémoire process via `npcStore`)
+- **Glossaire en jeu** (extension, onglet Glossaire du client, page Personnages — issue #201) : le client envoie `{"type":"glossary_request"}`
+  sur `/text` et reçoit `{"type":"glossary","entries":[{npcId,title,description,firstMetAt,lastReply,lastReplyAt}]}` (liste vide +
+  `error` si la base échoue). Une entrée = un PNJ **rencontré** par ce joueur ET qui a une fiche (`npcs.codex_title` et
+  `npcs.codex_description` non vides). `GlossaryStore` (`glossaryStore.ts`). Dates en ISO 8601 UTC formatées en SQL (`to_char`), en
+  supposant Postgres en UTC.
+  - **La rencontre s'enregistre dans `ConversationStore.appendTurn`**, dans la transaction du tour, par `INSERT ... SELECT ... FROM npcs
+    WHERE id = $2 ... ON CONFLICT DO NOTHING` : texte et vocal passent tous deux par là, un id inconnu n'insère rien (pas de violation de
+    clé étrangère, donc jamais de tour perdu), les tours suivants ne dupliquent rien.
+  - **La clé est l'identifiant RÉSOLU** : `npcStore.getNpc` retombe sur la ligne `default` pour un id inconnu, et les migrations ne créent
+    que `default` (= Olaf). Sans ligne `olaf` en base, les conversations de BP_Olaf sont rangées sous `default`. La base de production
+    n'a pas été consultée pour confirmer.
+  - Un PNJ sans fiche n'est jamais listé mais sa rencontre est enregistrée : écrire sa fiche plus tard le fait apparaître.
+  - `clear_history` supprime aussi les rencontres du joueur (un reset repart d'un glossaire vide).
+  - Texte de la fiche d'Olaf (migration `0010_olaf_codex`) : BROUILLON tiré de son prompt, à faire relire par l'équipe.
 
 ### db (Drizzle ORM + pnpm)
-- Schéma dans `src/schema/` : `users.ts`, `player-profiles.ts`, `chat-messages.ts`, `npcs.ts`, `quests.ts`, `auth-sessions.ts`, `admin-audit-log.ts`, `auth-factors.ts`
+- Schéma dans `src/schema/` : `users.ts`, `player-profiles.ts`, `chat-messages.ts`, `npcs.ts`, `npc-discoveries.ts` (migration `0009`, glossaire : PNJ rencontrés par joueur, clé `(user_id, npc_id)`, cascade sur `users` et `npcs`), `quests.ts`, `auth-sessions.ts`, `admin-audit-log.ts`, `auth-factors.ts`
 - `auth-factors.ts` (migration `0008`) porte les facteurs forts : `webauthn_credentials`,
   `webauthn_challenges`, `user_mfa`, `mfa_backup_codes`, `mfa_challenges`. Tous en cascade
   sur `users` — mais l'anonymisation RGPD ne supprimant pas la ligne `users`, elle les
@@ -365,8 +379,11 @@ Les process staging sont lances manuellement et lisent `~/Nidalheim-staging/infr
 
 ## Points d'attention
 
-- Tests Jest : `api-auth` (6 suites, 125 tests — gardes `/admin`, vecteurs RFC 6238, chiffrement des seeds, gardes MFA/WebAuthn) et `api-game` (10 suites, 53 tests) —
-  `npm test` / `pnpm test`. Aucun test sur `db`, `site`, `docs`
+- Tests Jest : `api-auth` (6 suites, 125 tests — gardes `/admin`, vecteurs RFC 6238, chiffrement des seeds, gardes MFA/WebAuthn) et `api-game` (8 suites, 44 tests, au 2026-10-06 : l'ancien chiffre « 10 suites, 53 tests » était périmé) —
+  `npm test` / `pnpm test`. Les tests `api-game` SIMULENT le pool Postgres : aucun test automatique n'exécute le SQL. Celui du glossaire a été vérifié UNE FOIS à la main le 2026-10-06
+  (Postgres 16.13 jetable en Docker, les 11 migrations appliquées, le vrai `ConversationStore` et `GlossaryStore` rejoués sur 15 scénarios : découverte unique,
+  PNJ sans fiche, id inconnu, réplique la plus récente, dates UTC, reset, cascades) ; ce n'est pas rejouable en CI.
+  Aucun test sur `db`, `site`, `docs`
 - ESLint sur `services/site`, `services/docs` et `services/admin`, pas sur les backends
 - Pas de Prettier configuré
 - Line endings mixtes (LF/CRLF)

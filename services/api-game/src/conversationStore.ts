@@ -82,6 +82,16 @@ export class ConversationStore {
          VALUES ($1, $2, 'assistant', $3, $4)`,
         [userId, npc, assistantText, channel],
       );
+      // Glossaire : le premier tour avec un PNJ le decouvre. Dans la meme transaction que le tour, et par
+      // INSERT ... SELECT sur npcs : un id inconnu n'insere rien au lieu de violer la cle etrangere, donc un
+      // probleme de glossaire ne peut jamais faire perdre un tour de conversation. ON CONFLICT : les tours
+      // suivants ne dupliquent rien.
+      await client.query(
+        `INSERT INTO npc_discoveries (user_id, npc_id)
+         SELECT $1::uuid, id FROM npcs WHERE id = $2
+         ON CONFLICT (user_id, npc_id) DO NOTHING`,
+        [userId, npc],
+      );
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
@@ -91,10 +101,12 @@ export class ConversationStore {
     }
   }
 
-  /** Supprime TOUT l'historique de chat d'un joueur (reset du jeu cote client). */
+  /** Supprime TOUT l'historique de chat d'un joueur ET ses PNJ decouverts (reset du jeu cote client). */
   async clearHistory(userId: string | null | undefined): Promise<void> {
     if (!userId) return;
     const pool = getPool();
     await pool.query(`DELETE FROM chat_messages WHERE user_id = $1`, [userId]);
+    // Un reset repart d'un glossaire vide : sans ca, les fiches resteraient debloquees sans aucune conversation.
+    await pool.query(`DELETE FROM npc_discoveries WHERE user_id = $1`, [userId]);
   }
 }

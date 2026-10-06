@@ -26,7 +26,8 @@ Le paramètre `npc` sélectionne le PNJ (table `npcs` : `system_prompt`, `voice_
 | `{"type":"inventory_sync","items":[...]}` | inventaire entier du joueur (fouille du PNJ) |
 | `{"type":"dungeon_expand","plan":{...},"items":[...]}` | demande d'extension du donjon (asynchrone) |
 | `{"type":"player_sync","level":...,"maxLevel":...}` | niveau du joueur, poussé à la connexion et à chaque montée |
-| `{"type":"clear_history"}` | vide l'historique `chat_messages` du joueur — **tous PNJ confondus**, la requête ne filtre pas sur `npc_id` |
+| `{"type":"clear_history"}` | vide l'historique `chat_messages` du joueur **et ses PNJ rencontrés** (`npc_discoveries`) — **tous PNJ confondus**, la requête ne filtre pas sur `npc_id` |
+| `{"type":"glossary_request"}` | demande la liste des PNJ rencontrés avec leur fiche ; réponse par l'event `glossary` (asynchrone) |
 
 Un JSON dont le `type` est inconnu est **consommé et journalisé**, jamais transmis au LLM. Un texte qui ne commence pas par `{`, ou un JSON invalide, part au LLM comme une réplique ordinaire.
 
@@ -37,6 +38,16 @@ Un JSON dont le `type` est inconnu est **consommé et journalisé**, jamais tran
 | `{"type":"mission_started","missionId":...}` | épreuve confiée (règle déterministe) |
 | `{"type":"mission_validation_result","missionId":...,"ok":true}` | épreuve validée |
 | `{"type":"dungeon_extension","ok":true,"extension":{...}}` | extension générée (ou `ok:false` + `error`) |
+| `{"type":"glossary","entries":[...]}` | réponse à `glossary_request` ; chaque entrée : `npcId`, `title`, `description`, `firstMetAt`, `lastReply`, `lastReplyAt` (`null` s'il n'y a pas encore de réplique) ; liste vide et `error` si la base échoue |
+
+#### Glossaire (extension, page Personnages)
+
+Une entrée = un PNJ **rencontré** par le joueur **et** doté d'une fiche (`npcs.codex_title` et `npcs.codex_description` non vides). La rencontre est
+enregistrée à son premier tour de conversation, texte ou vocal, dans `ConversationStore.appendTurn` (même transaction que le tour). Les dates sont des
+chaînes ISO 8601 UTC formatées par SQL ; Postgres est supposé tourner en UTC.
+
+⚠️ La clé est l'identifiant **résolu** du PNJ : un `npc` inconnu retombe sur la ligne `default`, et les migrations ne créent que `default` (qui est Olaf).
+Sans ligne `olaf` en base, les conversations de BP_Olaf sont donc rangées sous `default`.
 
 ### `/audio` — voice chat streaming
 
@@ -119,7 +130,8 @@ services/api-game/src/
 ├── missionTool.ts            # Règles déterministes (confier / valider) + notes système
 ├── missionCatalog.ts         # Définitions de tools mission — plus référencé nulle part
 ├── dungeonExpansion.ts       # Génération LLM de l'extension du donjon (+ validation, auto-réparation)
-├── conversationStore.ts      # Persistence chat_messages (loadRecent, appendTurn, clearHistory)
+├── conversationStore.ts      # Persistence chat_messages (loadRecent, appendTurn, clearHistory) + rencontres de PNJ
+├── glossaryStore.ts          # Entrées du glossaire (PNJ rencontrés + fiche + dernière réplique), event `glossary`
 ├── questGenerator|Store|Routes|Validator|Tags|Types.ts   # Canal REST /quests/* (séparé, non consommé par le client)
 ├── db.ts                     # Pool pg lazy
 └── providers/

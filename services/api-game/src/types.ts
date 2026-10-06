@@ -16,6 +16,16 @@ export interface ChatMessage {
 
 export type ChatChannel = "text" | "audio" | null;
 
+/** Une entree du glossaire en jeu (page Personnages) : un PNJ rencontre et sa fiche. Dates en ISO 8601 UTC. */
+export interface GlossaryEntry {
+  npcId: string;
+  title: string;
+  description: string;
+  firstMetAt: string;
+  lastReply: string | null;
+  lastReplyAt: string | null;
+}
+
 export interface Npc {
   id: string;
   name: string;
