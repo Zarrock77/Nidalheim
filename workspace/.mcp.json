@@ -1,0 +1,15 @@
+{
+	"mcpServers":
+	{
+		"unreal-mcp":
+		{
+			"type": "http",
+			"url": "http://127.0.0.1:8000/mcp"
+		},
+		"nwiro-integration-kit":
+		{
+		  "type": "http",
+		  "url": "http://127.0.0.1:5353/mcp"
+		}
+	}
+}
