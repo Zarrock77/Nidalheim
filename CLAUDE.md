@@ -17,6 +17,7 @@ services/docs/       # Documentation interne (Nextra 4, admin-only)
 services/admin/      # Console d'administration (Next.js 16, admin-only, lecture seule infra)
 infra/               # Docker Compose, Nginx reverse proxy, .env
 infra/p4d/           # Serveur Perforce (assets UE5) — stack Docker séparé
+workspace/           # Copies versionnées de CLAUDE.md et .mcp.json de la RACINE du workspace (voir workspace/README.md)
 ```
 
 ## Commandes
