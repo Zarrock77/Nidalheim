@@ -1,0 +1,146 @@
+---
+title: Démarrage du workspace
+---
+
+# Démarrage du workspace
+
+Nidalheim, ce sont **deux projets dans un seul dossier de travail** : le client Unreal (versionné sous
+**Perforce**) et le backend (versionné sous **Git**). Cette page monte le dossier complet, dans l'ordre.
+
+## Ce que tu auras à la fin
+
+```text
+Nidalheim/
+├── CLAUDE.md      règles du workspace (lues par Claude Code)
+├── .mcp.json      serveurs MCP d'Unreal (actifs si l'éditeur est ouvert)
+├── client/        jeu UE5, Perforce
+└── backend/       monorepo Node/TS, Git
+```
+
+| Dossier | Contenu | Versionnement |
+|---|---|---|
+| `client/` | Jeu UE5 (C++ et Blueprint) | **Perforce**, pas de `.git` |
+| `backend/` | Services, base de données, site, docs, infra | **Git** (GitHub) |
+| `CLAUDE.md` et `.mcp.json` | Racine du workspace | dans aucun des deux : copies dans `backend/workspace/` |
+
+> **Attention.** **Ne jamais lancer de commande `git` depuis `client/`, ni de commande `p4` depuis `backend/`.** Chaque sous-projet a son propre système de versionnement.
+
+## Prérequis
+
+- **Git** et un accès GitHub par clé SSH.
+- **Helix Core** (client `p4`, ou P4V) et un **compte Perforce** : à demander à l'équipe.
+- **Unreal Engine 5.8.2** et **Visual Studio 2022** (pour compiler le C++ du client).
+- **Node.js 22+**, **pnpm 10+** et **Docker Desktop** pour le backend, voir [Installation locale](/docs/backend/setup-project).
+- Optionnel : **Claude Code**, à lancer depuis la racine `Nidalheim/` pour que le `CLAUDE.md` s'applique.
+
+## 1 — Créer le dossier
+
+Le nom et l'emplacement sont libres. Les chemins ci-dessous partent de `Nidalheim/`.
+
+```bash
+mkdir Nidalheim
+cd Nidalheim
+```
+
+## 2 — Le backend (Git)
+
+Le dépôt de code est cloné dans un dossier **nommé `backend`**, c'est ce nom que les règles du workspace attendent.
+
+```bash
+git clone git@github.com:Zarrock77/Nidalheim.git backend
+cd backend
+git remote add epitech git@github.com:EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz.git
+./scripts/install-git-hooks.sh
+cp infra/.env.example infra/.env
+cd ..
+```
+
+- `install-git-hooks.sh` active le hook `pre-commit` qui refuse un commit contenant un secret : **obligatoire**.
+- Le remote `epitech` est celui du dépôt Epitech, qui porte aussi le **tracker** de l'équipe (issues et GitHub Project).
+- Remplir `infra/.env`, migrer la base et lancer les services : voir [Installation locale](/docs/backend/setup-project).
+
+## 3 — Le client (Perforce)
+
+Le client est un **workspace Perforce** de type stream, dont la racine est le dossier `client/`.
+
+| | |
+|---|---|
+| **Dépôt** | `main` |
+| **Stream** | `//nidalheim_client/main` |
+| **Racine du workspace** | `Nidalheim/client` |
+| **Vue** | `//nidalheim_client/main/...` vers `//<ton_workspace>/...` |
+| **Adresse du serveur** | **TBD** : à demander à l'équipe, elle n'est pas publiée ici |
+
+```bash
+mkdir client
+p4 set P4PORT=<adresse du serveur>
+p4 set P4USER=<ton identifiant Perforce>
+p4 client -S //nidalheim_client/main <ton_prenom>_main
+```
+
+Dans le formulaire qui s'ouvre, mettre `Root:` au chemin complet de `Nidalheim/client`, puis :
+
+```bash
+cd client
+p4 sync
+```
+
+> **À savoir.** La séquence `p4 client -S` est la commande standard de Helix Core pour créer un workspace de stream ; elle n'a pas été rejouée pour écrire cette page. Si un champ du formulaire diffère, suivre ce que Perforce affiche et corriger cette page.
+
+Les fichiers du client sont en **lecture seule** tant qu'on n'a pas lancé `p4 edit <fichier>`. Le détail du
+quotidien (checkout, changelists, résolution de conflits) est dans [Workflow Perforce](/docs/unreal-engine/perforce).
+
+## 4 — Les deux fichiers de la racine
+
+Ils ne viennent ni de Git ni de Perforce : ils sont **copiés depuis le backend**, qui en garde une version
+dans `backend/workspace/`.
+
+```bash
+cp backend/workspace/CLAUDE.md CLAUDE.md
+cp backend/workspace/.mcp.json .mcp.json
+```
+
+Sous PowerShell : `Copy-Item backend\workspace\CLAUDE.md CLAUDE.md`, et de même pour `.mcp.json`.
+
+- **`CLAUDE.md`** : les règles du workspace pour Claude Code. Il impose de lire `client/CLAUDE.md` ou
+  `backend/CLAUDE.md` avant de toucher au sous-projet concerné, rappelle la séparation Git et Perforce,
+  décrit le cycle d'une tâche (GitHub Project) et le périmètre beta, et fixe deux règles : **la documentation et
+  les tests évoluent dans la même unité de travail que le code**.
+- **`.mcp.json`** : déclare deux serveurs MCP HTTP, `unreal-mcp` (`127.0.0.1:8000`) et `nwiro-integration-kit`
+  (`127.0.0.1:5353`). Ils ne répondent que si **l'éditeur Unreal est ouvert** avec les plugins chargés : un
+  serveur injoignable veut d'abord dire « éditeur fermé », pas « configuration cassée ». Le fichier ne contient aucun secret.
+
+> **À savoir.** Si tu changes l'un de ces deux fichiers à la racine, mets à jour sa copie dans `backend/workspace/` **dans la même PR**. Voir le `README.md` de ce dossier.
+
+## 5 — Vérifier
+
+```bash
+ls -a
+# .mcp.json  CLAUDE.md  backend  client
+
+git -C backend status
+p4 info
+```
+
+`p4 info` doit afficher ton client avec `Client root` sur `Nidalheim/client` et `Client stream` sur
+`//nidalheim_client/main`.
+
+## 6 — Ouvrir les projets
+
+- **Client** : ouvrir `client/Nidalheim.uproject` avec Unreal Engine 5.8.2. Au premier lancement, accepter la
+  compilation des modules ; Visual Studio 2022 est nécessaire pour le C++.
+- **Backend** : suivre [Installation locale](/docs/backend/setup-project).
+- **Claude Code** : le lancer depuis `Nidalheim/` pour que le `CLAUDE.md` racine s'applique.
+
+## Travailler ensuite
+
+Le suivi des tâches passe par le **GitHub Project** de l'équipe : une issue avant de commencer, fermée par la PR
+(backend) ou à la main avec le numéro de changelist (client). Les branches, commits et pull requests sont décrits
+dans le `CONTRIBUTING.md` du backend.
+
+## Voir aussi
+
+- [Installation locale](/docs/backend/setup-project) : backend, variables d'environnement, migrations, services.
+- [Workflow Perforce](/docs/unreal-engine/perforce) : checkout, changelists, conflits.
+- [Aperçu Unreal Engine](/docs/unreal-engine/overview) : disposition des sources du client.
+- [Conventions](/docs/backend/conventions) : style de code, commits, arborescence.
