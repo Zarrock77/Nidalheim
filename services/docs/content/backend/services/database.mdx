@@ -61,6 +61,24 @@ Index composite `idx_chat_messages_user_created` sur `(user_id, created_at)` pou
 
 Insertion des paires user+assistant en transaction (`appendTurn`) pour éviter un état désynchronisé si le process crash entre les deux inserts.
 
+### `npcs` — colonnes de fiche du glossaire
+
+Deux colonnes nullables ajoutées par la migration `0009` : `codex_title` (`varchar(120)`) et `codex_description` (`text`). Un PNJ dont l'une des deux est vide n'a
+pas d'entrée dans le glossaire en jeu. La fiche d'Olaf est posée par la migration `0010_olaf_codex` (texte brouillon à relire).
+
+### `npc_discoveries`
+
+PNJ rencontrés par un joueur (glossaire en jeu). Écrite par `ConversationStore.appendTurn`, dans la transaction du tour, au premier échange avec le PNJ.
+
+| Colonne | Type | Notes |
+|---------|------|-------|
+| `user_id` | `uuid` NOT NULL | FK → `users.id` ON DELETE CASCADE, PK composite |
+| `npc_id` | `varchar(100)` NOT NULL | FK → `npcs.id` ON DELETE CASCADE, PK composite. Identifiant **résolu** du PNJ (voir `api-game`) |
+| `first_met_at` | `timestamp` NOT NULL | Default `now()` |
+
+L'insertion passe par `INSERT ... SELECT ... FROM npcs WHERE id = $2 ... ON CONFLICT DO NOTHING` : un id inconnu n'insère rien (aucune violation de clé étrangère
+ne peut faire perdre un tour de conversation), les échanges suivants ne dupliquent rien. `clear_history` vide aussi cette table pour le joueur.
+
 ## Commandes
 
 ```bash
