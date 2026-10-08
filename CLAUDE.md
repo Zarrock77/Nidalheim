@@ -379,7 +379,7 @@ Les process staging sont lances manuellement et lisent `~/Nidalheim-staging/infr
 
 ## Points d'attention
 
-- Tests Jest : `api-auth` (6 suites, 125 tests — gardes `/admin`, vecteurs RFC 6238, chiffrement des seeds, gardes MFA/WebAuthn) et `api-game` (8 suites, 44 tests, au 2026-10-06 : l'ancien chiffre « 10 suites, 53 tests » était périmé) —
+- Tests Jest : `api-auth` (7 suites, 142 tests au 2026-10-07 — gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn) et `api-game` (8 suites, 44 tests, revérifié le 2026-10-07 : l'ancien chiffre « 10 suites, 53 tests » était périmé) —
   `npm test` / `pnpm test`. Les tests `api-game` SIMULENT le pool Postgres : aucun test automatique n'exécute le SQL. Celui du glossaire a été vérifié UNE FOIS à la main le 2026-10-06
   (Postgres 16.13 jetable en Docker, les 11 migrations appliquées, le vrai `ConversationStore` et `GlossaryStore` rejoués sur 15 scénarios : découverte unique,
   PNJ sans fiche, id inconnu, réplique la plus récente, dates UTC, reset, cascades) ; ce n'est pas rejouable en CI.
