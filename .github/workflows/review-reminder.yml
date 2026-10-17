@@ -1,0 +1,70 @@
+name: Rappel de la relecture du mercredi
+
+# Chaque mercredi matin, rappelle sur chaque PR ouverte qui n'a pas encore ete relue par un membre autre que
+# son auteur qu'elle attend une revue avant la reunion du jeudi. Un seul rappel par PR et par semaine.
+# Rien d'autre : ce workflow ne relit pas, ne ferme pas, ne fusionne pas.
+
+on:
+  schedule:
+    # Mercredi 07:00 UTC (08:00 ou 09:00 a Paris selon l'heure d'ete).
+    - cron: '0 7 * * 3'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  remind:
+    name: Rappel aux PR en attente de relecture
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+
+            // Cle de la semaine ISO : evite un second rappel si le workflow est relance dans la semaine.
+            const now = new Date();
+            const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+            d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
+            const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+            const week = Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
+            const marker = `<!-- revue-du-mercredi:${d.getUTCFullYear()}-W${String(week).padStart(2, "0")} -->`;
+
+            const prs = await github.paginate(github.rest.pulls.list, { owner, repo, state: "open", per_page: 100 });
+            let reminded = 0;
+            let skipped = 0;
+
+            for (const pr of prs) {
+              if (pr.draft) { skipped++; continue; }
+
+              const reviews = await github.paginate(github.rest.pulls.listReviews, {
+                owner, repo, pull_number: pr.number, per_page: 100,
+              });
+              const reviewedByAnother = reviews.some(
+                (r) => r.user && r.user.login !== pr.user.login && r.user.type !== "Bot" &&
+                       ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"].includes(r.state),
+              );
+              if (reviewedByAnother) { skipped++; continue; }
+
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner, repo, issue_number: pr.number, per_page: 100,
+              });
+              if (comments.some((c) => (c.body || "").includes(marker))) { skipped++; continue; }
+
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: pr.number,
+                body: `${marker}\n**Relecture du mercredi** : cette PR n'a pas encore ete relue par un membre autre que @${pr.user.login}. ` +
+                      "Merci a un autre membre de la relire avant la reunion de jeudi, avec au moins un commentaire " +
+                      "(voir CONTRIBUTING.md, « Relecture de code »).",
+              });
+              reminded++;
+            }
+
+            core.notice(`PR ouvertes : ${prs.length} ; rappels envoyes : ${reminded} ; ignorees : ${skipped}.`);
+            await core.summary
+              .addHeading("Relecture du mercredi")
+              .addRaw(`PR ouvertes : ${prs.length}. Rappels envoyes : ${reminded}. Ignorees (brouillon, deja relue ou deja rappelee) : ${skipped}.`)
+              .write();
