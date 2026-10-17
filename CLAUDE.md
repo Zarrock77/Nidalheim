@@ -24,7 +24,7 @@ workspace/           # Copies versionnées de CLAUDE.md et .mcp.json de la RACIN
 
 ```bash
 # Infra locale
-cd infra && docker compose up -d postgres redis
+cd infra && docker compose up -d postgres
 
 # Migrations
 cd services/db && pnpm migrate
@@ -126,7 +126,6 @@ Source de vérité : `infra/.env` (copié depuis `infra/.env.example`, gitignore
 |----------|-------------|-------------|
 | `POSTGRES_USER` / `PASSWORD` / `DB` | postgres, services | Credentials DB |
 | `DATABASE_URL` | api-auth, api-game, db-migrate | Connexion Postgres (construit depuis `POSTGRES_*` dans le compose) |
-| `REDIS_URL` | api-auth | Connexion Redis (default `redis://localhost:6379`) |
 | `JWT_SECRET` | api-auth, api-game | Secret HS256 partagé entre les deux services |
 | `JWT_ACCESS_TOKEN_EXPIRY` / `REFRESH_TOKEN_EXPIRY` | api-auth | Durées tokens (`15m` / `7d` par défaut) |
 | `CORS_ORIGINS` | api-auth | Liste séparée par virgules (default `https://www.nidalheim.com,http://localhost:3000`) |
@@ -192,7 +191,7 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
   - `POST /device/approve` (Bearer auth) → mint un nouveau couple de tokens pour le device
   - `POST /device/deny` (Bearer auth) → refuse l'autorisation
   - `POST /device/token` (no auth) → poll, retourne tokens si approved
-  - State Redis avec TTL 10 min, user_code 8 chars sur alphabet sans I/O/0/1
+  - State en PostgreSQL (`services/devices.ts`), expire après 10 min (`DEVICE_TTL_SEC`) et purgé périodiquement, user_code 8 chars sur alphabet sans I/O/0/1
 - Routes de facteurs forts — passkeys et TOTP :
   - `POST /mfa/verify` (no auth) → deuxième temps du login : `mfaToken` + code → tokens
   - `GET /mfa/status`, `POST /mfa/totp/{setup,activate,disable}`, `POST /mfa/backup-codes` (Bearer)
@@ -215,7 +214,7 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
   page web `/device` qui exige désormais une connexion forte
 - Login accepte **username ou email** comme identifiant
 - JWT **HS256** avec `JWT_SECRET` partagé (le endpoint JWKS a été retiré)
-- Refresh tokens stockés dans Redis avec rotation (TTL 7 jours)
+- Refresh tokens stockés en **PostgreSQL** (table `refresh_tokens`, `services/sessions.ts`) avec rotation (TTL 7 jours). Redis a été abandonné : plus aucune dépendance ni aucun service dans le compose (corrigé le 2026-10-17, ce fichier le disait encore partout)
 - bcrypt 12 rounds
 - Users et `player_profiles` dans PostgreSQL (schéma partagé avec `services/db`)
 
@@ -379,11 +378,14 @@ Les process staging sont lances manuellement et lisent `~/Nidalheim-staging/infr
 
 ## Points d'attention
 
-- Tests Jest : `api-auth` (7 suites, 142 tests au 2026-10-07 — gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn) et `api-game` (8 suites, 44 tests, revérifié le 2026-10-07 : l'ancien chiffre « 10 suites, 53 tests » était périmé) —
+- Tests Jest : `api-auth` (8 suites, 155 tests au 2026-10-17 — gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn, parcours d'authentification complet) et `api-game` (9 suites, 58 tests au 2026-10-17, dont le moteur de chat et sa bascule OpenAI vers Groq) —
   `npm test` / `pnpm test`. Les tests `api-game` SIMULENT le pool Postgres : aucun test automatique n'exécute le SQL. Celui du glossaire a été vérifié UNE FOIS à la main le 2026-10-06
   (Postgres 16.13 jetable en Docker, les 11 migrations appliquées, le vrai `ConversationStore` et `GlossaryStore` rejoués sur 15 scénarios : découverte unique,
   PNJ sans fiche, id inconnu, réplique la plus récente, dates UTC, reset, cascades) ; ce n'est pas rejouable en CI.
   Aucun test sur `db`, `site`, `docs`
+- Couverture (`npm run test:coverage` / `pnpm test:coverage`, mesurée le 2026-10-17) : `api-auth` 51,8 % des instructions, `api-game` 29,7 %. Les chiffres
+  sont faibles hors du chemin critique : `api-game/src/index.ts` (serveur WebSocket) et `device.ts` d'`api-auth` sont à 0 %. Des **planchers** dans `jest.config.cjs`
+  (globaux et par fichier du chemin critique) font échouer la CI si la couverture baisse ; les relever quand on ajoute des tests, ne jamais les baisser pour faire passer une PR
 - ESLint sur `services/site`, `services/docs` et `services/admin`, pas sur les backends
 - Pas de Prettier configuré
 - Line endings mixtes (LF/CRLF)
