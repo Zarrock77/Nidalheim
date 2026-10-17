@@ -65,7 +65,8 @@ Une PR est **petite, ciblée, testée et expliquée**. Concrètement :
 1. Une issue ou une discussion précède tout changement structurant (schéma DB,
    protocole WebSocket, format JWT, architecture d'un service).
 2. La CI doit être verte : typecheck, tests, lint, build, scan de secrets.
-3. Un mainteneur relit avant fusion. On ne fusionne pas sa propre PR sans relecture.
+3. Un membre de l'équipe **autre que l'auteur** relit avant fusion, avec au moins un commentaire. On ne fusionne
+   jamais sa propre PR sans relecture : voir « Relecture de code » ci-dessous.
 4. Un changement qui modifie le comportement utilisateur met à jour la doc
    (`services/docs`) **dans la même PR**.
 5. Une modification du protocole partagé client ↔ backend (JWT, endpoints
@@ -74,6 +75,28 @@ Une PR est **petite, ciblée, testée et expliquée**. Concrètement :
 
 Remplir le [gabarit de PR](.github/PULL_REQUEST_TEMPLATE.md) : ce que ça change,
 l'issue liée, ce qui a été testé, l'impact sur la doc.
+
+## Relecture de code
+
+Aucune PR n'est fusionnée sans relecture par un membre de l'équipe autre que son auteur. Une approbation sans le
+moindre commentaire n'est pas une relecture : il faut dire ce qu'on a regardé, ce qui est bien, ce qui doit changer.
+
+- **Le mercredi** : relecture de toutes les PR ouvertes, avant la réunion du jeudi. Chaque relecteur laisse ses commentaires
+  dans la PR ; l'auteur répond ou corrige ; la fusion se décide après, jamais avant.
+- **Qui relit** : un autre membre que l'auteur, à tour de rôle. Un rappel automatique est posté le mercredi matin sur
+  les PR qui n'ont pas encore de relecteur (`.github/workflows/review-reminder.yml`).
+- **Ce qui compte comme relu** : une approbation d'un autre membre, **sur le dernier commit**, **avec un commentaire**.
+  La vérification « Relecture par un autre membre » (`.github/workflows/review-gate.yml`) le contrôle à chaque relecture et
+  à chaque nouveau commit : un commit poussé après l'approbation exige une nouvelle relecture.
+- **Ce que le relecteur regarde** : le comportement (les tests prouvent-ils ce que la PR affirme ?), le chemin critique
+  touché, les secrets, la documentation mise à jour, et les tests qui échouent bien quand on casse le code.
+- **Garder la trace** : les commentaires restent dans l'historique de la PR. Quand une relecture fait changer le code
+  avant la fusion, le dire dans la PR : c'est la preuve qu'elle a servi.
+
+> **Réglage de dépôt à décider par l'équipe** : la vérification « Relecture par un autre membre » n'empêche la fusion que
+> si elle est ajoutée aux « Require status checks to pass » de la protection de branche (Settings, Branches, `main` et
+> `staging`). Sans ce réglage, elle rend l'absence de relecture visible sans la bloquer. Il n'est pas activé : un mainteneur
+> seul ne pourrait plus fusionner ses propres PR, il faut donc que les relecteurs aient accès au dépôt.
 
 ## Qualité
 
