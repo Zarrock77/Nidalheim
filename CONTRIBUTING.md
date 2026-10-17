@@ -81,9 +81,10 @@ l'issue liée, ce qui a été testé, l'impact sur la doc.
 Aucune PR n'est fusionnée sans relecture par un membre de l'équipe autre que son auteur. Une approbation sans le
 moindre commentaire n'est pas une relecture : il faut dire ce qu'on a regardé, ce qui est bien, ce qui doit changer.
 
-- **Le mercredi** : relecture de toutes les PR ouvertes, avant la réunion du jeudi. Chaque relecteur laisse ses commentaires
-  dans la PR ; l'auteur répond ou corrige ; la fusion se décide après, jamais avant.
-- **Qui relit** : un autre membre que l'auteur, à tour de rôle. Un rappel automatique est posté le mercredi matin sur
+- **Le jeudi**, jour de la réunion d'équipe : relecture de toutes les PR ouvertes. Chaque relecteur laisse ses commentaires
+  dans la PR ; l'auteur répond ou corrige ; la fusion se décide après, jamais avant. (Choix de l'équipe ; le mentor avait cité
+  le mercredi.)
+- **Qui relit** : un autre membre que l'auteur, à tour de rôle. Un rappel automatique est posté le jeudi matin sur
   les PR qui n'ont pas encore de relecteur (`.github/workflows/review-reminder.yml`).
 - **Ce qui compte comme relu** : une approbation d'un autre membre, **sur le dernier commit**, **avec un commentaire**.
   La vérification « Relecture par un autre membre » (`.github/workflows/review-gate.yml`) le contrôle à chaque relecture et
