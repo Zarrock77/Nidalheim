@@ -86,6 +86,10 @@ export class VoicePipeline {
   private readonly missionState: MissionState;
   private _debugStream: fs.WriteStream | null = null;
   private _debugStreamPath: string | null = null;
+  private _tCommit = 0;
+  private _tStt = 0;
+  private _tLlm = 0;
+  private _turn = 0;
 
   constructor(clientWs: WebSocket, user: AuthenticatedUser, npc: Npc, config: VoicePipelineConfig) {
     this.clientWs = clientWs;
@@ -104,6 +108,7 @@ export class VoicePipeline {
     const conversationStore = new ConversationStore({ maxHistory: 20 });
 
     const send = (event: Record<string, unknown>): void => {
+      if (event.type === "audio" && this._tCommit > 0) this._recordLatency();
       if (this.clientWs.readyState !== WebSocket.OPEN) return;
       this.clientWs.send(JSON.stringify(event));
     };
@@ -116,6 +121,11 @@ export class VoicePipeline {
       ttsRoute: makeTTSRoute(config),
       messages: FRENCH_MESSAGES,
       onUtterance: async (userText, onDelta) => {
+        this._tStt = Date.now();
+        const timedDelta = (delta: string): void => {
+          if (this._tLlm === 0) this._tLlm = Date.now();
+          onDelta(delta);
+        };
         // Recharge l'historique partage a CHAQUE tour serialise (sync live vocal<->texte).
         let history: ChatMessage[] = [];
         try {
@@ -134,7 +144,7 @@ export class VoicePipeline {
           { role: "user" as const, content: userText },
           ...actions.notes.map((n) => ({ role: "system" as const, content: n })),
         ];
-        const full = await engine.respond(messages, { stream: true, onDelta });
+        const full = await engine.respond(messages, { stream: true, onDelta: timedDelta });
         console.log(`[voice ${user.username}/${npc.id}] NPC reply: "${full}"`);
         return full;
       },
@@ -163,7 +173,23 @@ export class VoicePipeline {
   }
 
   onClientCommit(): void {
+    this._tCommit = Date.now();
+    this._tStt = 0;
+    this._tLlm = 0;
     this.session.onClientCommit();
+  }
+
+  private _recordLatency(): void {
+    const t3 = Date.now();
+    const stt = this._tStt > 0 ? this._tStt - this._tCommit : -1;
+    const llm = this._tLlm > 0 && this._tStt > 0 ? this._tLlm - this._tStt : -1;
+    const tts = this._tLlm > 0 ? t3 - this._tLlm : -1;
+    const total = t3 - this._tCommit;
+    this._turn += 1;
+    console.log(
+      `[latency] npc=${this.npc.id} turn=${this._turn} stt=${stt} llm=${llm} tts=${tts} total=${total}`,
+    );
+    this._tCommit = 0;
   }
 
   async onClientAudioConfig(msg: AudioConfigMessage): Promise<void> {
