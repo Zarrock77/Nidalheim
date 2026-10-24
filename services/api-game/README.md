@@ -12,7 +12,7 @@ API WebSocket temps-reel pour les interactions avec les PNJ du jeu Nidalheim, pr
 
 ### Chat textuel (`/text-chat`)
 
-Connexion WebSocket pour discuter avec les PNJ du village de Nidalheim. Utilise le modele `o3-mini` avec un systeme de prompt en francais decrivant le village et ses habitants.
+Connexion WebSocket pour discuter avec les PNJ du village de Nidalheim. Utilise le modele `gpt-5.4-mini` avec un systeme de prompt en francais decrivant le village et ses habitants.
 
 ```
 ws://localhost:3002/text-chat?apiKey=YOUR_KEY

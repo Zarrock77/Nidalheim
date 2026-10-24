@@ -147,9 +147,9 @@ Source de vérité : `infra/.env` (copié depuis `infra/.env.example`, gitignore
 | `DEEPGRAM_API_KEY` | api-game | Speech-to-text (voice pipeline) |
 | `LLM_API_KEY` | api-game | Clé Groq — provider de **secours** du chat, primaire du générateur de quêtes |
 | `LLM_BASE_URL` | api-game | Endpoint du provider principal (default `https://api.groq.com/openai/v1`) |
-| `LLM_MODEL` | api-game | Modèle du **générateur de quêtes** uniquement (default `llama-3.1-8b-instant`) — ne touche pas au chat |
-| `CHAT_LLM_MODEL` | api-game | Modèle **Groq** de secours du chat PNJ (default `llama-3.3-70b-versatile`) |
-| `OPENAI_FALLBACK_MODEL` | api-game | **Nom trompeur** : modèle OpenAI *primaire*, chat (default effectif `gpt-4o-mini`) et donjon (default `gpt-5.4-mini`) |
+| `LLM_MODEL` | api-game | Modèle du **générateur de quêtes** uniquement (default `openai/gpt-oss-20b`) — ne touche pas au chat |
+| `CHAT_LLM_MODEL` | api-game | Modèle **Groq** de secours du chat PNJ (default `openai/gpt-oss-120b`) |
+| `OPENAI_FALLBACK_MODEL` | api-game | **Nom trompeur** : modèle OpenAI *primaire*, chat et donjon (default `gpt-5.4-mini`) |
 | `QUEST_LLM_API_KEY` / `QUEST_LLM_BASE_URL` / `QUEST_LLM_MODEL` | api-game | Surcharges du générateur de quêtes, sinon retombe sur les `LLM_*` |
 | `DUNGEON_LLM_MODEL` | api-game | Modèle Groq de secours pour l'extension de donjon |
 | `TTS_PROVIDER` | api-game | `cartesia` (default) ou `elevenlabs` |
@@ -224,13 +224,13 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
 - Auth par query param `?token=<JWT>` (vérif HS256 avec `JWT_SECRET`)
 - Sélection du PNJ via query param `?npc=<id>` (fallback `default` si absent ou inconnu)
 - Heartbeat ping/pong toutes les 30s
-- **`/text`** : OpenAI `gpt-4o-mini` par défaut, historique persistant (table `chat_messages` scopée par `(user_id, npc_id)`)
+- **`/text`** : OpenAI `gpt-5.4-mini` par défaut, historique persistant (table `chat_messages` scopée par `(user_id, npc_id)`)
 - **`/audio`** : Deepgram STT → OpenAI (streaming) → Cartesia TTS (streaming, persistent WS) ou ElevenLabs (per-turn), orchestré via le package externe **`nidalheim-voice-turn-pipeline`** (dépôt public MIT séparé, `Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs`, installé en dépendance git). Le package est générique (aucune connaissance de `ChatEngine`/`ConversationStore`/quêtes) : `src/voicePipeline.ts` le câble avec la logique Nidalheim via un callback `onUtterance` unique (historique, `buildSystemPrompt`, actions de quête déterministes, appel `ChatEngine.respond`) et `onTurnComplete` (persistance du tour). Voir l'issue de suivi de l'extraction : `EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#152`
-- **Un seul `ChatEngine`** pour le texte et le vocal (`providers/chatEngine.ts`) : **OpenAI en primaire, Groq en secours** si OpenAI manque, échoue ou rate-limit (tool-calling fiable, `temperature: 0` + seed supportés ; Llama flanche sur les outils). En streaming, une bascule n'a plus lieu dès que du texte est parti — le TTS recevrait la réponse en double
+- **Un seul `ChatEngine`** pour le texte et le vocal (`providers/chatEngine.ts`) : **OpenAI en primaire, Groq en secours** si OpenAI manque, échoue ou rate-limit (tool-calling fiable, `temperature: 0` + seed supportés). En streaming, une bascule n'a plus lieu dès que du texte est parti — le TTS recevrait la réponse en double
 - ⚠️ **L'ordre du tableau `providers` dans `respond()` fait foi**, pas le nom de `OPENAI_FALLBACK_MODEL`, qui désigne le modèle *primaire*. Les commentaires de `index.ts` et le docblock de `ChatEngine` ont dit l'inverse (« Groq en primaire ») de `f1cebb3` — qui a inversé l'ordre sans les toucher — jusqu'à leur correction le 2026-09-18
-- ⚠️ **Le modèle OpenAI diffère selon le canal**, parce que `ChatEngine` est instancié deux fois. `index.ts` (canal `/text`) passe un `openaiModel` valant `gpt-4o-mini` tant que `OPENAI_FALLBACK_MODEL` n'est pas défini — le cas en prod. `voicePipeline.ts` (canal `/audio`) ne le passe pas, donc le default interne de `chatEngine.ts` s'applique : `gpt-5.4-mini`. Le vocal et l'écrit partagent l'historique mais pas le modèle. Non corrigé lors de l'extraction du pipeline vocal (2026-09-25) — signalé comme opportunité naturelle, décision explicite à prendre séparément
+- **Le modèle OpenAI est le même sur les deux canaux depuis le 2026-10-15** : `index.ts` (`/text`) passe un `openaiModel` valant `gpt-5.4-mini`, soit le default interne de `chatEngine.ts` utilisé par `voicePipeline.ts` (`/audio`). Le vocal et l'écrit partagent donc l'historique ET le modèle. Avant cette date `/text` tournait sur `gpt-4o-mini`, divergence signalée depuis l'extraction du pipeline vocal (2026-09-25)
 - ⚠️ **La colonne `llm_model` de la table `npcs` n'est consommée nulle part** : `npcStore` la lit, `ChatRespondOptions.model` existe pour elle, aucun appelant ne la passe à `respond()`. La modifier en base n'a aucun effet
-- **Trois usages LLM distincts, ne pas les confondre** : le chat PNJ (**OpenAI** primaire, Groq secours), le générateur de quêtes (`questGenerator.ts`, `LLM_MODEL`, default `llama-3.1-8b-instant` — donc Groq) et l'extension de donjon (`dungeonExpansion.ts`, **OpenAI `gpt-5.4-mini`** primaire, Groq secours)
+- **Trois usages LLM distincts, ne pas les confondre** : le chat PNJ (**OpenAI** primaire, Groq secours), le générateur de quêtes (`questGenerator.ts`, `LLM_MODEL`, default `openai/gpt-oss-20b` — donc Groq) et l'extension de donjon (`dungeonExpansion.ts`, **OpenAI `gpt-5.4-mini`** primaire, Groq secours)
 - Client envoie `audio_config` pour régler le sample rate STT, `COMMIT` pour finaliser une utterance
 - Historique conversationnel par PNJ partagé entre `/text` et `/audio` via `ConversationStore` (Postgres)
 - Chaque PNJ a son propre `system_prompt` + `voice_id` + `llm_model` dans la table `npcs` (cache mémoire process via `npcStore`)

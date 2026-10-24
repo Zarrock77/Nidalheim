@@ -97,7 +97,7 @@ export class ChatEngine {
       ? new OpenAI({ apiKey: cfg.groqApiKey, baseURL: cfg.groqBaseUrl })
       : null;
     this.openai = cfg.openaiApiKey ? new OpenAI({ apiKey: cfg.openaiApiKey }) : null;
-    this.groqModel = cfg.groqModel || "llama-3.1-8b-instant";
+    this.groqModel = cfg.groqModel || "openai/gpt-oss-120b";
     this.openaiModel = cfg.openaiModel || process.env.OPENAI_FALLBACK_MODEL || "gpt-5.4-mini";
     if (!this.groq && !this.openai) {
       throw new Error("ChatEngine: aucun provider LLM configure (ni Groq ni OpenAI)");
