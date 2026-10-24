@@ -24,7 +24,7 @@ export class QuestGenerator {
           baseURL: process.env.QUEST_LLM_BASE_URL || process.env.LLM_BASE_URL || undefined,
         })
       : null;
-    this.model = process.env.QUEST_LLM_MODEL || process.env.LLM_MODEL || "llama-3.1-8b-instant";
+    this.model = process.env.QUEST_LLM_MODEL || process.env.LLM_MODEL || "openai/gpt-oss-20b";
   }
 
   async generateStructuredQuest(input: QuestGenerationInput): Promise<QuestData> {

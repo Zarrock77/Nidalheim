@@ -13,8 +13,8 @@ Le endpoint `/audio` de `api-game` orchestre un pipeline streaming **STT → LLM
 | Stage | Provider | Modèle |
 |-------|----------|--------|
 | STT (speech-to-text) | **Deepgram** | Nova-3 streaming |
-| LLM | **OpenAI** (primaire) | `gpt-5.4-mini` — secours : Groq `llama-3.3-70b-versatile` |
-| TTS (text-to-speech) | **Cartesia** | `sonic-2`, voix française |
+| LLM | **OpenAI** (primaire) | `gpt-5.4-mini` — secours : Groq `openai/gpt-oss-120b` |
+| TTS (text-to-speech) | **Cartesia** | `sonic-3.6`, voix française |
 
 Fallback TTS : **ElevenLabs** (activable via `TTS_PROVIDER=elevenlabs`).
 

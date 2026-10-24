@@ -230,7 +230,7 @@ export async function generateDungeonExtension(planRaw: unknown, items: CatalogI
   if (groqKey) {
     providers.push({
       client: new OpenAI({ apiKey: groqKey, baseURL: process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1" }),
-      model: process.env.DUNGEON_LLM_MODEL || process.env.CHAT_LLM_MODEL || "llama-3.3-70b-versatile",
+      model: process.env.DUNGEON_LLM_MODEL || process.env.CHAT_LLM_MODEL || "openai/gpt-oss-120b",
       label: "groq",
     });
   }
@@ -241,7 +241,7 @@ export async function generateDungeonExtension(planRaw: unknown, items: CatalogI
   let lastError = "";
   for (const p of providers) {
     // Conversation d'AUTO-REPARATION : l'erreur du validateur est renvoyee au modele pour correction
-    // (bien plus fiable qu'un retry aveugle, surtout pour le fallback gpt-4o-mini).
+    // (bien plus fiable qu'un retry aveugle, surtout pour le fallback Groq).
     const convo: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
       { role: "system", content: "Tu generes UNIQUEMENT du JSON strict conforme au schema demande. Aucun texte hors JSON." },
       { role: "user", content: prompt },

@@ -24,7 +24,7 @@ export class LLMStreaming {
   constructor(
     apiKey: string | undefined | null,
     {
-      model = "llama-3.3-70b-versatile",
+      model = "openai/gpt-oss-120b",
       systemPrompt,
       maxHistoryMessages = 20,
       baseURL,

@@ -67,7 +67,7 @@ function makeTTSRoute(config: VoicePipelineConfig): TTSRoute {
     instance: new CartesiaStreamingTTS(config.cartesiaKey, {
       voiceId: (config.cartesiaVoiceId ?? config.voiceId) as string,
       language: config.ttsLanguageCode ?? "fr",
-      modelId: config.cartesiaModel ?? "sonic-2",
+      modelId: config.cartesiaModel ?? "sonic-3.6",
     }),
   };
 }
