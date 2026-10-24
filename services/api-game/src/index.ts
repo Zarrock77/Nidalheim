@@ -10,6 +10,7 @@ import { GlossaryStore, loadGlossaryEvent } from "./glossaryStore.js";
 import { HttpRouter, sendJson } from "./httpRouter.js";
 import { getNpc } from "./npcStore.js";
 import { ChatEngine } from "./providers/chatEngine.js";
+import { resolveChatModels } from "./chatModels.js";
 import { buildSystemPrompt } from "./systemPrompt.js";
 import { applyDeterministicMissionActions } from "./missionTool.js";
 import { acquireMissionState, releaseMissionState, parseMissionSync, parseInventorySync, parsePlayerSync, type MissionState } from "./missionState.js";
@@ -44,16 +45,18 @@ function startHeartbeat(ws: WebSocket): void {
 }
 
 // Moteur de chat unifie texte + vocal : OpenAI en primaire, Groq en secours (ordre fixe dans
-// ChatEngine.respond(), pas ici) — OPENAI_FALLBACK_MODEL nomme donc le modele PRIMAIRE.
-// Modele dedie au chat (function-calling fiable) — distinct du LLM_MODEL du generateur de quetes.
-// Sans OPENAI_FALLBACK_MODEL, /text et /audio (voicePipeline.ts) tournent tous deux sur gpt-5.4-mini.
-const chatEngine = new ChatEngine({
-  groqApiKey: process.env.LLM_API_KEY,
-  groqBaseUrl: process.env.LLM_BASE_URL,
-  groqModel: process.env.CHAT_LLM_MODEL || "openai/gpt-oss-120b",
-  openaiApiKey: OPENAI_API_KEY,
-  openaiModel: process.env.OPENAI_FALLBACK_MODEL || "gpt-5.4-mini",
-});
+// ChatEngine.respond(), pas ici). Les deux canaux resolvent leurs modeles par resolveChatModels(npc),
+// seul endroit ou npcs.llm_model est consomme.
+function makeChatEngine(npc: Npc): ChatEngine {
+  const models = resolveChatModels(npc);
+  return new ChatEngine({
+    groqApiKey: process.env.LLM_API_KEY,
+    groqBaseUrl: process.env.LLM_BASE_URL,
+    groqModel: models.groqModel,
+    openaiApiKey: OPENAI_API_KEY,
+    openaiModel: models.openaiModel,
+  });
+}
 
 async function handleTextConnection(
   websocket: WebSocket,
@@ -64,6 +67,7 @@ async function handleTextConnection(
   startHeartbeat(websocket);
 
   const store = new ConversationStore({ maxHistory: 20 });
+  const chatEngine = makeChatEngine(npc);
   // Etat des missions partage avec le canal vocal du meme joueur (cf. missionState.ts).
   const missionState = acquireMissionState(user.id, npc.id);
 
@@ -254,7 +258,8 @@ function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc
 
     openaiKey: OPENAI_API_KEY,
     llmApiKey: process.env.LLM_API_KEY || process.env.GROQ_API_KEY,
-    llmModel: process.env.CHAT_LLM_MODEL || "openai/gpt-oss-120b",
+    llmModel: resolveChatModels(npc).groqModel,
+    openaiModel: resolveChatModels(npc).openaiModel,
     llmBaseUrl: process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1",
   });
 
