@@ -33,6 +33,7 @@ export interface VoicePipelineConfig {
   openaiKey?: string;
   llmApiKey?: string;
   llmModel?: string;
+  openaiModel?: string;
   llmBaseUrl?: string;
 }
 
@@ -104,6 +105,7 @@ export class VoicePipeline {
       groqBaseUrl: config.llmBaseUrl,
       groqModel: config.llmModel,
       openaiApiKey: config.openaiKey,
+      openaiModel: config.openaiModel,
     });
     const conversationStore = new ConversationStore({ maxHistory: 20 });
 
