@@ -249,7 +249,7 @@ function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc
     elevenlabsVoiceId: npc.voiceId || process.env.ELEVENLABS_VOICE_ID,
     cartesiaKey: process.env.CARTESIA_API_KEY,
     cartesiaVoiceId: npc.voiceId || process.env.CARTESIA_VOICE_ID,
-    cartesiaModel: npc.ttsModel || process.env.CARTESIA_MODEL || "sonic-2",
+    cartesiaModel: npc.ttsModel || process.env.CARTESIA_MODEL || "sonic-3.6",
     ttsLanguageCode: process.env.TTS_LANGUAGE_CODE || "fr",
 
     openaiKey: OPENAI_API_KEY,
