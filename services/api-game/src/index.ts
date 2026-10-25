@@ -11,6 +11,7 @@ import { HttpRouter, sendJson } from "./httpRouter.js";
 import { getNpc } from "./npcStore.js";
 import { ChatEngine } from "./providers/chatEngine.js";
 import { resolveChatModels } from "./chatModels.js";
+import { parseEmotionTag } from "./emotionTag.js";
 import { buildSystemPrompt } from "./systemPrompt.js";
 import { applyDeterministicMissionActions } from "./missionTool.js";
 import { acquireMissionState, releaseMissionState, parseMissionSync, parseInventorySync, parsePlayerSync, type MissionState } from "./missionState.js";
@@ -105,7 +106,9 @@ async function handleTextConnection(
 
     let reply: string;
     try {
-      reply = await chatEngine.respond(messages, {});
+      const parsed = parseEmotionTag(await chatEngine.respond(messages, {}));
+      reply = parsed.rest;
+      if (parsed.emotion) console.log(`[text ${user.username}/${npc.id}] emotion=${parsed.emotion}`);
     } catch (err) {
       console.error(`[text ${user.username}/${npc.id}] LLM error:`, (err as Error)?.message ?? err);
       websocket.send("Error generating response.");

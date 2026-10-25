@@ -1,3 +1,4 @@
+import { NPC_EMOTIONS } from "./emotionTag.js";
 import type { Npc } from "./types.js";
 import { DEFAULT_PLAYER_PROGRESS, type ClientMission, type ClientInventoryItem, type ClientPlayerProgress } from "./missionState.js";
 
@@ -19,6 +20,8 @@ export function buildSystemPrompt(
     npc.systemPrompt,
     "",
     "Tu parles toujours naturellement au joueur ; n'ecris jamais de JSON ni de balise technique dans le chat.",
+    "",
+    `Commence CHAQUE reponse par ton humeur entre crochets, choisie parmi ${NPC_EMOTIONS.join(", ")}, puis un espace, puis ta replique. Exemple : [calm] Entre, voyageur. Cette balise est retiree avant d'etre montree au joueur et sert a donner le ton de ta voix : c'est la SEULE balise autorisee et elle ne compte pas dans ta limite de phrases.`,
     "",
   ];
 
