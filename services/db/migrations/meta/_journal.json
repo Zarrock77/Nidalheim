@@ -78,6 +78,13 @@
       "when": 1791277368008,
       "tag": "0010_olaf_codex",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1792935638429,
+      "tag": "0011_npc_voices",
+      "breakpoints": true
     }
   ]
 }
