@@ -30,6 +30,22 @@ Chaque service a son propre `.env.example`. Aucun `.env` réel ne doit être
 versionné : `.gitignore` les exclut, le hook `pre-commit` refuse le commit s'il
 détecte un secret, et la CI rescanne tout l'historique.
 
+## Suivi des tâches : le GitHub Project
+
+Ces règles sont **les mêmes** dans le `CONTRIBUTING.md` du dépôt Epitech, de ce dépôt et du client. Celui du
+dépôt Epitech (https://github.com/EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz/blob/main/CONTRIBUTING.md) fait foi ; ce dépôt n'ajoute que ce qui concerne le code (branches, commits, PR,
+qualité). Le tracker est le **GitHub Project « Nidalheim »** (https://github.com/orgs/EpitechPromo2027/projects/1988) : **aucune issue ne se crée sur ce dépôt**.
+
+- **Toute tâche a son issue**, créée avec un formulaire du tracker (issues vierges désactivées) **avant** de commencer.
+- **Méthode Scrum (depuis le 2026-10-28)** : champ de Project `ScrumType` (Epic, User-Story, Task, Bug) et sous-issues natives Epic → User-Story → Task. Une epic regroupe des user stories (« En tant que… je veux… afin de… » + critères d'acceptation) ; **chaque story est découpée en une liste de tâches**. Titres préfixés `Epic:` et `US:` (exception à la règle du titre impératif) ; le Type natif d'une epic ou d'une story est Feature.
+- **Sprints de 2 semaines, jeudi à jeudi**, champ `Sprint` du Project (Sprint 1 = 16–30 oct 2025 ; Sprint 28 = 29 oct–12 nov 2026). Le `Sprint` se pose sur la **story**, pas sur ses tâches, et **une story tient dans un seul sprint**. Point d'équipe chaque jeudi.
+- **Jeudi à jeudi** : une issue commence un jeudi et finit un jeudi (une semaine ou un multiple). Une date externe qui n'est pas un jeudi → échéance interne le jeudi d'avant.
+- **Board** : Backlog → To Do (= cette semaine, assigné et dates obligatoires) → In Progress → In Review → Done. **Pas de milestones.** Une seule Priority (Urgent, High, Medium, Low), celle de l'issue ; Priority, Effort et dates sont des champs natifs de l'issue.
+- **Un Type natif** (Feature, Bug ou Task ; `docs` et `research` sont des labels posés sur une Task) + **au moins un label `area:`** (gameplay, world, ui, art, voice, ai, backend, infra, web, project). Drapeaux : `security`, `extension`, `blocked`.
+- **Titre** en anglais, à l'impératif, sans emoji ni préfixe de périmètre, 70 caractères au plus ; un « Done when » vérifiable.
+- **Clôture** : backend = PR relue par un autre membre, avec `Closes EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#N` ; client (Perforce) = aucune fermeture automatique, l'URL de l'issue va dans la description du changelist et l'issue se ferme à la main avec le numéro de CL (`CL 347`).
+- **Issues closes : archivées, jamais supprimées.** Failles de sécurité : jamais dans une issue, voir `SECURITY.md`.
+
 ## Branches
 
 | Branche | Rôle |
@@ -62,8 +78,8 @@ docs(unreal): documenter les maladies
 
 Une PR est **petite, ciblée, testée et expliquée**. Concrètement :
 
-1. Une issue ou une discussion précède tout changement structurant (schéma DB,
-   protocole WebSocket, format JWT, architecture d'un service).
+1. Une issue du tracker précède tout changement (créée avant de commencer) ; une discussion suffit en plus pour un changement structurant (schéma DB,
+   protocole WebSocket, format JWT, architecture d'un service). La PR cite l'issue (`Closes EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#N`).
 2. La CI doit être verte : typecheck, tests, lint, build, scan de secrets.
 3. Un mainteneur relit avant fusion. On ne fusionne pas sa propre PR sans relecture.
 4. Un changement qui modifie le comportement utilisateur met à jour la doc
@@ -112,5 +128,4 @@ Voir [SECURITY.md](SECURITY.md).
 ## Décisions
 
 Les décisions techniques se tracent dans les issues et les PR, pas dans les
-messages privés. Une feuille de route courte (Now / Next / Later) vit dans les
-issues jalonnées.
+messages privés. Le plan de travail vit dans les sprints du GitHub Project (voir « Suivi des tâches »).
