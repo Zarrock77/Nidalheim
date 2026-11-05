@@ -223,7 +223,7 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
 - Endpoints WS : `/text` (chat LLM simple) et `/audio` (pipeline voice streaming)
 - Auth par query param `?token=<JWT>` (vérif HS256 avec `JWT_SECRET`)
 - Sélection du PNJ via query param `?npc=<id>` (fallback `default` si absent ou inconnu)
-- Heartbeat ping/pong toutes les 30s
+- Heartbeat ping/pong toutes les 30s ; un client sans `pong` au tick suivant est coupé (`terminate`), ce qui libère sa session (`src/heartbeat.ts`)
 - **`/text`** : OpenAI `gpt-4o-mini` par défaut, historique persistant (table `chat_messages` scopée par `(user_id, npc_id)`)
 - **`/audio`** : Deepgram STT → OpenAI (streaming) → Cartesia TTS (streaming, persistent WS) ou ElevenLabs (per-turn), orchestré via le package externe **`nidalheim-voice-turn-pipeline`** (dépôt public MIT séparé, `Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs`, installé en dépendance git). Le package est générique (aucune connaissance de `ChatEngine`/`ConversationStore`/quêtes) : `src/voicePipeline.ts` le câble avec la logique Nidalheim via un callback `onUtterance` unique (historique, `buildSystemPrompt`, actions de quête déterministes, appel `ChatEngine.respond`) et `onTurnComplete` (persistance du tour). Voir l'issue de suivi de l'extraction : `EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#152`
 - **Un seul `ChatEngine`** pour le texte et le vocal (`providers/chatEngine.ts`) : **OpenAI en primaire, Groq en secours** si OpenAI manque, échoue ou rate-limit (tool-calling fiable, `temperature: 0` + seed supportés ; Llama flanche sur les outils). En streaming, une bascule n'a plus lieu dès que du texte est parti — le TTS recevrait la réponse en double
@@ -379,7 +379,7 @@ Les process staging sont lances manuellement et lisent `~/Nidalheim-staging/infr
 
 ## Points d'attention
 
-- Tests Jest : `api-auth` (7 suites, 142 tests au 2026-10-07 — gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn) et `api-game` (8 suites, 44 tests, revérifié le 2026-10-07 : l'ancien chiffre « 10 suites, 53 tests » était périmé) —
+- Tests Jest : `api-auth` (7 suites, 142 tests au 2026-10-07 — gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn) et `api-game` (9 suites, 48 tests, revérifié le 2026-11-05 avec `heartbeat.test.ts`) —
   `npm test` / `pnpm test`. Les tests `api-game` SIMULENT le pool Postgres : aucun test automatique n'exécute le SQL. Celui du glossaire a été vérifié UNE FOIS à la main le 2026-10-06
   (Postgres 16.13 jetable en Docker, les 11 migrations appliquées, le vrai `ConversationStore` et `GlossaryStore` rejoués sur 15 scénarios : découverte unique,
   PNJ sans fiche, id inconnu, réplique la plus récente, dates UTC, reset, cascades) ; ce n'est pas rejouable en CI.
