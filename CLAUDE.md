@@ -232,6 +232,9 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
 - ⚠️ **La colonne `llm_model` de la table `npcs` n'est consommée nulle part** : `npcStore` la lit, `ChatRespondOptions.model` existe pour elle, aucun appelant ne la passe à `respond()`. La modifier en base n'a aucun effet
 - **Trois usages LLM distincts, ne pas les confondre** : le chat PNJ (**OpenAI** primaire, Groq secours), le générateur de quêtes (`questGenerator.ts`, `LLM_MODEL`, default `llama-3.1-8b-instant` — donc Groq) et l'extension de donjon (`dungeonExpansion.ts`, **OpenAI `gpt-5.4-mini`** primaire, Groq secours)
 - Client envoie `audio_config` pour régler le sample rate STT, `COMMIT` pour finaliser une utterance
+  - Le tri des messages de `/audio` est dans `src/audioMessage.ts` (`parseAudioClientMessage`, testé). `COMMIT` n'est un ordre que dans un message de moins de 100 caractères : ces six lettres sont du base64 valide, une trame audio qui les contenait par hasard finalisait la phrase du joueur en plein milieu
+- Arrêt : `SIGTERM` (envoyé par Docker) et `SIGINT` ferment les clients WebSocket (code 1001) puis le serveur. Avant, seul `SIGINT` était écouté et `server.close()` attendait les connexions ouvertes : le conteneur était tué au bout du délai de grâce. **Non vérifié sur le VPS** (ni testé automatiquement : le code est dans `main()`)
+- Les journaux de connexion écrivent le chemin et le PNJ, jamais `request.url` : sa query porte le JWT. ⚠️ Le `access_log` de nginx (`infra/nginx/`, format `main`, champ `$request`) écrit encore l'URL complète
 - Historique conversationnel par PNJ partagé entre `/text` et `/audio` via `ConversationStore` (Postgres)
 - Chaque PNJ a son propre `system_prompt` + `voice_id` + `llm_model` dans la table `npcs` (cache mémoire process via `npcStore`)
 - **Glossaire en jeu** (extension, onglet Glossaire du client, page Personnages — issue #201) : le client envoie `{"type":"glossary_request"}`
