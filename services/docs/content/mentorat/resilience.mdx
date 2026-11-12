@@ -1,0 +1,84 @@
+# Tech 5, objectif 2 : scénarios de résilience
+
+Exécutés le **2026-10-24** sur staging, commit `f938232`, par `services/api-game/scripts/resilience.mjs`.
+Issue de suivi : `#76`. Chaque panne est provoquée en relançant le service avec une clé d'API invalide, puis les clés
+réelles sont restaurées.
+
+## Référence, tout en marche
+
+Un tour vocal complet : `user_transcript_partial`, `user_transcript`, `audio_start`, **31 chunks audio** (348 Ko en base64),
+`text`, `audio_end`. C'est la sortie attendue dans chaque scénario qui suit.
+
+## Scénario 1 : une dépendance du pipeline vocal tombe
+
+| Dépendance coupée | Attendu | Observé | Ce que le joueur reçoit | Journalisé |
+|---|---|---|---|---|
+| **Deepgram** (STT) | message d'erreur propre, pas de plantage | 2 erreurs puis fermeture `1011 speech input failed` | « La transcription n'a pas pu se terminer. Reessayez votre phrase. » **précédée** de `stt: Invalid Sec-WebSocket-Protocol value` | pile du SDK Deepgram dans `DeepgramStreamingSTT.start` |
+| **OpenAI** (LLM primaire) | bascule sur Groq | **le tour aboutit**, 21 chunks audio | rien d'anormal, le PNJ répond | `[chat] provider 'openai' a echoue, bascule fallback: 401 Incorrect API key provided: sk-inval******pres` |
+| **Les deux LLM** | erreur propre | 1 erreur, aucun audio | « Le dialogue vocal a ete interrompu. » | |
+| **Cartesia** (TTS) | erreur propre | le pipeline **refuse de démarrer** | `pipeline start: HTTP 401 — Unauthorized: Invalid credentials. Check your API key or access token.` | `[pipeline melvyn] failed to start` |
+
+**Le résultat qui compte** : la perte du LLM primaire est absorbée. OpenAI tombe, Groq prend le relais, et le joueur a sa
+réponse vocale sans rien remarquer. C'est la seule redondance réelle du système, et elle fonctionne.
+
+**Isolation confirmée** : pendant la panne Cartesia, le canal texte a encaissé 10 requêtes simultanées sans un seul échec
+(P50 1406 ms, P95 1706 ms). Une panne TTS ne coupe que la voix.
+
+## Scénario 2 : entrées malformées et charge
+
+Six entrées hostiles, une par connexion. **Le service a survécu aux six**, socket toujours ouverte à chaque fois, `/health`
+à 200 après la série.
+
+| Entrée | Observé |
+|---|---|
+| JSON invalide sur `/text` | traité comme une réplique de joueur, le PNJ répond. Conforme : `/text` attend du texte brut |
+| JSON valide de type inconnu | ignoré en silence, socket maintenue |
+| `audio_config` avec `sample_rate: -7` | ignoré, socket maintenue |
+| 4 000 octets aléatoires en guise d'audio | acceptés, aucun plantage |
+| `COMMIT` sans aucun audio | **aucun évènement en retour**, aucune erreur |
+| Charge utile de 2 Mo sur `/text` | acceptée et envoyée au LLM, le PNJ répond |
+
+**Charge** : 10 tours texte simultanés, **10 réussis sur 10**, P50 1406 ms, P95 1706 ms, max 1706 ms. Mesuré pendant la
+panne Cartesia, donc dans le cas le plus défavorable.
+
+## Cas de panne anticipés et ce qui se passe réellement
+
+| Cas | Ce que fait le système | Ce que voit le joueur | Ce qui est journalisé |
+|---|---|---|---|
+| LLM primaire indisponible | bascule automatique sur Groq | rien | une ligne de bascule |
+| Tous les LLM indisponibles | le tour est abandonné | message français d'interruption | l'erreur du dernier fournisseur |
+| STT indisponible | la session vocale se ferme | message français, précédé d'une ligne technique | pile du SDK |
+| TTS indisponible | le pipeline vocal ne démarre pas | **erreur brute en anglais** | échec de démarrage |
+| Entrée malformée | ignorée ou traitée comme du texte | rien d'anormal | rien |
+| 10 joueurs simultanés | tous servis | rien | rien |
+
+## Quatre défauts trouvés en cassant
+
+1. **L'erreur 401 de Cartesia part telle quelle au joueur**, en anglais, et mentionne une clé d'API. Aucune information
+   secrète n'en sort, mais un message interne de fournisseur n'a rien à faire dans le client.
+2. **Une ligne technique Deepgram précède le message français** destiné au joueur. Le message propre existe, il arrive
+   second.
+3. **`COMMIT` sans audio ne répond rien du tout.** Pas d'erreur, pas de délai d'attente : un client dans cet état attend
+   indéfiniment sans savoir quoi faire.
+4. **Aucune limite de taille sur `/text`.** Une charge de 2 Mo est acceptée et transmise au LLM, ce qui est une surface de
+   coût inutile.
+
+Aucun de ces quatre points n'est bloquant pour la beta ; les trois premiers sont des messages, le quatrième une garde à
+ajouter. Ils ne font pas encore l'objet d'issues.
+
+## Reproduire
+
+```
+cd services/api-game
+NIDALHEIM_ROOT=~/Nidalheim-staging DB_SUFFIX=_staging node scripts/resilience.mjs voice
+NIDALHEIM_ROOT=~/Nidalheim-staging DB_SUFFIX=_staging node scripts/resilience.mjs malformed
+NIDALHEIM_ROOT=~/Nidalheim-staging DB_SUFFIX=_staging N=10 node scripts/resilience.mjs load
+```
+
+Pour provoquer une panne, relancer le service avec la clé concernée remplacée par une valeur invalide, par exemple
+`CARTESIA_API_KEY=cle-invalide-expres`, puis restaurer.
+
+## Non couvert
+
+Le profil Unreal Insights du client sur la carte de démonstration, listé comme optionnel dans `#76`, n'a pas été fait.
+La charge testée est de 10 joueurs simultanés sur un seul VPS ; rien ne dit ce qui se passe au-delà.
