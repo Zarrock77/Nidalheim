@@ -1,0 +1,69 @@
+# Tech 5, F06 : latence vocale mesurée au P95
+
+Mesure prise le **2026-10-24**, après la migration Cartesia `sonic-3.6` et le remplacement des modèles Groq retirés, sans
+quoi les chiffres décriraient une chaîne qui n'existe plus. Issue de suivi : `#246`. Dépendance levée le même jour : `#163`.
+
+## 1. Intervalle mesuré
+
+Du moment où le client envoie `COMMIT` sur le canal `/audio` jusqu'au **premier octet audio TTS émis par le serveur**
+(événement `audio` du protocole). Découpage en trois étapes :
+
+| Étape | De | À |
+|---|---|---|
+| STT | `COMMIT` reçu | transcription finale remise au jeu (`onUtterance`) |
+| LLM | transcription finale | premier jeton de la réponse (`onDelta`) |
+| TTS | premier jeton | premier chunk audio émis |
+
+**Ce qui n'est pas compté** : le trajet réseau du serveur vers le joueur et la mise en tampon avant lecture. La borne de fin
+est l'émission par le serveur, pas le son dans les oreilles du joueur. Sur la boucle locale, l'écart mesuré entre le
+chronomètre client et le chronomètre serveur est de **2 ms**, donc le réseau est le seul terme manquant.
+
+## 2. Méthode
+
+Horodatage côté serveur dans `services/api-game/src/voicePipeline.ts`, une ligne de log par tour, sans jeton ni contenu :
+
+```
+[latency] npc=default turn=12 stt=203 llm=570 tts=217 total=991
+```
+
+Harnais : `services/api-game/scripts/voice-latency.mjs`. Il synthétise dix phrases françaises d'entrée avec Cartesia, les
+diffuse en PCM16 16 kHz mono par trames de 20 ms au rythme réel, envoie `COMMIT`, puis attend le premier chunk audio.
+
+```
+NIDALHEIM_ROOT=~/Nidalheim-staging VOICE_WS_URL=ws://localhost:3012/audio DB_SUFFIX=_staging TURNS=50 \
+  node scripts/voice-latency.mjs
+```
+
+## 3. Résultats
+
+**Staging, 50 tours, 0 échec**, commit `88e9229`, millisecondes :
+
+| Étape | P50 | P95 | max | moyenne |
+|---|---|---|---|---|
+| STT (Deepgram `nova-3`) | 203 | 225 | 239 | 193 |
+| LLM (OpenAI `gpt-5.4-mini`) | 570 | 963 | 1275 | 612 |
+| TTS (Cartesia `sonic-3.6`) | 217 | 301 | 365 | 228 |
+| **Total** | **991** | **1415** | **1701** | 1034 |
+
+**Production, 10 tours, 0 échec**, commit `0c30051`, total seul : **P50 1003 ms, P95 1074 ms, max 1074 ms**. Le découpage par
+étape manque en production : l'image Docker qui y tourne est antérieure à l'instrumentation. Les totaux des deux
+environnements sont cohérents.
+
+## 4. Conclusion
+
+F06 demande moins de 3 s au P95. Le P95 mesuré est de **1415 ms en staging** et **1074 ms en production**, soit un peu plus
+de la moitié du budget. **L'objectif est tenu**, aucune issue de suivi n'est ouverte à ce titre.
+
+L'étape dominante est le **LLM**, qui représente 68 % du P95 et porte toute la dispersion : les deux autres étapes sont
+stables à quelques dizaines de millisecondes près, lui varie de 570 à 1275 ms. C'est donc le seul levier utile si le budget
+devait se resserrer.
+
+## 5. Limites
+
+- La parole d'entrée est **synthétique** (Cartesia), pas un vrai micro : articulation nette, aucun bruit de fond. Les temps
+  STT sont donc optimistes par rapport à une partie réelle.
+- Les dix phrases sont courtes et les réponses du PNJ aussi ; une réponse longue déplace le premier jeton, pas le premier
+  octet audio, donc l'effet sur cet intervalle est limité mais non mesuré.
+- Les 50 tours s'enchaînent dans une seule session WebSocket, machine au repos, un seul joueur. La charge concurrente relève
+  des scénarios de résilience (`#76`).
+- La production n'a été mesurée qu'en total, faute d'instrumentation dans l'image déployée.

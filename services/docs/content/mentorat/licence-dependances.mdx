@@ -1,0 +1,252 @@
+# Nidalheim — Tech 5 Open : licence et compatibilité des dépendances
+
+Date : 2026-10-15
+Issue : EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#168 « license analysis and dependency compatibility check »
+Périmètre : paquet npm `nidalheim-voice-turn-pipeline` (clone `C:\Users\jj\voice-turn-pipeline`) et plugin UE5 `NidalheimVoiceTurnPipeline` (clone `C:\Users\jj\NidalheimVoiceTurnPipelinePluginUE5`).
+
+> Ce document est une analyse technique, pas un avis juridique. Chaque point non vérifié à la source est marqué « non confirmé ».
+
+## 1. Verdict en une ligne
+
+Toutes les dépendances de production sont sous licences permissives (MIT, BSD-2-Clause, ou « domaine public ou MIT-0 » pour miniaudio) et compatibles avec une publication sous MIT. Aucune licence copyleft ni à restriction d'usage commercial n'a été trouvée. Les points ouverts sont d'ordre **juridique et organisationnel** (propriété, EULA Epic, Fab), pas technique.
+
+## 2. Tableau des dépendances
+
+Méthode : `pnpm licenses list --prod` et `pnpm licenses list` dans `voice-turn-pipeline` (champ `license` des `package.json` installés, lockfile `pnpm-lock.yaml`), `pnpm list --prod --depth 10` pour l'arbre et les versions, lecture de l'en-tête et du pied de `miniaudio.h`. Les `package.json` ont été lus par pnpm, les fichiers `LICENSE` individuels n'ont pas été relus un par un.
+
+### 2.1 Production (distribuées ou résolues à l'installation)
+
+Le paquet npm déclare `"files": ["dist"]` : seul le code compilé du projet est publié ; les dépendances sont installées par le consommateur, pas embarquées.
+
+| Nom | Version résolue | Licence | Usage | Compatible MIT | Source du constat |
+|---|---|---|---|---|---|
+| `@deepgram/sdk` | 3.13.0 (plage `^3.11.0`) | MIT | prod (dependency) | oui | `pnpm licenses list --prod` |
+| `@deepgram/captions` | 1.2.0 | MIT | prod (transitive) | oui | idem |
+| `dayjs` | 1.11.23 | MIT | prod (transitive) | oui | idem |
+| `@types/node` | 18.19.130 | MIT | prod (transitive de `@deepgram/sdk`) | oui | idem |
+| `undici-types` | 5.26.5 | MIT | prod (transitive) | oui | idem |
+| `cross-fetch` | 3.2.0 | MIT | prod (transitive) | oui | idem |
+| `node-fetch` | 2.7.0 | MIT | prod (transitive) | oui | idem |
+| `whatwg-url` | 5.0.0 | MIT | prod (transitive) | oui | idem |
+| `tr46` | 0.0.3 | MIT | prod (transitive) | oui | idem |
+| `webidl-conversions` | 3.0.1 | **BSD-2-Clause** | prod (transitive) | oui (permissive ; conserver l'avis de copyright en cas de redistribution) | idem |
+| `deepmerge` | 4.3.1 | MIT | prod (transitive) | oui | idem |
+| `events` | 3.3.0 | MIT | prod (transitive) | oui | idem |
+| `ws` | 8.22.0 (plage peer `^8.22.0`) | MIT | prod (peerDependency, fournie par l'hôte ; aussi transitive de `@deepgram/sdk`) | oui | idem, `package.json` du dépôt |
+| `miniaudio` (vendorisé, `ThirdParty/miniaudio/miniaudio.{h,c}`) | 0.11.25 (2026-03-04) | **domaine public (Unlicense) ou MIT-0, au choix** | prod (compilé dans le plugin UE, Win64) | oui | en-tête et pied de `miniaudio.h` (lignes 2 et ~95821-95860), `README.md` du plugin |
+
+Remarque miniaudio : le fichier cite deux fragments tiers en domaine public (Tonic pour le bruit rose, MurmurHash3), ce qui ne change pas le verdict. Je n'ai pas fait d'audit exhaustif de tout `miniaudio.h` (95 000 lignes) au-delà de la recherche des mentions de licence.
+
+### 2.2 Développement (non distribuées : `files: ["dist"]`)
+
+Environ 170 paquets, tous issus de `jest`, `ts-jest`, `typescript`, `cross-env` et `@types/*`. Ils ne sont ni publiés ni embarqués. Répartition constatée par `pnpm licenses list` :
+
+| Licence | Exemples | Compatible MIT |
+|---|---|---|
+| MIT | `jest` 29.7.0, `ts-jest` 29.4.14, `cross-env` 10.1.0, `@babel/*`, `@jest/*` | oui |
+| ISC | `semver`, `glob`, `minimatch`, `graceful-fs` | oui |
+| BSD-2-Clause / BSD-3-Clause | `esprima`, `uglify-js`, `source-map`, `istanbul-*` | oui |
+| Apache-2.0 | `typescript` 5.9.3, `fb-watchman`, `bser`, `walker`, `human-signals`, `baseline-browser-mapping` | oui (outil de build, non redistribué) |
+| CC-BY-4.0 | `caniuse-lite` (données, via browserslist/babel) | sans objet (outil de dev, non redistribué) ; l'attribution serait requise seulement en cas de redistribution |
+| (MIT OR CC0-1.0) | `type-fest` | oui |
+
+Aucune licence GPL, LGPL, AGPL ni « source-available » n'apparaît dans la liste complète.
+
+## 3. Pourquoi MIT
+
+Ce que la licence MIT permet à quiconque réutilise le code : l'utiliser, le copier, le modifier, le fusionner, le publier, le distribuer, le sous-licencier et le vendre, y compris dans un produit commercial fermé, sans redevance et sans obligation de publier ses propres modifications. Une seule condition : conserver l'avis de copyright et le texte de la licence dans toute copie ou partie substantielle redistribuée.
+
+Ce qu'elle exclut : toute garantie (le logiciel est fourni « tel quel ») et toute responsabilité des auteurs en cas de dommage. Elle n'accorde ni licence de marque, ni licence de brevet explicite (contrairement à Apache-2.0), et n'impose pas de contribuer en retour (contrairement au copyleft GPL/AGPL).
+
+Pourquoi ce choix est cohérent ici, d'après ce qui a été constaté :
+- Le paquet et le plugin sont des briques génériques (orchestration STT, callback, TTS ; client WebSocket et audio UE) volontairement dissociées du jeu ; une licence permissive en facilite l'adoption par d'autres projets, y compris commerciaux.
+- Toutes les dépendances de production sont permissives : aucune ne force un copyleft, donc MIT reste possible.
+- MIT est la licence la plus courante de l'écosystème npm, et celle de `@deepgram/sdk` et `ws` : pas de friction de compatibilité.
+- Contrepartie assumée : n'importe qui peut en faire une version fermée ; MIT ne protège pas contre la réutilisation commerciale par un tiers.
+
+La cohabitation avec le backend (propriétaire, voir section 5) est compatible : un code MIT peut être embarqué dans un produit propriétaire, à condition de conserver l'avis MIT.
+
+## 4. Unreal Engine et Fab
+
+### 4.1 Ce qui a été réellement lu
+
+| Source | Résultat |
+|---|---|
+| `https://www.unrealengine.com/en-US/eula/unreal`, `/eula/unreal`, `/en-US/eula/publishing`, `https://link.unrealengine.com/eula/unreal` | **HTTP 403** via WebFetch : texte de l'EULA **non lu directement**. |
+| `https://www.fab.com/eula` | **HTTP 403** : texte de l'EULA Fab **non lu directement**. |
+| `https://dev.epicgames.com/documentation/en-us/fab/licenses-and-pricing-in-fab` | Lu. Page officielle Epic (documentation Fab). |
+| Résultats de recherche web (résumés de tiers, dont `conductatlas.com`, et un fil du forum Unreal de 2015) | Lus en résumé. Sources **non officielles** : ne pas les traiter comme texte de l'EULA. |
+
+### 4.2 Fab : licences proposées au vendeur (confirmé, page officielle ci-dessus)
+
+- Licences listées : Creative Commons Attribution (CC-BY, **contenu gratuit uniquement**), Standard (gratuit ou payant), et l'ancienne « UE Marketplace License » en cours d'abandon (plus de nouvelles publications).
+- Une licence Standard doit être proposée en deux paliers, Personal et Professional (seuil de 100 000 USD de revenu commercial brut sur 12 mois), au même prix ou non.
+- La page ne mentionne **aucune** option MIT ou « licence personnalisée » pour le vendeur, ni de règle spécifique aux plugins de code. Conclusion : **« MIT sur Fab » n'est pas confirmé** ; d'après cette page, un plugin publié sur Fab relèverait de Standard ou CC-BY. Le texte de l'EULA Fab (non lu) peut contenir d'autres règles, notamment sur le contenu tiers et open source : **non confirmé**.
+
+### 4.3 EULA Unreal : distribution de code source de plugin sous licence tierce
+
+Non confirmé à la source. Éléments rapportés par des sources secondaires (à vérifier dans le texte officiel avant toute décision) :
+- L'EULA distinguerait le code propre à l'auteur (il en reste titulaire et peut le licencier librement) du « Engine Code » d'Epic, qui reste sous EULA. Un plugin qui ne copie aucun code du moteur est, selon cette lecture, de l'œuvre de son auteur.
+- Le code source du moteur (et des outils Developer/Editor) ne pourrait être redistribué qu'à des tiers eux-mêmes licenciés pour la même version ; la diffusion publique d'« Engine Tools » devrait passer par une place de marché opérée par Epic. Cela concernerait du code issu du moteur, pas un plugin écrit à part.
+
+À vérifier dans le texte officiel : (a) que le plugin ne contient aucun code copié du moteur (il utilise l'API publique ; vérification de code à faire) ; (b) si un plugin qui *dépend* du moteur est « Engine Tool » ou non ; (c) si publier un plugin sous MIT sur GitHub public est accepté, ce qui est une pratique courante mais **non confirmée ici par le texte officiel**. Note : le `.uplugin` cible `EngineVersion 5.8.0` et la seule plateforme `Win64`.
+
+## 5. Propriété
+
+Faits constatés :
+- Le `LICENSE` MIT des deux dépôts (paquet npm et plugin UE) porte « Copyright (c) 2026 Zarrock77 », seul titulaire nommé. Le `.uplugin` indique `CreatedBy: Zarrock77`.
+- Contexte connu (non relu ici) : `backend/LICENSE.md` est propriétaire, titulaires « À compléter » (issue #130) ; le dépôt backend a été en Apache-2.0 du 2026-04-24 au 2026-09-17.
+
+Ce qui reste à décider (avec l'équipe et Epitech) :
+1. **Qui est titulaire** du code MIT : Zarrock77 seul, ou chaque contributeur de l'équipe pour sa part ? Le `LICENSE` ne nomme aujourd'hui qu'une personne.
+2. **Accord des co-auteurs** : si d'autres membres ont contribué au paquet ou au plugin, leur accord explicite pour la licence MIT est à recueillir et à tracer.
+3. **Droits éventuels d'Epitech sur l'EIP** : l'école peut en revendiquer ; les règles applicables n'ont pas été consultées ici. Il faut obtenir par écrit sa position (renonciation, autorisation de publication ou conditions) avant de présenter MIT comme définitif.
+4. **Le cas du backend** : titulaires à compléter dans `LICENSE.md` (#130). Décider si le backend reste propriétaire, et si les versions publiées sous Apache-2.0 (2026-04-24 → 2026-09-17) peuvent être retirées : une licence déjà accordée sur du code publié reste en principe valable pour ceux qui l'ont reçue (à confirmer par un juriste).
+5. **Cohérence** : dire clairement dans la doc quel dépôt est sous quelle licence (paquet et plugin : MIT ; backend : propriétaire), pour éviter qu'on croie le tout MIT.
+
+## 6. Reste à faire
+
+- [ ] Obtenir et lire le texte officiel de l'EULA Unreal et de l'EULA Fab (navigateur ; WebFetch reçoit 403), puis consigner les clauses citées ici comme « non confirmé ».
+- [ ] Vérifier que le plugin ne contient aucun code copié du moteur (revue de `Source/`).
+- [ ] Décider si le plugin vise Fab ; si oui, vérifier si MIT est acceptable pour un plugin de code ou s'il faut passer par Standard/CC-BY, et ajuster le `README` et le `.uplugin` (`MarketplaceURL` vide).
+- [ ] Faire confirmer par l'équipe et Epitech les titulaires du copyright et la position de l'école, puis mettre à jour les `LICENSE` (noms de tous les titulaires) et clore #130.
+- [ ] Ajouter un fichier `THIRD_PARTY_NOTICES` (ou section de README) dans le plugin : miniaudio 0.11.25, choix MIT-0 / domaine public, auteur David Reid. Aujourd'hui seul le `README.md` le mentionne.
+- [ ] Mettre en place un contrôle automatique (par ex. `pnpm licenses list --prod` en CI avec liste blanche MIT/BSD/ISC/Apache-2.0) pour détecter une dépendance copyleft à l'avenir.
+- [ ] Mettre à jour `backend/CLAUDE.md` / `client/CLAUDE.md` si la licence ou la propriété change (règle du workspace : documentation dans la même unité de travail).
+
+
+## Mise à jour du 2026-10-15 : le EULA de Fab a été lu
+
+Sources lues dans un navigateur : le Fab EULA (https://www.fab.com/eula, « Last updated: October 1st, 2024 ») et
+la documentation « Licenses and Pricing in Fab » (https://dev.epicgames.com/documentation/en-us/fab/licenses-and-pricing-in-fab).
+Cette section remplace les mentions « non confirmé » sur Fab de la note ci-dessus. L'EULA **d'Unreal Engine**
+n'a pas été relu : ce qui suit ne concerne que Fab.
+
+### Constaté
+
+- **Le EULA prévoit les licences open source** (section 2.c « Alternative License ») : un contenu peut être
+  proposé « under an open source license » identifiée sur la fiche, et l'acheteur reçoit alors la licence
+  indiquée, **sans** Standard License. Le texte ne dit pas lesquelles sont ouvertes aux vendeurs.
+- **La documentation des vendeurs ne liste que deux licences** : CC-BY (gratuit) et Standard (paliers Personal
+  et Professional obligatoires, prix libre). MIT n'y figure **pas**. Qu'un vendeur puisse choisir MIT comme
+  « Alternative License » dans le formulaire n'est donc **pas établi** ; il faudrait l'essayer dans le portail
+  ou le demander au support Fab.
+- **La licence Standard restreint l'acheteur**, pas l'auteur : l'acheteur ne peut pas « resell or redistribute
+  the asset for free on a standalone basis ». Il peut modifier et embarquer le plugin dans ses projets.
+- **Les plugins de code sont vendus « per-seat »** (section 2.e) : l'usage est limité au nombre d'utilisateurs
+  pour lesquels des licences ont été acquises.
+- **Le tag « NoAI »** impose la licence Standard (incompatible avec CC-BY).
+
+### Décision proposée (2026-10-15, à ratifier par l'équipe)
+
+1. **Le dépôt GitHub reste en MIT** : c'est la source open source de référence, déjà publique.
+2. **Pour Fab, on prépare une fiche sous licence Standard** : c'est la seule option documentée pour un plugin de
+   code. Un auteur peut proposer sa propre œuvre sous plusieurs licences ; c'est un principe général du droit
+   d'auteur, **pas un avis juridique**, et il suppose qu'une seule et même partie détient les droits sur les
+   deux offres.
+3. **Rien n'est publié sur Fab tant que les titulaires des droits ne sont pas établis (#130)** et que
+   l'école n'a pas confirmé sa position. C'est le vrai point bloquant, pas la technique.
+4. **Contrepartie assumée** : un acheteur de la fiche Fab retrouve le même code gratuitement sur GitHub. La
+   valeur proposée sur Fab est le confort (installation, mises à jour, support), pas l'exclusivité.
+
+### Toujours non confirmé
+
+- Le Fab Distribution Agreement n'a pas été lu (la page de licence vendeur n'en reprend que le principe).
+- Si MIT est sélectionnable comme licence alternative par un vendeur (voir plus haut).
+- La position d'Epitech sur les droits d'un projet de fin d'études.
+
+
+## Mise à jour du 2026-10-22 : Fab Distribution Agreement et EULA Unreal lus
+
+Sources lues dans un navigateur (WebFetch reçoit 403) : le **Fab Distribution Agreement**
+(https://www.fab.com/distribution-agreement, « Last updated: February 23rd, 2026 ») et l'**EULA d'Unreal Engine**
+(https://www.unrealengine.com/eula/unreal, partie « Royalty Addendum » tronquée à la lecture : sans objet pour un
+plugin gratuit ou vendu à des tiers). Cette section **remplace** les mentions « non confirmé » correspondantes
+des sections 4.2, 4.3 et de la mise à jour du 2026-10-15. Le Fab EULA et `/eula/publishing` n'ont pas été relus
+dans cette passe. Analyse technique, pas avis juridique.
+
+### Fab Distribution Agreement : ce qui est établi
+
+- **MIT sur Fab est possible, sous deux conditions cumulatives** (§2(c)(ii) « Alternative License ») : le contenu
+  doit avoir été **convenu avec Epic** pour être proposé sous licence open source, et son **prix doit être 0,00 $**.
+  Un plugin **payant** relève donc de la licence Standard (§2(c)(i)). Cela tranche la question laissée ouverte le
+  2026-10-15 : la fiche payante ne peut pas être en MIT ; une fiche gratuite le peut, si Epic l'accepte.
+- **Un fichier de licence embarqué ne remplace pas la Fab EULA** (§3(f)(v)) : un `LICENSE` MIT livré dans l'archive
+  du plugin n'a aucun effet pour l'acheteur Fab d'une fiche Standard. Le dépôt GitHub reste en MIT ; la fiche Fab
+  suit sa propre licence. Les deux offres coexistent à condition que la même partie détienne les droits.
+- **Parité des mises à jour** (§3(b)) : si le contenu est aussi distribué hors Fab (ici GitHub public), chaque mise
+  à jour doit être transmise à Epic **au plus tard** au moment où elle est publiée ailleurs. Point absent de la
+  checklist Fab : à ajouter au processus de release (publier sur Fab avant, ou en même temps que, le tag GitHub).
+- **Propriété et garanties du vendeur** : le vendeur détient ses droits (§2(a)), garantit avoir **tous les droits
+  nécessaires** (§3(a), §13(a)(ii)), indemnise Epic en cas de réclamation de tiers (§16(b)) et doit avoir l'âge de
+  la majorité légale (§8(b)). Si le compte vendeur est personnel, la responsabilité l'est aussi. Cela confirme que
+  **#130 (titulaires des droits) et la position d'Epitech bloquent la publication**, pas la technique.
+- **Licences incompatibles** (§3(c), §3(f)(vi)) : GPL, AGPL, LGPL (sauf liaison dynamique), CC-BY-SA et licences
+  imposant d'autres conditions que la Fab EULA sont exclues. Les dépendances du plugin (miniaudio : domaine public
+  ou MIT-0) sont compatibles.
+- **Renonciation aux droits moraux** (§2(e)) et **licence acheteur irrévocable et sous-licenciable** (§2(c)(i)) :
+  à savoir avant de publier sous Standard.
+
+### EULA Unreal Engine : ce qui est établi
+
+- **MIT n'est pas une « Non-Compatible License »** (§6(c)) : seules les licences qui imposent des conditions au
+  moteur (GPL, LGPL sauf liaison dynamique, CC-BY-SA) sont visées.
+- **Le plugin n'est pas du code moteur** : l'EULA distingue le « Licensed Technology » d'Epic des « Products »
+  construits avec ; le titulaire garde ses droits sur ce qu'il développe (§7). La licence ne parle pas
+  explicitement des plugins sous licence tierce : c'est une lecture, pas une clause expresse.
+- **Extraits de code moteur : 30 lignes maximum** à titre de discussion (§5(a)(ii)).
+- **« Engine Tools »** (§6(d)) : éditeurs et outils, code et modules des dossiers Developer ou Editor, et autres
+  logiciels servant à développer des produits sur le moteur, **ne peuvent être distribués publiquement que via Fab
+  ou un fork du GitHub d'Epic**. Un plugin qui contiendrait un module Editor pourrait donc ne pas pouvoir être
+  publié sur un GitHub public. **Vérifié pour ce plugin : un seul module, de type Runtime** (voir ci-dessous).
+- La mention de crédits « uses Unreal Engine » (§7(a)) vise le jeu, pas le plugin.
+
+### Conformité UE5 du plugin (lecture du code, copie Perforce `client/Plugins/NidalheimVoiceTurnPipeline`)
+
+Constaté par lecture et recherche (`grep`) ; **le plugin n'a pas été compilé ni testé dans cette passe**.
+
+- `.uplugin` : `FileVersion 3`, `Version 2` / `VersionName 0.2.0`, `EngineVersion 5.8.0`, **un seul module `Runtime`**,
+  `LoadingPhase Default`, `PlatformAllowList: ["Win64"]`.
+- `Build.cs` : dépendances `Core`, `CoreUObject`, `Engine`, `WebSockets`, `HTTP`, `Sockets`, `Json`, `JsonUtilities`.
+  **Aucune dépendance Editor ni UnrealEd** ; le §6(d) n'est pas déclenché par le code lu. Que chacun de ces modules
+  soit hors du dossier Developer du moteur n'a pas été vérifié dans l'arborescence du moteur.
+- **Aucun code Epic copié** : aucune occurrence de « Epic Games » dans `Source/` hors `ThirdParty` (recherche
+  textuelle ; pas une comparaison avec les sources du moteur).
+- Conventions UE respectées : macro d'export `NIDALHEIMVOICETURNPIPELINE_API`, `UCLASS` / `GENERATED_BODY`,
+  `UPROPERTY` et `UFUNCTION` avec catégories, `DECLARE_DYNAMIC_MULTICAST_DELEGATE`, `#pragma once`,
+  `IMPLEMENT_MODULE(FDefaultModuleImpl, …)`, catégorie de log statique, préfixes `U` / `F` / `E`, `FScopeLock` autour
+  de `FCriticalSection` pour l'envoi WebSocket audio, tests d'automatisation tous sous `WITH_DEV_AUTOMATION_TESTS`.
+- Écarts constatés, **sans gravité pour l'EULA** :
+  - aucun des 10 fichiers `.h` / `.cpp` du plugin n'a d'en-tête de copyright (convention UE, exigée ni par l'EULA
+    ni par le Distribution Agreement) ;
+  - la copie Perforce ne contient que `.uplugin` et `Source/` : `README`, `LICENSE`, `CHANGELOG` ne sont que dans le
+    clone git ; `Binaries/` et `Intermediate/` y sont présents (à retirer de l'archive Fab, voir la checklist) ;
+  - pas de `Config/`, `Content/` ni `Resources/Icon128.png` (déjà dans la checklist Fab, §2.1).
+- Non vérifié : parité exacte des `Source/` entre la copie Perforce et le clone git ; compilation sur la chaîne de
+  build de Fab ; passage des tests dans l'éditeur.
+
+### Ce qui change dans la décision proposée
+
+1. **Fiche payante : Standard obligatoire.** MIT sur Fab n'est possible que pour une fiche **gratuite**, avec accord
+   d'Epic (§2(c)(ii)). Le modèle « dépôt MIT, fiche Fab Standard » reste le seul cohérent avec un prix.
+2. **Ajouter la parité des mises à jour (§3(b))** au processus de release : Fab ne doit jamais être en retard sur
+   GitHub.
+3. **Le blocage reste #130 et la position de l'école** (§3(a), §8(b), §13, §16(b)) ; rien dans les deux textes ne
+   le lève.
+
+### Toujours non confirmé
+
+- Le Fab EULA a été lu le 2026-10-15 (version du 1er octobre 2024) ; le Distribution Agreement lu ici est plus
+  récent (23 février 2026) : une relecture du Fab EULA à la date de soumission est prudente.
+- Si Epic accepte MIT comme « Alternative License » pour un plugin de code gratuit : à demander au support Fab.
+- La position d'Epitech sur les droits d'un projet de fin d'études.
+
+## Décision du 2026-10-23 : modèle « GitHub MIT, Fab Standard » retenu
+
+Choisi par Zarrock77 le 2026-10-23, parmi : (1) Standard sur Fab, (2) MIT sur Fab par l'Alternative License,
+(3) pas de Fab, (4) CC-BY (écartée). **Retenu : (1).** Le dépôt GitHub reste en MIT ; la fiche Fab sera sous
+licence Standard (gratuite ou payante, à décider). Écartés : (2) impose une fiche gratuite et un accord d'Epic non
+garanti ; (3) renonce à la visibilité de Fab ; (4) est faite pour du contenu, pas du code.
+
+Reste à faire avant toute soumission : confirmation par l'équipe au point du jeudi, titulaires des droits (#130),
+position d'Epitech, parité des mises à jour GitHub → Fab dans le processus de release.

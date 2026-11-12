@@ -1,0 +1,211 @@
+# Tech 5, objectif 1 : suivi de l'ouverture (documentation, communauté, gouvernance)
+
+Document de travail interne, daté du 2026-10-15. Il suit le guide « Technical Track - Student Guide – Tech 5 »,
+section « 1 - Open your project: open source, documentation and community », et sert de journal pour les
+livrables que le guide demande de dater. **Ne pas le copier dans les dépôts publics.**
+
+## 1. État par rapport au guide
+
+| Livrable du guide | Échéance du guide | État au 2026-10-15 | Où |
+|---|---|---|---|
+| Note de périmètre et justification | Session de septembre | Écrite (en retard) | `Nidalheim_Tech5_Open_Perimetre.md` |
+| Licence, note d'analyse, vérification des dépendances | Session de septembre | Faite, **titulaires des droits non réglés** | `Nidalheim_Tech5_Open_Licence_Dependances.md`, #130 |
+| Documentation d'accueil, d'installation, de contribution | Fin octobre | Faite (README, CONTRIBUTING, GOVERNANCE, ROADMAP) | dépôts publics |
+| Test de reproductibilité (une personne extérieure, machine propre) | Fin octobre | **À faire** : voir section 3 | issue du tracker |
+| 5 issues ouvertes dont 3 pour débutants | Fin octobre | **Fait** : 6 et 7 issues ouvertes, 3 `good first issue` par dépôt | voir section 2 |
+| Appels à contributions (5 minimum, 8 à 10 lieux, relance, journal) | Novembre à décembre | **À faire** : voir section 4 | issue du tracker |
+| Contributions externes (2 au moins) et leur historique complet | Au fil de l'eau | **Aucune** | `CONTRIBUTORS.md` |
+| Crédit des contributeurs | Au fil de l'eau | Mécanisme en place (`CONTRIBUTORS.md`), vide | dépôts publics |
+| Règles de décision, feuille de route publique, plan post-EIP | Fin décembre | Règles et feuille de route faites ; **plan post-EIP : aucun engagement pris** | `GOVERNANCE.md`, `ROADMAP.md` |
+| Chiffres de trafic | Avant la soutenance | Premier relevé fait (section 5) | ci-dessous |
+
+### Mise à jour du 2026-11-11 (ce qui a changé depuis le tableau ci-dessus)
+
+| Sujet | État au 2026-11-11 |
+|---|---|
+| Ticket d'accueil des nouveaux contributeurs (demandé par le mentor) | **Fait** : une issue « Start here » épinglée par dépôt, [paquet #72](https://github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/issues/72) et [plugin #34](https://github.com/Zarrock77/NidalheimVoiceTurnPipelinePluginUE5/issues/34) (tracker #453) |
+| Titulaires des droits | Les quatre membres sont nommés dans la LICENSE des **deux dépôts publics** (PR #46 du paquet, PR #27 du plugin). Reste #130 pour le dépôt de code privé et le tracker |
+| « Ce que ça ne fait pas » | Section de limites ajoutée aux deux README (PR #49 du paquet, PR #32 du plugin). Démo ou capture : **toujours absente** |
+| Test de reproductibilité par une personne extérieure (#227) | **Toujours pas fait** : aucun rapport d'installation n'a été déposé sur les dépôts publics. Échéance du guide (fin octobre) dépassée |
+| Appels à contributions (#228) | Document de suivi prêt (`Nidalheim_Tech5_Open_Appels_Contribution.md` : 10 lieux candidats, 5 brouillons, journal). **Aucun appel publié** |
+| Contributions externes (#229) | **Aucune**. Toutes les issues et PR des dépôts publics viennent de l'équipe ou de Dependabot |
+| Issues pour débutants | Paquet : #35 et #36 ouvertes, #34 **encore ouverte alors que la PR #65 a ajouté les tests ElevenLabs** (à vérifier puis fermer et remplacer). Plugin : #17, #18, #19 ouvertes |
+
+## 2. Issues ouvertes pour les nouveaux venus (relevé du 2026-10-15)
+
+Dépôt du paquet Node (6 ouvertes, 3 `good first issue`) : #34 tests ElevenLabs, #35 documenter la langue par
+défaut, #36 dossier `examples/` ; en plus : #37 logger injectable, #38 journaux de débogage, #24 migration
+`@deepgram/sdk` v5.
+
+Dépôt du plugin UE5 (7 ouvertes, 3 `good first issue`) : #17 identifiant d'agent neutre, #18 champs de
+`audio_config`, #19 tests de `SendRawJson` ; en plus : #20 choix du périphérique, #21 macOS et Linux, #22 tests
+en CI, #13 synchronisation labiale.
+
+Chaque issue dit ce qui manque, où, ce qu'on attend et comment savoir que c'est résolu, comme le guide l'exige.
+
+## 3. Test de reproductibilité
+
+**Principe du guide** : une personne extérieure au projet installe le dépôt à partir de la seule documentation,
+sur une machine propre. On consigne la durée, les blocages et les corrections de documentation qui en
+découlent.
+
+**Quoi tester** : le paquet Node (plus simple, ne demande ni Unreal ni micro). Un second test, plus lourd, pour
+le plugin : il demande Unreal Engine 5.8 et Windows.
+
+**Protocole**
+
+1. Choisir une personne qui n'a jamais travaillé sur le projet. Lui donner **uniquement l'URL du dépôt**.
+2. Ne pas l'aider. Noter l'heure de départ, chaque blocage et chaque question posée.
+3. Critère de réussite pour le paquet : installer, lancer `pnpm test` et faire tourner l'exemple du README.
+4. Corriger la documentation à partir de ce qui a bloqué, puis recommencer si possible.
+
+**Rapport à remplir** (copie à dater et à signer par la personne testée) :
+
+| Champ | Valeur |
+|---|---|
+| Date | |
+| Personne testée (rôle, pas besoin du nom complet) | |
+| Dépôt et version | |
+| Machine (système, versions de Node ou d'Unreal) | |
+| Durée jusqu'au premier test qui passe | |
+| Blocages (étape, message d'erreur, cause) | |
+| Corrections de documentation faites | |
+| Résultat | Réussi / Échec |
+
+## 4. Appels à contributions
+
+**Règles du guide** : identifier 8 à 10 lieux, publier **au moins 5 appels adaptés à chaque lieu** (pas le même
+message copié), relancer au moins une fois, garder des preuves datées et un journal.
+
+**Lieux candidats** (à vérifier : règles de publication, langue, existence réelle, avant de poster) :
+
+- forums et serveurs de la communauté Unreal Engine (forum Epic Developer Community, Discord communautaire,
+  sous-forum Reddit dédié à Unreal) pour le plugin ;
+- communautés Node.js et TypeScript pour le paquet ;
+- annuaires et collections de projets open source orientés « premières contributions » (étiquette
+  `good first issue`, listes de projets débutants) ;
+- communautés de développement de jeu vidéo et d'IA vocale ;
+- groupes d'étudiants d'autres écoles.
+
+**Journal** (une ligne par appel ; garder la capture ou le lien daté) :
+
+| Date | Lieu | Message (résumé) | Public visé | Réponses | Relance (date) |
+|---|---|---|---|---|---|
+| | | | | | |
+
+## 5. Trafic des dépôts
+
+Relevé du 2026-10-15, fenêtre de 14 jours donnée par GitHub (API de trafic, accessible au propriétaire) :
+
+| Dépôt | Vues | Visiteurs uniques | Clones | Clonants uniques | Étoiles | Forks |
+|---|---|---|---|---|---|---|
+| Paquet Node | 0 | 0 | 425 | 142 | 0 | 0 |
+| Plugin UE5 | 0 | 0 | 207 | 101 | 0 | 0 |
+
+Relevé du 2026-11-11 (même API, 14 derniers jours) :
+
+| Dépôt | Vues | Visiteurs uniques | Clones | Clonants uniques | Étoiles | Forks |
+|---|---|---|---|---|---|---|
+| Paquet Node | 5 | 1 | 490 | 105 | 0 | 0 |
+| Plugin UE5 | 0 | 0 | 50 | 29 | 0 | 0 |
+
+Un seul visiteur humain sur le paquet, aucun sur le plugin : cohérent avec le fait qu'aucun appel n'a été publié. Les
+relevés entre le 15 octobre et le 28 octobre sont perdus (GitHub ne garde que 14 jours) : **relever chaque jeudi**.
+
+**Lecture honnête du relevé du 15 octobre** : aucune vue de page, donc aucun visiteur humain sur la période ; les clones sont très
+probablement des exécutions de CI, des robots et des clones de l'équipe. Ce ne sont **pas** des contributeurs
+extérieurs et ne doivent pas être présentés comme tels. À refaire avant la soutenance pour avoir une évolution.
+
+## 6. Contributions externes
+
+Aucune au 2026-10-15. Pour chaque contribution reçue, garder le fil complet (demande, échanges, revue,
+décision, fusion ou refus motivé) et l'ajouter à `CONTRIBUTORS.md` du dépôt concerné.
+
+| Date | Dépôt | Quoi | Lien | Décision |
+|---|---|---|---|---|
+| | | | | |
+
+## 7. Passe à froid du 2026-10-15 (paquet Node) : ce que c'est, et ce que ce n'est pas
+
+**Ce que c'est.** Un agent d'IA **sans aucune connaissance du projet** a reçu uniquement l'URL du dépôt public et
+l'a installé dans un dossier vierge en suivant sa documentation. Il a consigné les commandes, les durées et les
+blocages. Les affirmations vérifiables ont été recoupées par la suite (statut npm, contenu du README).
+
+**Ce que ce n'est pas.** Ce n'est **pas le test de reproductibilité du guide**, qui exige « au moins une personne
+extérieure à votre projet » sur une machine propre. Un agent d'IA n'est pas cette personne, et la machine était la
+machine de développement (Node et pnpm déjà installés). **Ce rapport ne remplace pas #227** ; il sert à corriger
+la documentation avant de la donner à une vraie personne.
+
+| Champ | Valeur |
+|---|---|
+| Date | 2026-10-15 |
+| Testeur | Agent d'IA sans contexte (pas une personne) |
+| Dépôt et version | `NidalheimVoiceTurnPipelineBackendNodejs`, `main` du 2026-10-15, paquet 0.1.0 |
+| Machine | Windows, Node 24.14.0, pnpm 10.32.1 (déjà installés) |
+| Durée jusqu'au premier test qui passe | environ 37 secondes ; environ une minute pour tout |
+| Résultat | Clone, installation, build, vérification des types et **28 tests sur 28** : réussis, sans clé |
+
+### Blocages et frictions relevés
+
+| # | Étape | Constat | Cause | Correction |
+|---|---|---|---|---|
+| 1 | Exemple du README | Ne compile pas : `Cannot find name 'myLLM'` et `'myHistoryStore'` | Deux substituts non déclarés, non signalés comme tels | README : formes attendues données (PR Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs#40) |
+| 2 | Prérequis | Aucune version de Node ni de pnpm dans le README (seulement dans CONTRIBUTING) | Doc incomplète | README : section « Requirements », Node 22+, ESM, pnpm pinné |
+| 3 | Configuration | Variables d'environnement non listées ; le `!` sur `CARTESIA_VOICE_ID` masque qu'elle est obligatoire | Doc incomplète | README : tableau des trois variables |
+| 4 | Tests | Beaucoup de `console.log`, pris pour des erreurs | Journalisation de la bibliothèque (issue #37, logger injectable) | Dit dans le README que les tests n'ont besoin d'aucune clé ; le bruit reste |
+| 5 | Version de pnpm | pnpm bascule sur 10.29.2 (champ `packageManager`) sans que la doc le dise | `package.json` | README : mentionné |
+
+### Non testé
+
+- **Le plugin UE5** : il demande Unreal Engine 5.8, Windows et un micro. Le test de reproductibilité du plugin reste
+  entièrement à faire.
+- Le script `./scripts/install-git-hooks.sh` (gitleaks ou Docker) n'a pas été exécuté.
+- Les usages en CommonJS : le paquet est ESM uniquement, non vérifié côté consommateur.
+
+### Écart relevé mais non corrigé
+
+CONTRIBUTING.md, section « First publication », décrit la création du paquet npm comme étant à venir, alors que
+la version 0.1.0 est publiée sur npm et en release GitHub (`v0.1.0`, 2026-10-01). À mettre à jour par le
+mainteneur ; ce n'est pas un blocage pour un contributeur.
+
+## 8. Passe à froid du 2026-10-15 (plugin UE5) : ce que c'est, et ce que ce n'est pas
+
+**Ce que c'est.** Un agent d'IA sans connaissance du projet, avec uniquement l'URL du dépôt public du plugin, a créé
+un **projet C++ Unreal vierge** (échafaudage écrit à la main : `.uproject`, deux fichiers `Target.cs`, un module de jeu
+minimal), y a installé le plugin d'après son README, l'a compilé et a lancé ses tests. Ses chiffres ont été recoupés
+avec son journal de tests.
+
+**Ce que ce n'est pas.** Ce n'est pas le test du guide : le testeur n'est pas une personne, et la machine avait déjà
+Unreal Engine 5.8 et un compilateur installés. Le projet hôte a dû être fabriqué à la main, ce qu'un développeur Unreal
+fait normalement avec l'éditeur. **Ne remplace pas #227.**
+
+| Champ | Valeur |
+|---|---|
+| Date | 2026-10-15 |
+| Testeur | Agent d'IA sans contexte (pas une personne) |
+| Dépôt | `NidalheimVoiceTurnPipelinePluginUE5`, `main` du 2026-10-15, version 0.2.0 |
+| Machine | Windows, Unreal Engine 5.8 installé, projet C++ vierge |
+| Durée | environ 3 min 10 s au total, dont 1 min 29 s pour la première compilation |
+| Résultat | Plugin cloné, activé, **compilé sans erreur** ; **7 tests trouvés, 7 réussis, 0 échec** (journal vérifié) |
+
+### Blocages et frictions
+
+| # | Étape | Constat | Correction |
+|---|---|---|---|
+| 1 | Exemple « Quick start » | Ne compile pas tel quel : pas d'`#include`, pas de déclaration du composant, pas de `UFUNCTION` pour les gestionnaires `AddDynamic` | README : en-tête complet, include nommé, `UFUNCTION` expliquées (PR Zarrock77/NidalheimVoiceTurnPipelinePluginUE5#24) |
+| 2 | Exemple « Quick start » | `MyAuth` présenté comme s'il existait | README : indiqué comme le code d'authentification du lecteur |
+| 3 | Tests | Avertissements `WebSocket connect aborted - no token` pendant `Routing` | Normaux (test sans jeton), non documentés : **non corrigé** |
+| 4 | Prérequis | Le README ne dit pas qu'il faut déjà un projet C++ avec un module de jeu, ni un compilateur (le plugin est compilé avec le projet) | **Non corrigé** |
+
+### Non testé
+
+- Aucun **aller-retour vocal** : pas de backend ni de jeton, donc ni micro, ni WebSocket, ni lecture de la voix. Le
+  README du plugin n'a donc été vérifié que jusqu'à la compilation et aux tests automatiques.
+- La section `[MonProjet]` du fichier `.ini` : lue, non exécutée.
+- Le test avec une personne extérieure, sur une machine sans Unreal préinstallé.
+
+### Restes à faire côté documentation
+
+Ajouter au README un paragraphe « Prérequis » (projet C++, module de jeu, compilateur) et dire que les avertissements
+de jeton pendant les tests sont attendus. Laissés tels quels pour ne pas toucher au bon d'issue #17 (identifiant
+d'agent `olaf`), qui est volontairement ouvert aux nouveaux venus.
