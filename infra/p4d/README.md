@@ -85,8 +85,11 @@ Les secrets sont dans `.env.swarm`, **séparé de `.env`** : `p4d` charge tout s
 
 1. Avoir un utilisateur `super` sur p4d (celui des triggers convient).
 2. `cp .env.swarm.example .env.swarm`, puis renseigner `P4D_SUPER_PASSWD` et
-   `SWARM_PASSWD` (`SWARM_USER` est créé par l'image, il doit être admin ou super).
-3. `docker compose up -d` (pas de `--build` : l'image est tirée du Hub).
+   `SWARM_PASSWD`. `SWARM_USER` doit être admin ou super. Il vaut `super` par défaut,
+   donc `SWARM_PASSWD` = `P4D_SUPER_PASSWD` : la licence gratuite (5 utilisateurs) est
+   pleine, et le compte `swarm` que l'image crée sinon serait refusé (`over license
+   quota`). Libérer une place ou passer à une licence payante permettrait un compte dédié.
+3. `docker compose up -d --no-deps swarm swarm-redis` (pas de `--build` : l'image est tirée du Hub ; `--no-deps` évite de toucher à p4d, voir plus bas).
 4. L'image installe l'extension Swarm dans p4d au premier démarrage. À vérifier :
    `docker logs p4d-swarm --tail 50`, puis `p4 extension --list --type extensions`.
 
@@ -108,6 +111,12 @@ commenter sur le diff, approuver. Puis `p4 submit -c <CL>`.
 
 ### Limites connues
 
+- **Swarm tourne avec les droits super** (exigence de Swarm), ici ceux du compte `super` :
+  quiconque accède au conteneur ou à `.env.swarm` les obtient.
+- Le conteneur `p4d` en service date du 2026-09-13 et ne porte pas `DISCORD_WEBHOOK_URL`
+  (constaté le 2026-11-19) : le compose actuel ne l'a jamais recréé. **Ne jamais lancer
+  `docker compose up -d` sans nom de service ici** ; pour Swarm, utiliser
+  `docker compose up -d --no-deps swarm swarm-redis`, qui laisse p4d tranquille.
 - `SWARM_HOST=swarm` : p4d rappelle Swarm par ce nom, valable seulement sur le
   réseau du compose. Un p4d hors de ce compose exigerait un nom joignable.
 - La page Docker Hub cite `P4_SUPER_PASSWD` dans son texte et `P4D_SUPER_PASSWD`
