@@ -7,12 +7,13 @@
  */
 
 /** URL du build Windows. `null` => le CTA renvoie vers la section telechargement. */
-export const DOWNLOAD_URL: string | null = null; // TODO: URL du build win64
+export const DOWNLOAD_URL: string | null =
+  "https://www.nidalheim.com/downloads/Nidalheim_Setup_x64.msi";
 
 /** Metadonnees du build affichees sous le CTA. */
 export const BUILD = {
   platform: "win64",
-  size: "2.1 GB",
+  size: "1.65 GB",
   version: "0.4.2",
 } as const;
 
