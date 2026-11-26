@@ -101,20 +101,26 @@ Règles complètes dans `CONTRIBUTING.md` (qui fait foi) ; gabarit de PR : `.git
 
 ## Suivi du travail — GitHub Project, une issue par tâche
 
-Règle complète dans le `CLAUDE.md` de la racine du workspace. **Toute la gestion des tâches
-passe par le GitHub Project de l'équipe.** Toute tâche a son issue, créée avant de commencer,
-fermée par le commit ou la PR.
+Règle complète dans le `CLAUDE.md` de la racine du workspace. La référence est le `CONTRIBUTING.md` du dépôt Epitech ;
+celui de ce dépôt la reprend à l'identique et ajoute branches, commits, PR et qualité.
+
+- **Le GitHub Project « Nidalheim » #1988** (https://github.com/orgs/EpitechPromo2027/projects/1988) est le **seul tracker**, client et backend, rattaché au dépôt `EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz`.
+- **Le `CONTRIBUTING.md` du dépôt Epitech** (https://github.com/EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz/blob/main/CONTRIBUTING.md) **fait foi** pour la norme du tracker. `client/CONTRIBUTING.md` et `backend/CONTRIBUTING.md` la reprennent à l'identique et n'ajoutent que ce qui est propre à leur dépôt (Perforce pour le client ; branches, commits, PR et qualité pour le backend). Ne pas la réinventer.
+- **Formulaires d'issue** : ceux du dépôt Epitech (`.github/ISSUE_TEMPLATE/`, issues vierges désactivées). **Gabarit de PR** du backend : `backend/.github/PULL_REQUEST_TEMPLATE.md`, à remplir à chaque PR.
+
+- **Toute tâche a son issue**, créée avec un formulaire du tracker (issues vierges désactivées) **avant** de commencer.
+- **Méthode Scrum (depuis le 2026-10-28)** : champ de Project `ScrumType` (Epic, User-Story, Task, Bug) et sous-issues natives Epic → User-Story → Task. Une epic regroupe des user stories (« En tant que… je veux… afin de… » + critères d'acceptation) ; **chaque story est découpée en une liste de tâches**. Titres préfixés `Epic:` et `US:` (exception à la règle du titre impératif) ; le Type natif d'une epic ou d'une story est Feature.
+- **Sprints de 2 semaines, jeudi à jeudi**, champ `Sprint` du Project (Sprint 1 = 16–30 oct 2025 ; Sprint 28 = 29 oct–12 nov 2026). Le `Sprint` se pose sur la **story**, pas sur ses tâches, et **une story tient dans un seul sprint**. Point d'équipe chaque jeudi.
+- **Jeudi à jeudi** : une issue commence un jeudi et finit un jeudi (une semaine ou un multiple). Une date externe qui n'est pas un jeudi → échéance interne le jeudi d'avant.
+- **Board** : Backlog → To Do (= cette semaine, assigné et dates obligatoires) → In Progress → In Review → Done. **Pas de milestones.** Une seule Priority (Urgent, High, Medium, Low), celle de l'issue ; Priority, Effort et dates sont des champs natifs de l'issue.
+- **Un Type natif** (Feature, Bug ou Task ; `docs` et `research` sont des labels posés sur une Task) + **au moins un label `area:`** (gameplay, world, ui, art, voice, ai, backend, infra, web, project). Drapeaux : `security`, `extension`, `blocked`.
+- **Titre** en anglais, à l'impératif, sans emoji ni préfixe de périmètre, 70 caractères au plus ; un « Done when » vérifiable.
+- **Clôture** : backend = PR relue par un autre membre, avec `Closes EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#N` ; client (Perforce) = aucune fermeture automatique, l'URL de l'issue va dans la description du changelist et l'issue se ferme à la main avec le numéro de CL (`CL 347`).
+- **Issues closes : archivées, jamais supprimées.** Failles de sécurité : jamais dans une issue, voir `SECURITY.md`.
 
 **Les issues vivent sur le dépôt Epitech, pas ici.** Le tracker de l'équipe est
-`EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz` ; il couvre client **et** backend
-(les tâches d'infra du backend y sont, #129 à #140 depuis le 2026-09-18).
+`EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz` ; il couvre client **et** backend.
 `Zarrock77/Nidalheim` ne porte que le code, la CI et les pull requests.
-
-Les règles de contribution sont **déjà définies dans ce dépôt** et font foi : `CONTRIBUTING.md`
-(branches, commits, PR, norme du tracker), formulaires d'issue dans `.github/ISSUE_TEMPLATE/`
-(blank issues désactivées), gabarit de PR. Norme du tracker : un Type natif (Feature, Bug, Task)
-+ au moins un label `area:`, une seule Priority, dates en jeudis, pas de milestones ni de
-sous-issues, titre en anglais à l'impératif.
 
 Une issue ouverte ici n'est pas vue par l'équipe, et **ne pourra pas être déplacée** :
 GitHub refuse le transfert entre un compte personnel et une organisation. Il faudrait la
@@ -122,8 +128,6 @@ recréer à la main. Donc : vérifier le dépôt avant de créer.
 
 Pour fermer une issue du tracker depuis un commit de ce dépôt :
 `Closes EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#N`.
-
-Failles de sécurité : jamais en issue publique, voir `SECURITY.md`.
 
 ## Variables d'environnement
 
