@@ -1,0 +1,129 @@
+# Tech 5, objectif 2 : politique de tests
+
+Version 1, datée du **2026-10-17**. Tous les chiffres de ce document ont été mesurés ce jour-là, avec les commandes
+de la note [mesure initiale](/docs/mentorat/mesure-initiale). Les **cibles** (section 4) sont des
+propositions à faire valider par l'équipe ; les **planchers** sont déjà appliqués par la CI.
+
+Dépôts concernés : le code (`Zarrock77/Nidalheim`, services `api-auth` et `api-game`), le paquet vocal public
+(`NidalheimVoiceTurnPipelineBackendNodejs`), le plugin vocal public (`NidalheimVoiceTurnPipelinePluginUE5`) et le
+client Unreal sous Perforce.
+
+## 1. Chemin critique
+
+Ce sont les flux dont la panne rend le jeu injouable. L'effort de test va d'abord ici.
+
+| # | Flux | Pourquoi il est critique | Où | Couverture mesurée | Cible 2026-11-30 |
+|---|---|---|---|---|---|
+| 1 | **Authentification** : inscription, connexion, refresh, déconnexion, JWT | Sans session, le joueur n'entre pas ; un défaut ouvre ou ferme le jeu à tout le monde | `api-auth` : `login`, `register`, `refresh`, `logout`, `user`, `sessions`, `jwt` | 84 %, 95 %, 100 %, 100 %, 90 %, 83 %, 90 % | 90 % chacun |
+| 2 | **Connexion du client UE5** (Device Authorization Grant) | C'est le seul chemin de connexion du client | `api-auth` : `routes/device.ts`, `services/devices.ts` | **0 %** | 70 % |
+| 3 | **Tour de parole vocal** : WebSocket authentifié, STT, moteur de chat, TTS | Le coeur du jeu (F05, F06) : un PNJ qui ne répond pas | `api-game` : `index.ts` (serveur WebSocket), `auth.ts`, `voicePipeline.ts`, `providers/chatEngine.ts` ; paquet : `voiceTurnSession.ts`, `speechTurn.ts` | `index.ts` **0 %**, `auth.ts` 73 %, `voicePipeline.ts` 61 %, `chatEngine.ts` 87 % ; paquet 83 %, 91 % | `index.ts` 60 %, les autres 80 à 90 % |
+| 4 | **Boucle de missions** | Valider ou perdre une récompense (F11) | `api-game` : `questValidator.ts`, `missionState.ts`, `missionTool.ts` | 57 %, **0 %**, **0 %** | 70 % |
+| 5 | **Règles du client** : inventaire, craft, survie, bestiaire, paramètres, plugin vocal | Une règle fausse corrompt la progression ou la sauvegarde | Client UE5 : 60 tests d'automatisation (`Nidalheim.*`, plugin, auth) | tests, pas de couverture mesurée | voir 2.4 |
+
+Aucune couverture n'a été mesurée côté client Unreal : on y mesure des tests qui passent et des avertissements, pas un
+pourcentage.
+
+## 2. Stratégie : quel test pour quelle partie
+
+| Partie | Type de test | Automatique ? | Pourquoi ce choix |
+|---|---|---|---|
+| Règles pures (craft, validation, limitation de débit, parsing) | Unitaire | Oui, à chaque PR | Rapide, précis, ne demande aucun environnement |
+| Flux qui traversent plusieurs modules (parcours d'authentification, moteur de chat et sa bascule) | Intégration avec faux clients et faux Postgres **à état** | Oui, à chaque PR | Prouve l'enchaînement sans réseau ni clé ; bcrypt, JWT et rotation tournent pour de vrai |
+| SQL réel | Vérification ponctuelle sur Postgres jetable | **Non** | Le SQL n'est pas exécuté par les tests ; fait une fois à la main pour le glossaire (2026-10-06), non rejouable en CI |
+| Appels OpenAI, Groq, Deepgram, Cartesia | Aucun test automatique | **Non** | Coût, clés, instabilité réseau. Les faux reproduisent leurs échecs ; la conformité réelle se vérifie à la main |
+| Client UE5 : règles et plugin | Tests d'automatisation Unreal en mode sans rendu | Oui, **en local** par script | Le client est sous Perforce : GitHub Actions ne peut pas le construire (voir section 6) |
+| Aller-retour vocal complet (micro, backend, voix) | Bout en bout | **Non, manuel en PIE** | Demande un micro, un backend et des clés. Se note « à vérifier en jeu », jamais « couvert » |
+| Rendu, placement d'un widget, ressenti | Manuel | Non | Ne se teste pas automatiquement |
+
+**Un test qui n'a jamais échoué ne prouve rien.** Avant de fusionner un test, on casse volontairement le code qu'il
+protège et on vérifie qu'il échoue (section 5).
+
+## 3. Conventions
+
+- **Backend** : `services/<service>/tests/<module>.test.ts`, un fichier par module ; `describe` = le module ou la route,
+  `it` = le comportement attendu en une phrase. Détail et règles de couverture : `CONTRIBUTING.md` du dépôt de code,
+  section « Tests ».
+- **Client UE5** : un fichier `*Tests.cpp` à côté du code, sous `#if WITH_DEV_AUTOMATION_TESTS`, nom `Nidalheim.<Domaine>.<Cas>`.
+  Un test **ne fait jamais jouer le vrai joueur** (son `BeginPlay` réécrit la sauvegarde) : on teste des règles pures
+  ou des acteurs nus. Un test qui crée un monde lui donne un **nom unique** (`MakeUniqueObjectName`) : deux mondes sans nom
+  dans le même processus font planter la suite complète (défaut du 2026-10-17).
+- **Quand** : toute modification de comportement apporte ses tests dans la même PR (ou la même changelist). Une correction
+  de bug commence par un test qui échoue.
+- **Sans réseau ni clé** : aucun test automatique n'appelle un service externe.
+
+## 4. Objectif de couverture et justification
+
+Mesuré le 2026-10-17 (instructions couvertes) :
+
+| Projet | Avant | Après les PR de cette semaine | Plancher appliqué par la CI (global, hors fichiers à plancher propre) |
+|---|---|---|---|
+| `api-game` | 23,5 % | 29,7 % | 22 % |
+| `api-auth` | 43,1 % | 51,8 % | 46 % |
+| Paquet vocal public | 70,7 % | inchangé | pas encore de plancher |
+
+**Cible proposée (à valider)** : chaque fichier du chemin critique à **80 % des instructions au moins avant le
+2026-11-30**, 90 % pour l'authentification et le moteur de chat, 60 % pour `index.ts` (le serveur WebSocket demande un
+test d'intégration avec de vrais sockets). Pas de cible globale : un pourcentage global récompense le code facile à
+tester plutôt que le code qui compte.
+
+Pourquoi 80 % et pas 100 % : les derniers pourcents sont des branches d'erreur système rares (disque, réseau) qui coûtent
+plus à tester qu'elles ne protègent. Pourquoi pas moins : sous 80 %, une branche sur cinq du chemin critique n'est
+jamais exécutée par un test. Le plancher **ne descend jamais** : on le relève quand on ajoute des tests.
+
+La couverture dit quelles lignes s'exécutent, pas si les tests les vérifient. C'est pourquoi la section suivante compte.
+
+## 5. Preuves que les tests détectent des défauts
+
+**Vérification par mutation** (le code est cassé volontairement, les tests doivent échouer, puis le code est restauré).
+Ces six cas sont des défauts **simulés**, pas des régressions survenues :
+
+| Code cassé | Tests en échec |
+|---|---|
+| Inverser l'ordre OpenAI / Groq dans le moteur de chat (un incident réel de ce type est consigné dans `CLAUDE.md`) | 4 |
+| Autoriser la bascule vers Groq après du texte déjà diffusé (le TTS lirait la réponse deux fois) | 1 |
+| Supprimer la relance sur réponse vide | 1 |
+| Supprimer la rotation du refresh token | 1 |
+| Supprimer la vérification de modération à la connexion | 3 |
+| Supprimer la révocation du refresh à la déconnexion | 1 |
+
+**Défauts réels trouvés** :
+
+- **2026-10-01** : la PR Dependabot #15 du paquet (`@deepgram/sdk` 3.13.0 vers 5.13.0) a échoué à l'étape `test` et a été
+  **fermée sans fusion** : la CI a arrêté un changement cassé avant `main`.
+- **2026-10-17** : lancée en entier, la suite du client Unreal **plante au 25e test sur 60** et n'exécute pas les 35
+  suivants. Chaque test passe seul ; la paire `Nidalheim.Demo.Teleport` puis `Nidalheim.Dungeon.EntranceAuthoring` suffit à
+  provoquer l'erreur fatale (« Cannot generate unique name for 'WorldSettings' »). Cause **probable, non démontrée** : les
+  deux tests créent un monde sans nom (`NAME_None`) dans le paquet transitoire et ne le détruisent que par
+  `DestroyWorld(false)`, sans ramasse-miettes. **Corrigé le même jour (changelist 370)** en donnant un nom unique à chaque
+  monde de test : la suite complète passe de 24 réussis puis plantage à **60 réussis sur 60**.
+
+Le guide demande **au moins 3 régressions réelles documentées** (ce qui a cassé, quel test l'a vu, quand) : il n'y en a
+**qu'une à ce jour** (PR #15, attrapée par la CI plutôt que par un test unitaire). Le journal reste ouvert.
+
+## 6. CI, relecture et ce qui ne bloque pas encore
+
+| Dépôt | Ce qui tourne à chaque PR | La fusion est-elle bloquée en cas d'échec ? |
+|---|---|---|
+| Code (`Zarrock77/Nidalheim`) | typecheck, tests avec couverture, build, lint, scan de secrets | **Non** : aucune protection de branche sur `main` ni `staging` (constaté le 2026-10-17) |
+| Paquet vocal public | tests, scan de secrets | Oui sur `main` : `test` et `Scan git history` exigés, 0 revue exigée |
+| Plugin vocal public | scan de secrets | Oui sur `main` : `Scan git history` exigé, 0 revue exigée ; **pas de CI de compilation** (GitHub ne peut pas compiler Unreal) |
+| Client Unreal (Perforce) | rien : GitHub Actions n'y a pas accès | Non. Procédure locale reproductible : `paperase/Scripts/measure_ue_quality.ps1` |
+
+**Relecture par un autre membre** : règle, contrôle automatique et rappel hebdomadaire proposés dans la PR
+`Zarrock77/Nidalheim#37`, **en attente de relecture** ; le contrôle n'empêche la fusion que si l'équipe l'ajoute aux
+vérifications requises de la protection de branche. Les tests et la CI de la PR `#36` attendent aussi une relecture.
+
+**Jour de la relecture** : la relecture a lieu le **jeudi**, jour de la réunion d'équipe, et non le mercredi comme l'avait écrit
+le mentor dans la liste de l'objectif 2. C'est un choix de l'équipe (2026-10-17) ; le contrôle automatique ne dépend d'aucun jour,
+seul le rappel hebdomadaire est réglé sur le jeudi. À signaler au mentor plutôt que de le lui laisser découvrir.
+
+**Question pour le mentor** : pour le client sous Perforce, la procédure locale reproductible (script, journaux datés)
+est-elle une preuve acceptable à la place d'une CI GitHub ?
+
+## 7. Décisions qui appartiennent à l'équipe
+
+1. Valider les cibles de la section 4.
+2. Activer la protection de branche sur le dépôt de code : vérifications requises sur `main` et `staging`. Réglage de
+   sécurité à faire par le propriétaire du dépôt (commande dans la mesure initiale).
+3. Décider quand les relecteurs reçoivent l'accès nécessaire pour que le contrôle de relecture devienne bloquant.
+4. *(Fait le 2026-10-17, CL 370 : plantage de la suite Unreal corrigé, tests relancés en entier avant soumission.)*

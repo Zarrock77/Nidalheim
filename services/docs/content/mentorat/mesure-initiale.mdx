@@ -1,0 +1,205 @@
+# Tech 5, objectif 2 : mesure initiale de la qualité
+
+Prise le **2026-10-17**, **avant tout nettoyage** : sans cet « avant », il n'y a pas d'« après » à montrer. La mesure finale
+est prévue en décembre avec les mêmes commandes. Document lié : [politique de tests](/docs/mentorat/politique-tests).
+
+Machine : Windows, Node 24.14.0, pnpm 10.29.2, Unreal Engine 5.8. Code mesuré : `staging` du dépôt de code au commit
+`61381d1` ; paquet public au commit `7b00a32` ; client Unreal tel qu'il est dans l'espace de travail Perforce ce jour-là.
+
+## 1. Les chiffres
+
+| Mesure | Valeur initiale | Commande | Remarque |
+|---|---|---|---|
+| Erreurs de typage, `api-game` | **0** | `pnpm run typecheck` | `tsc --noEmit` |
+| Erreurs de typage, `api-auth` | **0** | `npx tsc --noEmit` | le script `typecheck` n'existait pas : la CI sautait l'étape en silence |
+| Erreurs de typage, paquet vocal | **0** | `pnpm run typecheck` | |
+| Tests, `api-auth` | 142 réussis, 7 suites | `npm test` | |
+| Tests, `api-game` | 44 réussis, 8 suites | `pnpm test` | |
+| Tests, paquet vocal | 28 réussis, 4 suites | `pnpm test` | |
+| Tests, plugin vocal Unreal | 7 réussis | `Automation RunTests NidalheimVoiceTurnPipeline` | |
+| Tests, client Unreal | 60 trouvés ; **la suite entière plante au 25e** ; 59 réussis sans le fautif, 1 réussi seul | `Automation RunTests Nidalheim` | voir 2 ; **corrigé ensuite** (CL 370) : 60 sur 60 |
+| Couverture, `api-game` | 23,5 % instructions, 18,3 % branches | `npx jest --coverage` | `index.ts` (serveur WebSocket) et `chatEngine.ts` à **0 %** |
+| Couverture, `api-auth` | 43,1 % instructions, 32,2 % branches | `npx jest --coverage` | `login`, `register`, `refresh`, `device` à **0 %** |
+| Couverture, paquet vocal | 70,7 % instructions, 63,1 % branches | `npx jest --coverage` | `elevenlabs.ts` à 0 % |
+| Lint, `site` | **0 erreur, 3 avertissements** | `pnpm lint` | variable inutilisée, `<img>` au lieu de `<Image/>`, import inutilisé |
+| Lint, `docs` | **0 erreur, 6 avertissements** | `pnpm lint` | tous `import/no-anonymous-default-export` sur des fichiers `_meta.ts` |
+| Lint, `admin` | **0 erreur, 0 avertissement** | `pnpm lint` | |
+| Lint, `api-auth`, `api-game`, paquet | **non configuré** dans les dépôts | | pas d'ESLint ni de Prettier sur les backends ; **mesuré à part le 2026-11-11 sur le même commit : 3 erreurs**, voir 1 bis |
+| Démarrage du jeu (Unreal) | **13 avertissements, 7 lignes d'erreur** | `measure_ue_quality.ps1` | détail en 3 |
+| Compilation du module du jeu | succès, **0 avertissement de compilateur**, 1 avertissement d'UnrealBuildTool | `Build.bat NidalheimEditor Win64 Development` | **incrémentale** : 6 actions, 3 unités recompilées ; mesure partielle |
+| Compilation du plugin vocal (`BuildPlugin`) | succès, **0 avertissement** | `RunUAT BuildPlugin ... -Rocket` | mesuré le 2026-10-15 |
+
+Après les deux PR du dépôt de code de cette semaine (`#36`, `#37`, en attente de relecture) : `api-game` 58 tests et 29,7 %
+d'instructions, `api-auth` 155 tests et 51,8 %.
+
+## 1 bis. Complément du 2026-11-11 : lint des deux backends, sur le commit de la mesure initiale
+
+La mesure du 17 octobre laissait le lint de `api-auth` et `api-game` à « non configuré ». Il a été mesuré après coup, **sur le
+même commit `61381d1`** (extrait par `git archive`, donc sans rien de ce qui a été écrit depuis), pour que le chiffre reste un
+« avant ». Outil : ESLint 9.39.5 avec les règles recommandées d'ESLint et de `typescript-eslint` 8, **sans information de
+type** (les règles qui demandent le `tsconfig` ne sont pas incluses) et sans Prettier. La configuration n'est **pas** dans le
+dépôt de code : c'est une mesure, pas une règle adoptée.
+
+| Service | Fichiers `src/` analysés | Erreurs | Avertissements | Détail |
+|---|---|---|---|---|
+| `api-auth` | 25 | **2** | 0 | `@typescript-eslint/no-explicit-any`, deux fois, `src/services/jwt.ts` lignes 12 et 13 |
+| `api-game` | 22 | **1** | 0 | `prefer-const`, `src/index.ts` ligne 34 |
+
+Même mesure sur `main` du 2026-10-25 (`5b86ad5`) : chiffres identiques (2 et 1), `api-game` compte 23 fichiers. Aucune des
+trois erreurs n'a donc été corrigée ni ajoutée entre-temps.
+
+**Limites** : `src/` seulement (pas les tests) ; le paquet vocal public et le formatage (Prettier) ne sont pas mesurés ; les
+règles avec information de type (promesses non attendues, par exemple) en trouveraient probablement d'autres.
+
+Reproduire, dans un dossier vide à côté d'un extrait du code :
+
+```bash
+git -C <dépôt de code> archive 61381d1 services/api-auth/src services/api-game/src | tar -x
+npm i -D eslint@9 typescript-eslint@8 typescript@5
+# eslint.config.js : tseslint.config(js.configs.recommended, ...tseslint.configs.recommended)
+npx eslint services/api-auth/src services/api-game/src
+```
+
+## 2. Défaut trouvé en mesurant : la suite de tests Unreal plante
+
+Lancée en entier (`Automation RunTests Nidalheim`), la suite **se termine par une erreur fatale** pendant
+`Nidalheim.Dungeon.EntranceAuthoring`, le 25e test sur 60 : les 35 suivants ne tournent pas, et le code de sortie est 3.
+
+- Message : `Cannot generate unique name for 'WorldSettings' in level 'Level /Engine/Transient.Untitled:PersistentLevel'`
+  (`LevelActor.cpp`, ligne 586), pile dans `NidalheimDungeonEntranceTests.cpp:22`.
+- Chaque test passe **seul** ; les trois tests `Nidalheim.Dungeon` passent **ensemble** ; sans le test fautif, les 59 autres
+  passent. **Reproduction minimale** : `Nidalheim.Demo.Teleport` puis `Nidalheim.Dungeon.EntranceAuthoring` (2 occurrences
+  de l'erreur fatale).
+- **Cause probable, non démontrée** : les deux tests appellent `UWorld::CreateWorld(EWorldType::Editor, false, NAME_None,
+  GetTransientPackage(), ...)` et ne détruisent le monde que par `DestroyWorld(false)`. Le second monde « Untitled » entre en
+  collision avec le premier tant qu'un ramasse-miettes n'est pas passé.
+- **Correctif, appliqué plus tard le 2026-10-17 (changelist 370)** : chaque monde de test reçoit un nom unique
+  (`MakeUniqueObjectName(GetTransientPackage(), UWorld::StaticClass(), ...)`) dans les deux fichiers, une ligne modifiée par
+  fichier. Il n'avait pas pu l'être le jour de la mesure : la session Perforce avait expiré.
+- **Vérification après correctif** (`measure_ue_quality.ps1`) : **60 trouvés, 60 réussis, suite terminée, code de sortie 0**,
+  compilation sans avertissement, sauvegardes de jeu inchangées. Avant : 24 réussis puis plantage. La cause reste
+  « probable » : la suite qui passe est une confirmation pratique, pas une preuve du mécanisme. L'ordre inverse des deux tests
+  n'a pas été essayé à part : Unreal exécute les tests dans l'ordre alphabétique de leur nom.
+- **Conséquence avant correctif** : aucune exécution automatique de toute la suite n'était possible, et les tests ne pouvaient
+  pas servir de garde en local ou en CI.
+
+## 3. Avertissements et erreurs au démarrage du jeu (détail de la mesure initiale)
+
+Mesure par `UnrealEditor-Cmd ... -ExecCmds=Quit -unattended -nullrhi` : l'éditeur charge le projet et la carte principale,
+puis quitte. Journal complet de 2 719 lignes.
+
+| Origine | Nombre | Détail | Qui peut le corriger |
+|---|---|---|---|
+| Notre contenu | 3 avertissements | `LogAnimation` : montages `AM_Dragon_FireBreath`, `AM_Dragon_Roar`, `AM_Dragon_Bite`, longueur d'un segment hors de la durée | l'équipe, dans l'éditeur |
+| Notre contenu | 2 avertissements | `LogBlueprint` : `WB_MainMenu`, les événements `On Clicked` de `ContinueButton` et `LoadGameButton` n'ont plus de composant (sauvegarde et chargement sont hors périmètre beta) | l'équipe, dans l'éditeur |
+| Notre contenu | 2 avertissements | `LogLandscapePatch` : « Mismatch between landscape and layer Guid in patch » (acteur externe de `MainLevel`) | l'équipe, dans l'éditeur |
+| Notre configuration | 1 avertissement | `LogAbilitySystem` : aucun `GameplayCueNotifyPaths` dans `DefaultGame.ini` ; Unreal parcourt tout `/Game/` | l'équipe : une ligne de configuration |
+| Moteur ou plugin tiers | 4 avertissements | `LogSlateStyle` (x2, style `MetaHumanAuthenticationMenu`), `LogTextureGraph` (x1), `LogModelContextProtocol` (x1, avis de licence) | hors de notre contrôle |
+| Artefact de la mesure | 1 avertissement | `LogMetaHumanCore` : « Unsupported RHI. Set RHI to DirectX 12 » : vient du mode sans rendu, non représentatif | n/a |
+| Environnement | 5 erreurs | `SourceControl` : session Perforce expirée, connexion impossible | l'utilisateur (`p4 login`), pas le code |
+| Inconnue | 2 erreurs | `LogAutomationTest` : « Condition failed » (x2) ; l'origine n'a pas été identifiée | à investiguer |
+
+Donc **8 avertissements sur 13 viennent de notre contenu ou de notre configuration** et sont corrigeables. Les 5 erreurs
+`SourceControl` dépendent de l'état de la session Perforce : à refaire avec une session ouverte pour isoler les 2 vraies.
+
+**Limites de cette mesure** : compilation incrémentale (les avertissements de compilateur ne portent que sur les fichiers
+recompilés ; un build complet donnerait le compte exhaustif) ; le mode `-nullrhi` masque tout ce qui touche au rendu.
+
+## 4. Règles adoptées, et celles qu'on a laissées de côté
+
+| Règle | État | Raison |
+|---|---|---|
+| TypeScript strict sur tous les services | adoptée | déjà en place, vérifiée sans erreur |
+| ESLint (config Next.js) sur `site`, `docs`, `admin` | adoptée | déjà en place, tourne en CI |
+| Planchers de couverture globaux et par fichier du chemin critique | **adoptée cette semaine** (PR `#36`) | empêche la régression sans exiger un chiffre arbitraire |
+| Relecture par un autre membre, avec commentaire | **proposée** (PR `#37`) | exigée par le guide |
+| Diagnostic ts-jest `151002` ignoré (`jest.config.cjs`) | **désactivée volontairement** | exception déjà présente avant la mesure ; sa raison exacte n'a pas été documentée, **à confirmer** par son auteur |
+| ESLint et Prettier sur `api-auth`, `api-game`, paquet vocal | **non adoptée pour l'instant** | non configurés dans les dépôts ; mesuré à part le 2026-11-11 (3 erreurs avec les règles recommandées, section 1 bis) ; reste à l'équipe de décider de l'adopter en CI |
+| `import/no-anonymous-default-export` sur `docs` (6 avertissements) | laissée en avertissement | Nextra attend un export par défaut dans les `_meta.ts` ; ce n'est pas un défaut à corriger |
+
+## 5. Carte de la CI et historique
+
+| Dépôt | Workflows | Exécutions (réussites / échecs) | Fusion bloquée en cas d'échec ? |
+|---|---|---|---|
+| Code `Zarrock77/Nidalheim` | `CI (qualité)` : 45 (42 / 3) ; `Secret scan` : 52 (51 / 1) ; `Build and Deploy` : 97 (71 / 26) | liste : onglet Actions du dépôt | **Non** : `main` et `staging` ne sont pas protégés |
+| Paquet vocal public | `CI` : 67 (63 / 4) ; `Secret scan` : 63 (62 + 1 annulée) ; `Publish to npm` : 13 (11 / 2) | idem | Oui sur `main` : `test`, `Scan git history` |
+| Plugin vocal public | `Secret scan` : 25 (25 / 0) | idem | Oui sur `main` : `Scan git history` |
+| Client Unreal (Perforce) | aucun : GitHub n'y a pas accès | n/a | non ; procédure locale, `Scripts/measure_ue_quality.ps1` |
+| Dépôt Epitech (tracker et paperasse) | `Secret scan`, `Issue norm` | **les lancements manuels échouent : budget d'Actions de l'organisation atteint** (issue #223) | non protégé |
+
+Cas documenté d'une CI qui arrête un changement cassé : PR Dependabot #15 du paquet vocal, créée le 2026-10-01
+(`@deepgram/sdk` 3.13.0 vers 5.13.0), étape `test` en échec à 19:19 UTC, **fermée sans fusion** à 20:39 UTC.
+Lien : `https://github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/pull/15`.
+
+Les chiffres d'exécutions sont ceux de l'API GitHub le 2026-10-17 (au plus 200 dernières par workflow).
+
+Historique navigable, succès et échecs compris :
+
+- Code : [https://github.com/Zarrock77/Nidalheim/actions/workflows/ci.yml](https://github.com/Zarrock77/Nidalheim/actions/workflows/ci.yml), [https://github.com/Zarrock77/Nidalheim/actions/workflows/gitleaks.yml](https://github.com/Zarrock77/Nidalheim/actions/workflows/gitleaks.yml)
+- Paquet vocal : [https://github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/actions](https://github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/actions)
+- Plugin vocal : [https://github.com/Zarrock77/NidalheimVoiceTurnPipelinePluginUE5/actions](https://github.com/Zarrock77/NidalheimVoiceTurnPipelinePluginUE5/actions)
+
+Ces dépôts sont publics ou privés selon le cas ; le dépôt de code est privé, l'historique n'y est visible que des membres.
+
+### Réglage à faire par le propriétaire du dépôt de code
+
+La protection de branche est un réglage de sécurité : je ne l'ai pas modifiée. Pour que la CI **bloque** la fusion sur
+`staging` (le même réglage s'applique à `main`) :
+
+```bash
+gh api -X PUT repos/Zarrock77/Nidalheim/branches/staging/protection --input - <<'JSON'
+{
+  "required_status_checks": {
+    "strict": true,
+    "contexts": [
+      "api-auth — typecheck, tests, build",
+      "api-game — typecheck, tests, build",
+      "site — lint, build",
+      "docs — lint, build",
+      "admin — lint, build",
+      "db — typecheck du schéma",
+      "Scan de l'historique Git"
+    ]
+  },
+  "enforce_admins": false,
+  "required_pull_request_reviews": null,
+  "restrictions": null,
+  "allow_force_pushes": false
+}
+JSON
+```
+
+Les noms de vérification doivent correspondre exactement à ceux de `gh pr checks` ; une faute de frappe ferait attendre la
+fusion indéfiniment. Ajouter `Relecture par un autre membre` une fois la PR `#37` fusionnée et les relecteurs ayant accès au dépôt.
+
+## 6. Journal de dette technique
+
+| Dette | Pourquoi elle n'est pas corrigée | Coût estimé (ordre de grandeur) |
+|---|---|---|
+| ~~Suite de tests Unreal qui plante~~ (section 2) | **Résolue le 2026-10-17** (CL 370) | une demi-heure au total |
+| `api-game/src/index.ts` (serveur WebSocket) à 0 % | demande un test d'intégration avec de vrais sockets | 1 jour |
+| `api-auth` flux d'appareil (`device.ts`, `devices.ts`) à 0 % | non traité cette semaine | 1 jour |
+| `missionState.ts`, `missionTool.ts` à 0 % | idem | 1 jour |
+| Pas d'ESLint ni de Prettier sur les backends | mesuré le 2026-11-11 : 3 erreurs (section 1 bis) ; l'ajout en CI n'est pas décidé | une à deux heures pour corriger les 3 erreurs et ajouter l'étape en CI ; Prettier et règles typées non mesurés |
+| Aucune protection de branche sur le dépôt de code | réglage de sécurité, à faire par le propriétaire | 5 minutes |
+| 8 avertissements de démarrage du jeu corrigeables (section 3) | à faire dans l'éditeur, après la mesure initiale | une demi-journée |
+| Compilation du jeu mesurée en incrémental seulement | un build complet est long | environ une heure de machine, non mesurée |
+| Aucune couverture mesurée côté client Unreal | pas d'outil en place | à évaluer |
+| 26 échecs sur 97 de `Build and Deploy` | **non analysés** (le board indique qu'un échec du staging dû à un checkout modifié à la main a été résolu le 2026-10-02 ; le reste n'est pas vérifié) | à investiguer |
+
+## 7. Reproduire la mesure (pour la mesure finale)
+
+```bash
+# Backends et paquet : depuis une copie propre de la branche mesurée
+cd services/api-game && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run test:coverage
+cd services/api-auth && npm ci && npx tsc --noEmit && npm run test:coverage
+cd services/site && pnpm install --frozen-lockfile && pnpm lint     # idem docs, admin
+```
+
+```powershell
+# Client Unreal, éditeur FERMÉ, session Perforce ouverte (p4 login) pour ne pas compter ses erreurs
+.\paperase\Scripts\measure_ue_quality.ps1 -Out C:\mesures\2026-12-finale
+```
+
+Pour que la comparaison soit honnête : mêmes commandes, éditeur fermé, session Perforce ouverte, et un build **complet** avant la
+mesure finale comme avant la mesure initiale si l'on veut comparer les avertissements de compilation.

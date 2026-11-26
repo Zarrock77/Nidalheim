@@ -16,7 +16,7 @@ services/site/       # Site vitrine + register/login (Next.js 16, React 19, Tail
 services/docs/       # Documentation interne (Nextra 4, admin-only)
 services/admin/      # Console d'administration (Next.js 16, admin-only, lecture seule infra)
 infra/               # Docker Compose, Nginx reverse proxy, .env
-infra/p4d/           # Serveur Perforce (assets UE5) — stack Docker séparé
+infra/p4d/           # Serveur Perforce (assets UE5) + Swarm (revue de code des changelists) — stack Docker séparé
 workspace/           # Copies versionnées de CLAUDE.md et .mcp.json de la RACINE du workspace (voir workspace/README.md)
 ```
 
@@ -283,6 +283,15 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
   d'administration : sans lui, un mainteneur ayant armé son TOTP recevrait un challenge
   là où NextAuth attend une session, et serait enfermé hors de la documentation
 - Search désactivée (nécessite build pagefind)
+- **Rubrique « Mentorat (Tech 5) »** (`content/mentorat/`) : les livrables du Track Technique remis au
+  mentor. Ce sont des **copies générées** : la source est le dossier `paperase/` du dépôt du tracker.
+  Ne pas éditer les `.mdx` (sauf `index.mdx` et `_meta.ts`, écrits à la main) : corriger dans `paperase/`,
+  puis `./scripts/sync-mentoring.sh <chemin de paperase/>`. Un nouveau document s'ajoute à la table du
+  script et à `_meta.ts`. Le script réécrit ce que MDX refuse dans du Markdown ordinaire (`<https://…>`,
+  `<` de comparaison) et les liens entre documents
+- ⚠️ La documentation est réservée au rôle `admin`, et **ce même rôle ouvre la console d'administration**
+  (modération des comptes). Donner un compte à une personne extérieure pour lire cette rubrique, le mentor
+  par exemple, lui donnerait donc aussi ce pouvoir : il n'existe pas de rôle « lecteur »
 
 ### services/admin (Next.js 16 + NextAuth) — console d'administration
 - Même garde que les docs (`src/proxy.ts`, refus si `role !== "admin"`), mais

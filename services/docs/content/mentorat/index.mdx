@@ -1,0 +1,42 @@
+---
+title: Mentorat (Track Technique Tech 5)
+---
+
+# Mentorat : Track Technique Tech 5 (2026/2027)
+
+Les livrables que l'équipe remet à son mentor pour le Track Technique de l'EIP. Le guide Tech 5 impose deux objectifs :
+**ouvrir le projet** (open source, documentation, communauté) et **garantir la qualité** (tests, robustesse, maîtrise du code).
+
+**À lire en premier** : le **[point d'avancement du 11 novembre 2026](/docs/mentorat/point-avancement)**. Il reprend une à
+une les actions demandées par le mentor, avec ce qui est fait, ce qui est en retard et la preuve.
+
+## Objectif 1 : ouvrir le projet
+
+| Document | Ce qu'il contient |
+|---|---|
+| [Périmètre de l'ouverture](/docs/mentorat/perimetre) | Ce qui est ouvert (paquet Node et plugin Unreal du pipeline vocal), ce qui reste fermé, pourquoi |
+| [Licence et dépendances](/docs/mentorat/licence-dependances) | Choix de la licence MIT, ce qu'elle permet, compatibilité des dépendances |
+| [Publication sur Fab](/docs/mentorat/fab-checklist) | Exigences de Fab et préparation du plugin |
+| [Suivi de l'ouverture](/docs/mentorat/suivi-communaute) | Issues pour débutants, ticket d'accueil, trafic, essais d'installation, contributions |
+| [Appels à contribution](/docs/mentorat/appels-contribution) | Lieux candidats, appels rédigés, journal daté |
+| [Kit du testeur](/docs/mentorat/kit-testeur) | Tout ce qu'il faut pour confier le test de reproductibilité à une personne extérieure |
+
+## Objectif 2 : garantir la qualité
+
+| Document | Ce qu'il contient |
+|---|---|
+| [Politique de tests](/docs/mentorat/politique-tests) | Chemin critique, stratégie, objectif de couverture, conventions |
+| [Mesure initiale](/docs/mentorat/mesure-initiale) | Rapport initial d'analyse statique, carte de la CI, règles adoptées, dette technique |
+| [Scénarios de résilience](/docs/mentorat/resilience) | Pannes provoquées, comportement attendu et observé |
+| [F05 : pertinence des quêtes](/docs/mentorat/f05-pertinence-quetes) | Grille et échantillon de quêtes générées |
+| [F06 : latence vocale P95](/docs/mentorat/latence-vocale) | Mesure de la latence de bout en bout |
+
+## D'où viennent ces pages
+
+Ces pages sont des **copies**. La source est le dossier `paperase/` du dépôt de l'équipe
+(`EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz`), où les documents existent aussi en PDF. Copie faite le
+**2026-11-12**.
+
+Ne pas modifier ces pages ici : corriger le document dans `paperase/`, puis relancer
+`services/docs/scripts/sync-mentoring.sh <chemin de paperase/>` et ouvrir une PR. Un nouveau document s'ajoute à la liste du
+script et à `content/mentorat/_meta.ts`.
