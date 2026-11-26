@@ -106,6 +106,30 @@ cd services/db       && pnpm i   && pnpm exec tsc --noEmit
 Limites connues, à ne pas aggraver : ESLint ne couvre que `site` et `docs`,
 il n'y a pas de Prettier, et les fins de ligne sont mixtes (LF/CRLF).
 
+## Tests
+
+- **Où** : `services/<service>/tests/<module>.test.ts`, un fichier par module testé
+  (`chatEngine.test.ts` pour `src/providers/chatEngine.ts`). Jest avec ts-jest, en ESM.
+- **Nommage** : `describe` = le module ou la route ; `it` = le comportement attendu, en une phrase
+  (« refuse un compte banni »), pas le nom d'une fonction.
+- **Quand** : toute modification de comportement apporte ses tests **dans la même PR**. Une correction de bug
+  commence par un test qui échoue, puis le correctif le fait passer.
+- **Quoi en premier** : le chemin critique, c'est-à-dire ce dont la panne rend le jeu injouable : la voie vocale
+  (authentification du WebSocket, moteur de chat, pipeline STT puis LLM puis TTS) et le parcours d'authentification
+  (inscription, connexion, refresh, déconnexion).
+- **Sans réseau ni clé** : aucun test n'appelle OpenAI, Groq, Deepgram ou Cartesia. On injecte des clients factices,
+  et un faux Postgres à état quand le test traverse plusieurs requêtes. Ce que ces faux ne couvrent pas (le SQL
+  lui-même, un vrai aller-retour micro vers voix) se vérifie à la main, et la PR le dit.
+- **Couverture** : `npm run test:coverage` ou `pnpm test:coverage`. Les **planchers** de `jest.config.cjs` (globaux,
+  et par fichier pour le chemin critique) font échouer la CI s'ils ne sont plus tenus. Ils sont fixés au niveau mesuré
+  le 2026-10-17 : on les **relève** quand on ajoute des tests, on ne les baisse jamais pour faire passer une PR.
+  Le « global » de Jest ne compte pas les fichiers qui ont leur propre plancher.
+- **Un test qui n'a jamais échoué ne prouve rien** : avant de le fusionner, casser volontairement le code qu'il
+  protège et vérifier qu'il échoue.
+
+Les objectifs de couverture et leur justification sont dans la note de politique de tests du dépôt Epitech
+(`paperase/Objectifs/`) ; ce fichier ne garde que les règles que la CI applique.
+
 ## Migrations de base de données
 
 Une modification de `services/db/src/schema.ts` s'accompagne **toujours** de la
