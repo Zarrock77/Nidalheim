@@ -1,4 +1,5 @@
 import WebSocket from "ws";
+import { EmotionTagStripper, stripEmotionTag, type NpcEmotion } from "./emotionTag.js";
 import fs from "fs";
 import path from "path";
 import {
@@ -115,18 +116,29 @@ export class VoicePipeline {
       this.clientWs.send(JSON.stringify(event));
     };
 
+    const ttsRoute = makeTTSRoute(config);
+    const applyEmotion = (emotion: NpcEmotion | null): void => {
+      if (!ttsRoute.persistent) return;
+      const tts = ttsRoute.instance as { setEmotion?: (v: string | null) => unknown };
+      if (typeof tts.setEmotion !== "function") return;
+      tts.setEmotion(emotion);
+      if (emotion) console.log(`[voice ${user.username}/${npc.id}] emotion=${emotion}`);
+    };
+    
     this.session = new VoiceTurnSession({
       label: user.username,
       send,
       close: (code, reason) => { try { this.clientWs.close(code, reason); } catch { /* ignore */ } },
       stt: new DeepgramStreamingSTT(config.deepgramKey),
-      ttsRoute: makeTTSRoute(config),
+      ttsRoute: ttsRoute,
       messages: FRENCH_MESSAGES,
       onUtterance: async (userText, onDelta) => {
         this._tStt = Date.now();
+        const stripper = new EmotionTagStripper(applyEmotion);
         const timedDelta = (delta: string): void => {
           if (this._tLlm === 0) this._tLlm = Date.now();
-          onDelta(delta);
+          const out = stripper.push(delta);
+          if (out) onDelta(out);
         };
         // Recharge l'historique partage a CHAQUE tour serialise (sync live vocal<->texte).
         let history: ChatMessage[] = [];
@@ -147,8 +159,11 @@ export class VoicePipeline {
           ...actions.notes.map((n) => ({ role: "system" as const, content: n })),
         ];
         const full = await engine.respond(messages, { stream: true, onDelta: timedDelta });
-        console.log(`[voice ${user.username}/${npc.id}] NPC reply: "${full}"`);
-        return full;
+        const tail = stripper.finish();
+        if (tail) onDelta(tail);
+        const spoken = stripEmotionTag(full);
+        console.log(`[voice ${user.username}/${npc.id}] NPC reply: "${spoken}"`);
+        return spoken;
       },
       onTurnComplete: async (userText, full) => {
         await conversationStore.appendTurn(user.id, npc.id, userText, full, "audio");
