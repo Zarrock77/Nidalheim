@@ -401,14 +401,19 @@ Les process staging sont lances manuellement et lisent `~/Nidalheim-staging/infr
 
 ## Points d'attention
 
-- Tests Jest : `api-auth` (8 suites, 155 tests au 2026-10-17 — gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn, parcours d'authentification complet) et `api-game` (10 suites, 62 tests au 2026-11-26, dont le moteur de chat et sa bascule OpenAI vers Groq, et `heartbeat.test.ts`) —
+- Tests Jest : `api-auth` (9 suites, 165 tests au 2026-11-26 — gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn, parcours d'authentification complet, device flow de bout en bout) et `api-game` (12 suites, 91 tests au 2026-11-26, dont le moteur de chat et sa bascule OpenAI vers Groq, `heartbeat.test.ts`, et le serveur WebSocket en intégration) —
   `npm test` / `pnpm test`. Les tests `api-game` SIMULENT le pool Postgres : aucun test automatique n'exécute le SQL. Celui du glossaire a été vérifié UNE FOIS à la main le 2026-10-06
   (Postgres 16.13 jetable en Docker, les 11 migrations appliquées, le vrai `ConversationStore` et `GlossaryStore` rejoués sur 15 scénarios : découverte unique,
   PNJ sans fiche, id inconnu, réplique la plus récente, dates UTC, reset, cascades) ; ce n'est pas rejouable en CI.
   Aucun test sur `db`, `site`, `docs`
-- Couverture (`npm run test:coverage` / `pnpm test:coverage`, mesurée le 2026-10-17) : `api-auth` 51,8 % des instructions, `api-game` 29,7 %. Les chiffres
-  sont faibles hors du chemin critique : `api-game/src/index.ts` (serveur WebSocket) et `device.ts` d'`api-auth` sont à 0 %. Des **planchers** dans `jest.config.cjs`
-  (globaux et par fichier du chemin critique) font échouer la CI si la couverture baisse ; les relever quand on ajoute des tests, ne jamais les baisser pour faire passer une PR
+- Couverture (`npm run test:coverage` / `pnpm test:coverage`, mesurée le 2026-11-26) : `api-auth` 65,4 % des instructions, `api-game` 52,5 %. Le serveur WebSocket
+  (`api-game/src/index.ts`, 91 % des lignes) et le device flow (`routes/device.ts` 95 %, `services/devices.ts` 96 %) sont couverts depuis le 2026-11-26 (issue #239).
+  Des **planchers** dans `jest.config.cjs` (globaux et par fichier du chemin critique) font échouer la CI si la couverture baisse ; les relever quand on ajoute des
+  tests, ne jamais les baisser pour faire passer une PR
+- **Lancer Jest par `npm test` / `pnpm test`, jamais par `npx jest`** : sans `NODE_OPTIONS=--experimental-vm-modules` (posé par le script), les
+  `jest.unstable_mockModule` sont ignorés **sans erreur** et le test parle au vrai Postgres (`AggregateError` de `pg-pool`, réponses 500)
+- `api-game/tests/server.test.ts` importe `src/index.ts`, qui démarre le serveur au chargement : le test choisit un port libre (`PORT`, car `0` y vaut `3002`),
+  remplace `dotenv` (sinon le `infra/.env` local fuit dans le test) et ferme le serveur via l'export `server`
 - ESLint sur `services/site`, `services/docs` et `services/admin`, pas sur les backends
 - Pas de Prettier configuré
 - Line endings mixtes (LF/CRLF)
