@@ -1,0 +1,62 @@
+# Nidalheim, Track Technique Tech 5 : point d'avancement au 2026-11-11
+
+Réponse aux « actions pour la suite » du compte rendu du mentor. Chaque ligne a été vérifiée le 2026-11-11 sur les dépôts
+(API GitHub) ; ce qui n'est pas fait est écrit comme tel. Les documents cités sont dans `paperase/Objectifs/` du dépôt de
+l'équipe, en Markdown et en PDF.
+
+## Priorité générale : documents non présentés en séance
+
+| Document | Fichier | État |
+|---|---|---|
+| Note de périmètre (ouvert, fermé, pourquoi) | `Nidalheim_Tech5_Open_Perimetre` | Fait |
+| Licence MIT, analyse, compatibilité des dépendances | `Nidalheim_Tech5_Open_Licence_Dependances` | Fait |
+| Préparation de la publication du plugin sur Fab | `Nidalheim_Tech5_Open_Fab_Checklist` | Fait |
+| Suivi de l'ouverture (issues, trafic, essais d'installation) | `Nidalheim_Tech5_Open_Suivi_Communaute` | Mis à jour le 2026-11-11 |
+| Politique de tests et chemin critique | `Nidalheim_Tech5_Qualite_Politique_Tests` | Fait (cibles à valider par l'équipe) |
+| Rapport initial d'analyse statique | `Nidalheim_Tech5_Qualite_Mesure_Initiale` | Fait le 2026-10-17, complété le 2026-11-11 |
+| Scénarios de résilience | `Nidalheim_Tech5_Resilience_Scenarios` | Fait |
+| Mesures F05 (pertinence des quêtes) et F06 (latence vocale P95) | `Nidalheim_Tech5_F05_Pertinence_Quetes`, `Nidalheim_Tech5_Latence_Vocale_P95` | Faits |
+
+## Objectif 1 : ouvrir le projet
+
+| Action demandée | État au 2026-11-11 | Preuve |
+|---|---|---|
+| Finaliser les documents manquants liés à l'ouverture | **Fait pour l'essentiel.** Périmètre, licence et dépendances écrits ; les quatre membres nommés comme titulaires dans la LICENSE des deux dépôts publics ; README, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, GOVERNANCE, ROADMAP, CONTRIBUTORS en place ; section « limites » ajoutée aux deux README. **Manque** : une démo ou une capture dans les README ; les titulaires dans la licence du dépôt de code privé (#130) | dépôts publics ; PR #46 et #49 du paquet, #27 et #32 du plugin |
+| Créer un ticket d'accueil pour les nouveaux contributeurs | **Fait le 2026-11-11** : une issue « Start here » épinglée sur chaque dépôt (ce qu'est le projet, installation, premières tâches, comment proposer un changement, délai de réponse) | [paquet #72](https://github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/issues/72), [plugin #34](https://github.com/Zarrock77/NidalheimVoiceTurnPipelinePluginUE5/issues/34) |
+| Préparer un document de suivi des appels à contribution | **Document prêt** : 10 lieux candidats, 5 appels rédigés chacun pour son public, règles de publication, journal daté. **Aucun appel n'est encore publié** : l'équipe cherche encore les lieux où publier (les 10 du document sont des candidats, leurs règles restent à lire) | `Nidalheim_Tech5_Open_Appels_Contribution` |
+| Organiser et documenter le test de reproductibilité | **Organisé, pas encore fait.** Protocole, kit du testeur, message d'invitation et formulaire public de rapport sont prêts. Deux essais à froid du 15 octobre (paquet : 28 tests sur 28 en une minute ; plugin : 7 sur 7 en trois minutes) ont corrigé les README, mais ils ont été faits par un agent d'IA sur une machine équipée : **ils ne comptent pas** comme test par une personne extérieure. Aucun rapport d'une personne extérieure n'a été déposé. **Échéance du guide (fin octobre) dépassée** | `Nidalheim_Tech5_Open_Kit_Testeur`, sections 3, 7 et 8 du suivi |
+| Issues pour débutants (guide : 5 ouvertes dont 3 accessibles) | Paquet : 7 ouvertes, plugin : 8 ouvertes, 3 `good first issue` par dépôt en plus du ticket d'accueil. À corriger : l'issue #34 du paquet semble déjà traitée par la PR #65 | dépôts publics |
+| Contributions externes (guide : 2 traitées) | **Aucune** | |
+| Trafic | Du 28 octobre au 11 novembre : paquet 5 vues (1 visiteur), plugin 0 vue. Aucun visiteur extérieur tant qu'aucun appel n'est publié | section 5 du suivi |
+
+## Objectif 2 : garantir la qualité
+
+| Action demandée | État au 2026-11-11 | Preuve |
+|---|---|---|
+| Rapport initial d'analyse statique (attendu en octobre) | **Fait le 2026-10-17**, avant tout nettoyage, avec la commande de chaque chiffre : 0 erreur de typage sur les trois projets TypeScript ; lint 0 erreur et 9 avertissements sur les trois sites ; 13 avertissements et 7 lignes d'erreur au démarrage du jeu ; couverture 23,5 % (`api-game`), 43,1 % (`api-auth`), 70,7 % (paquet). **Complété le 2026-11-11** par le lint des deux backends sur le même commit : 3 erreurs. Règles adoptées et écartées listées, journal de dette technique tenu | `Nidalheim_Tech5_Qualite_Mesure_Initiale` |
+| Définir le chemin critique | **Fait** : cinq flux (authentification, connexion du client par code d'appareil, tour de parole vocal, boucle de missions, règles du client), avec la couverture mesurée fichier par fichier | section 1 de la politique de tests |
+| Préparer sa couverture par les tests avant fin novembre | **En retard.** Les tests du moteur de chat et du parcours d'authentification et les planchers de couverture sont écrits (27 tests, PR #36 du dépôt de code, CI verte) mais **attendent une relecture depuis le 17 octobre**. Restent à 0 % : le serveur WebSocket et le flux d'appareil (#239, non assignée). Une seule régression réelle documentée sur les trois demandées | PR `Zarrock77/Nidalheim#36`, tracker #239 |
+| Poursuivre l'intégration continue | Dépôt de code : typage, tests avec couverture, build, lint et scan de secrets à chaque PR ; 65 réussites et 3 échecs sur les 68 dernières exécutions. Paquet public : tests et scan, **fusion bloquée** en cas d'échec. Plugin public : scan seulement (GitHub ne compile pas Unreal). **Écart** : `main` et `staging` du dépôt de code ne sont pas protégées, la CI signale mais ne bloque pas (#238). Client sous Perforce : pas de CI possible, procédure locale par script | onglets Actions ; `Scripts/measure_ue_quality.ps1` |
+| Code reviews obligatoires avant fusion, avec trace | **Non respecté à ce jour, et c'est notre écart le plus net.** La règle, le contrôle automatique et le rappel du jeudi sont écrits (PR #37) mais non fusionnés. **Aucune PR n'a encore été relue par un autre membre** (0 sur les 5 demandées) : les PR #38 à #46 du dépôt de code ont été fusionnées sur `main` par leur auteur les 24 et 25 octobre, sans relecture ; les dépôts publics exigent 0 approbation | PR `Zarrock77/Nidalheim#37`, tracker #237 et #238 |
+
+## Retard et plan de rattrapage
+
+| Quoi | Qui doit le faire | Pour quand |
+|---|---|---|
+| Relire les PR #36 et #37 (un autre membre que l'auteur, avec commentaire), relire la PR #47 ouverte | un membre autre que l'auteur de chaque PR | jeudi 12 novembre, jour de relecture |
+| Protéger `main` et `staging` du dépôt de code (vérifications requises, puis une approbation requise) | le propriétaire du dépôt | jeudi 12 novembre |
+| Faire passer le test de reproductibilité à une personne extérieure et consigner son rapport | l'équipe (trouver la personne) | jeudi 19 novembre |
+| Arrêter la liste des lieux, lire leurs règles, publier les 5 premiers appels, tenir le journal | l'équipe | du 12 au 26 novembre, relance en décembre |
+| Tests du serveur WebSocket et du flux d'appareil (#239) | à assigner | jeudi 26 novembre |
+| Relever le trafic des dépôts | le propriétaire des dépôts | chaque jeudi |
+
+Les dates de ce plan sont des **propositions** : elles n'ont pas été validées en réunion d'équipe.
+
+## Questions pour le mentor
+
+1. Le client du jeu est sous Perforce : pas de CI GitHub ni de pull request possibles. La procédure locale (script, journaux
+   datés, tests lancés avant chaque soumission) est-elle une preuve acceptable pour cette partie ?
+2. La relecture hebdomadaire se fait le **jeudi**, jour de notre réunion d'équipe, et non le mercredi noté dans le compte
+   rendu. Est-ce un problème ?
+3. Le plugin ne peut pas être compilé par GitHub Actions. Un journal de compilation et de tests locaux joint à chaque
+   release suffit-il comme preuve ?
