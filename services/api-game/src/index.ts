@@ -8,6 +8,7 @@ import { VoicePipeline } from "./voicePipeline.js";
 import { assertJwtSecretConfigured, userFromJwtPayload, verifyToken } from "./auth.js";
 import { ConversationStore } from "./conversationStore.js";
 import { GlossaryStore, loadGlossaryEvent } from "./glossaryStore.js";
+import { startHeartbeat } from "./heartbeat.js";
 import { HttpRouter, sendJson } from "./httpRouter.js";
 import { getNpc } from "./npcStore.js";
 import { ChatEngine } from "./providers/chatEngine.js";
@@ -30,19 +31,6 @@ const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 const expansionInFlight = new Set<string>();
 // Sans etat : une seule instance pour tous les joueurs (le glossaire se lit en base a chaque demande).
 const glossaryStore = new GlossaryStore();
-
-function startHeartbeat(ws: WebSocket): void {
-  let interval: NodeJS.Timeout;
-  ws.on("close", () => clearInterval(interval));
-
-  interval = setInterval(() => {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.ping();
-    } else {
-      clearInterval(interval);
-    }
-  }, 30000);
-}
 
 // Moteur de chat unifie texte + vocal : OpenAI en primaire, Groq en secours (ordre fixe dans
 // ChatEngine.respond(), pas ici) — OPENAI_FALLBACK_MODEL nomme donc le modele PRIMAIRE.

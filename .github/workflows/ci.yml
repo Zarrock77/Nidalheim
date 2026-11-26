@@ -57,10 +57,33 @@ jobs:
       # Le secret est tiré au hasard à chaque run : les tests signent des JWT,
       # ils n'ont pas besoin d'une valeur stable. Aucune chaîne ressemblant à
       # un secret ne doit figurer dans ce fichier — gitleaks scanne l'historique.
-      - name: Tests
+      # Les tests tournent avec la couverture : les planchers de jest.config.cjs font echouer
+      # cette etape si la couverture du chemin critique baisse (voir CONTRIBUTING.md, « Tests »).
+      - name: Tests et couverture
         run: |
           export JWT_SECRET="$(openssl rand -base64 32)"
-          ${{ matrix.pm }} run --if-present test
+          ${{ matrix.pm }} run --if-present test:coverage
+
+      - name: Resume de couverture
+        if: always()
+        run: |
+          if [ -f coverage/coverage-summary.json ]; then
+            node -e '
+              const t = require("./coverage/coverage-summary.json").total;
+              const row = (k) => k + " : " + t[k].pct + " %";
+              console.log("### Couverture de ${{ matrix.service }}\n\n" +
+                ["statements", "branches", "functions", "lines"].map(row).join("\n\n"));
+            ' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Rapport de couverture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.service }}
+          path: services/${{ matrix.service }}/coverage/coverage-summary.json
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Build
         run: ${{ matrix.pm }} run --if-present build
