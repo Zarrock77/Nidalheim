@@ -81,6 +81,13 @@ Règles complètes dans `CONTRIBUTING.md` (qui fait foi) ; gabarit de PR : `.git
 - Branche `main` : auto-deploy production. **Ne jamais pousser directement dessus.**
 - Branche `staging` : auto-deploy staging uniquement (`~/Nidalheim-staging`, scripts lances manuellement)
 - Branches de travail `feat/…`, `fix/…`, `docs/…` ouvertes depuis `staging` ; chemin : PR vers `staging` → validation → PR `staging` → `main`. CI verte et relecture d'un mainteneur avant fusion.
+- **Protection de branche** (depuis le 2026-11-26, issue tracker #238) sur `main` et `staging` : fusion refusée tant que les 7 checks
+  ne sont pas verts (`api-auth — typecheck, tests, build`, `api-game — typecheck, tests, build`, `site — lint, build`, `docs — lint, build`,
+  `admin — lint, build`, `db — typecheck du schéma`, `Scan de l'historique Git`) ; branche à jour avec sa base exigée ; force-push et
+  suppression interdits. **Renommer un job de `ci.yml` ou `gitleaks.yml` bloque toutes les PR** (GitHub attend l'ancien nom) : mettre la
+  protection à jour dans le même temps (`gh api -X PUT repos/Zarrock77/Nidalheim/branches/<branche>/protection`).
+  Pas encore exigés : une relecture approuvée (à ajouter avec le check `Relecture par un autre membre` de la PR #37) ; les admins ne sont
+  pas soumis à la règle (`enforce_admins: false`), donc le propriétaire peut encore forcer avec `gh pr merge --admin`.
 - Commits : conventional commits `<type>(<portée>): <description à l'impératif, en minuscule>` (`feat`, `fix`, `refactor`, `docs`, `chore`, `test`, `style`, `perf` ; portée = le service touché)
 - Ne pas committer : `.env`, `keys/`, `node_modules/`, `dist/`, `.next/`, `.claude/`
 - Ne jamais committer de secret : le hook `.githooks/pre-commit` (gitleaks) refuse le commit,
