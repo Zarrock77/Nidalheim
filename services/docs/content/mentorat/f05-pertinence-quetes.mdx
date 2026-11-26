@@ -1,0 +1,72 @@
+# Tech 5, F05 : pertinence des quêtes générées
+
+Échantillon pris le **2026-10-24** sur staging, commit `3155b5c`, modèle `openai/gpt-oss-20b`. Issue de suivi : `#245`.
+Sorties brutes conservées dans [Nidalheim_Tech5_F05_Echantillon_2026-10-24.json](https://github.com/EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz/blob/main/paperase/Objectifs/Nidalheim_Tech5_F05_Echantillon_2026-10-24.json).
+
+## 1. Barème, écrit avant toute notation
+
+Une quête est **pertinente** si les quatre critères sont remplis. Un seul manquant la rend non pertinente : la note est
+binaire, pas une moyenne, parce qu'une quête qui échoue sur un critère est injouable ou incohérente en jeu.
+
+| # | Critère | Vérification |
+|---|---|---|
+| 1 | **Cohérente avec le PNJ et le lore** | Le texte pourrait être dit par le PNJ émetteur. Pas de texte de remplissage, pas de mot anglais, pas de valeur d'exemple recopiée du gabarit. |
+| 2 | **Réalisable avec ce qui existe** | L'item-objectif est dans le catalogue, le lieu suggéré existe dans le jeu, la quantité est atteignable au niveau donné. |
+| 3 | **Objectif lisible** | `displayText` décrit sans ambiguïté quoi faire et combien, en français. |
+| 4 | **Apporte quelque chose** | La quête n'est pas la répétition à l'identique d'une autre du même échantillon : même item, même quantité, même lieu, même intention. |
+
+Le critère 4 est le seul qui se juge au niveau de l'échantillon et non de la quête isolée. Il est là parce qu'une boucle qui
+régénère dix fois la même corvée est inutilisable en jeu même si chaque instance est correcte prise à part.
+
+## 2. Protocole
+
+Entrées fixes : `playerLevel = 5`, `location = "Nidalheim"`, PNJ émetteur `olaf`, dix appels successifs.
+Commande, depuis `services/api-game` sur le VPS :
+
+```
+NIDALHEIM_ROOT=~/Nidalheim-staging N=10 node --import tsx scripts/quest-sample.mjs
+```
+
+Le script compte comme **repli** toute génération ayant émis un avertissement `[quest]`, c'est-à-dire celles où la sortie du
+modèle a été rejetée et remplacée par une quête codée en dur.
+
+## 3. Ce que l'échantillon montre
+
+| # | Origine | Titre | Item | Qté | Lieu |
+|---|---|---|---|---|---|
+| 1 | LLM | Collecte de pierres | `Item.Resource.Rock` | 3 | `Location.Forest.Edge` |
+| 2 | LLM | Récolte de bois | `Item.Resource.Wood` | 5 | `Location.Forest.Edge` |
+| 3 | LLM | Collecte de bois | `Item.Resource.Wood` | 5 | `Location.Forest.Edge` |
+| 4 | **repli** | Bois pour le foyer | `Item.Resource.Wood` | 5 | `Location.Forest.Edge` |
+| 5 | LLM | Collecte de bois | `Item.Resource.Wood` | 5 | `Location.Forest.Edge` |
+| 6 | **repli** | Pommes pour la veille | `Item.Consumable.GreenApple` | 3 | `Location.Village.North` |
+| 7 | **repli** | Bois pour le foyer | `Item.Resource.Wood` | 5 | `Location.Forest.Edge` |
+| 8 | LLM | **Titre court en francais** | `Item.Resource.Wood` | 5 | `Location.Forest.Edge` |
+| 9 | LLM | Collecte de bois | `Item.Resource.Wood` | 5 | `Location.Forest.Edge` |
+| 10 | **repli** | Bois pour le foyer | `Item.Resource.Wood` | 5 | `Location.Forest.Edge` |
+
+Trois faits mesurés, indépendants de toute appréciation :
+
+- **4 sur 10 ne viennent pas du modèle.** La sortie a été rejetée et remplacée par une quête codée en dur. La cause est
+  identique aux quatre fois : `outroBeats[0] must be an object` et `stages[0].narrativeBeats[0] must be an object`.
+- **La génération 8 recopie une valeur d'exemple du gabarit**, « Titre court en francais », et passe la validation. Elle
+  échoue au critère 1 sans qu'aucun jugement ne soit nécessaire.
+- **8 des 10 objectifs portent le même item** `Item.Resource.Wood`, dont 7 avec la même quantité et le même lieu.
+
+## 4. Cause
+
+`services/api-game/src/questGenerator.ts` montre au modèle un gabarit JSON où `narrativeBeats: []` et `outroBeats: []` sont
+des **tableaux vides**, sans aucune description de ce que contient un élément. Le modèle les remplit donc de chaînes de
+caractères, que `validateQuestData` rejette à juste titre. Le même gabarit contient `title: "Titre court en francais"`, que
+le modèle recopie parfois tel quel.
+
+C'est un défaut de **prompt**, pas de modèle : les trois candidats Groq évalués le 2026-10-15 produisaient déjà la même
+erreur.
+
+## 5. Conclusion provisoire
+
+**La notation par deux membres de l'équipe reste à faire** ; elle est demandée par F05 et n'est pas du ressort de la mesure
+automatique. Le tableau ci-dessus et le JSON joint sont la matière à noter.
+
+Quel que soit le résultat de cette notation, le seuil de 80 % **ne peut pas être atteint sur cet échantillon** : 4 quêtes sur
+10 ne sont pas des sorties du générateur, et une cinquième porte un titre de remplissage. Le plafond est donc de 50 %. L'issue de suivi `#259` est ouverte sur le défaut de prompt, et la mesure sera reprise une fois corrigée.

@@ -1,0 +1,125 @@
+# Tech 5 — Objectif 1 : décider ce qu'on ouvre
+
+Issue tracker : EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#167.
+Titulaires des droits : voir #130 (non renseignés dans le `LICENSE.md` du backend à ce jour).
+Cadrage du mentor (Yoan Rock) : les critères s'appliquent en priorité à la partie publique ;
+la partie privée reste documentée dans sa globalité (section 4).
+
+## 1. Décision
+
+On ouvre **deux composants bornés, réutilisables, dans leurs propres dépôts** :
+
+| Composant | Dépôt | Licence |
+|---|---|---|
+| Paquet Node `nidalheim-voice-turn-pipeline` v0.1.0 | `Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs` | MIT |
+| Plugin UE5 `NidalheimVoiceTurnPipeline` | `Zarrock77/NidalheimVoiceTurnPipelinePluginUE5` | MIT |
+
+Les deux dépôts sont publics et sous MIT (constaté par `gh repo view`). On garde fermés le jeu, le système de
+quêtes, les données PNJ (table `npcs`, prompts) et l'infra. Le dépôt du jeu `Zarrock77/Nidalheim` est privé
+(constaté) et sous licence propriétaire (`backend/LICENSE.md`).
+
+## 2. Tableau ouvert / fermé / à trancher
+
+| Élément | Statut | Raison |
+|---|---|---|
+| Paquet Node `nidalheim-voice-turn-pipeline` | **Ouvert** | Orchestration STT → callback → TTS agnostique du transport et du LLM ; `ws` en peer dependency ; interfaces `StreamingSTT`/`StreamingTTS` pour d'autres fournisseurs ; aucune règle de jeu dedans. Valeur commerciale = le jeu, pas ce plumbing. |
+| Plugin UE5 `NidalheimVoiceTurnPipeline` | **Ouvert** | Composant `UActorComponent` posable sur n'importe quel acteur ; auth injectée par délégué `TokenProvider` ; événements de jeu rendus à l'hôte par `OnUnhandledServerEvent` ; miniaudio vendorisé (domaine public / MIT-0). Win64 seulement. |
+| Plugin `NidalheimDeviceAuth` | **Fermé** (décision du 2026-10-15) | Voir section 3. À réévaluer après validation des deux composants ouverts. |
+| Jeu UE5 (`client/`, `ANidalheimNPCCharacter`, GAS, survie, assets) | **Fermé** | Cœur du produit ; assets sous Perforce ; contenu et gameplay sont la valeur commerciale. |
+| Système de quêtes (`questGenerator`, `quests`, prompts de génération) | **Fermé** | Différenciant du jeu (F04–F11) ; couplé aux données de jeu. |
+| Données PNJ : table `npcs` (`system_prompt`, `voice_id`, `llm_model`), glossaire, `ConversationStore` | **Fermé** | Contenu créatif et narratif du jeu ; prompts = propriété intellectuelle. |
+| `api-auth`, `api-game` (code de câblage), `db`, `site`, `docs`, `admin` | **Fermé** | Spécifique au produit et à son exploitation ; surface de sécurité. |
+| Infra (`infra/`, nginx, ops, p4d, CI/CD, secrets) | **Fermé** | Information d'exploitation ; sans valeur de réutilisation. |
+
+## 3. Plugin `NidalheimDeviceAuth` : décision, il reste fermé
+
+Constaté dans `client/Plugins/NidalheimDeviceAuth` :
+
+- Le `.uplugin` le décrit comme « No gameplay or UI coupling » ; `Build.cs` ne dépend que de Core, CoreUObject,
+  Engine, HTTP, Json, JsonUtilities. Pas de lien vers le module du jeu.
+- L'URL de l'API est configurable (`-AuthUrl=` ou `[<NomProjet>] AuthApiUrl` dans `DefaultGame.ini`), donc rien
+  de codé en dur vers `nidalheim.com` dans les `.cpp`/`.h` lus.
+- Mais il appelle `/device/authorize`, `/device/token`, `/refresh`, `/logout` : il est couplé au **contrat**
+  d'`api-auth` (privé), pas à son code. Le flux device suit la RFC 8628 ; la forme exacte des réponses
+  (utilisateur, couple de tokens) et `/refresh` / `/logout` sont propres à Nidalheim (à vérifier : écart exact
+  avec la RFC, non audité ici).
+- Il n'a pas de dépôt Git, ni README, ni LICENSE, ni CONTRIBUTING dans son dossier. Son `SupportURL` pointe vers
+  `Zarrock77/NidalheimDeviceAuth`, que `gh repo view` ne résout pas (privé ou inexistant : non établi).
+- Le dossier contient `Binaries/` et `Intermediate/` (artefacts de build) : à exclure de tout dépôt futur.
+
+**Décision du 2026-10-15 : il reste fermé pour Tech 5** (à confirmer au point d'équipe du jeudi ; elle n'a pas encore été validée par les autres membres). Raisons : (1) il ne remplit pas
+aujourd'hui les critères de la partie publique (pas de README, de licence, de dépôt, de contrat serveur
+documenté) ; (2) l'ouvrir force à figer et publier le contrat d'`api-auth`, donc à élargir ce qu'on s'engage à
+maintenir sans bénéfice net pour le livrable ; (3) la valeur de réutilisation est réelle mais moindre que celle
+du pipeline vocal. Le garder fermé, le documenter côté privé (contrat de `/device/*`, `/refresh`, `/logout`) et
+le réévaluer après validation des deux composants ouverts. Alternative si l'équipe veut l'ouvrir : dépôt dédié,
+README avec le contrat attendu du serveur, LICENSE, `Binaries/`/`Intermediate/` exclus, tests existants
+(`NidalheimAuthSubsystemTests.cpp`) lancés et rapportés.
+
+## 4. Vérification par grep : aucune référence au jeu dans le code ouvert
+
+Motifs cherchés (insensible à la casse) : quest, inventor, nidalheim.com, api-game, api-auth, olaf, secret,
+password, api key, bearer, jwt, postgres, npcs, system_prompt, localhost, 127.0.0.1, vps, llm, Groq, OpenAI,
+et références au dépôt `Zarrock77/Nidalheim`.
+
+**Paquet Node (`src/`, `tests/`, `package.json`, README, CONTRIBUTING, CHANGELOG, `.github/`)** :
+- Aucun secret, aucune URL privée, aucun nom de table ni de service interne. Les clés (`apiKey`) sont passées
+  par l'appelant.
+- Mentions légitimes : « LLM » en commentaire/README (callback fourni par l'appelant) ; le CHANGELOG cite
+  `api-game` comme origine de l'extraction (« extracted from the voice pipeline of Nidalheim's `api-game` »).
+- Les tests utilisent « Objet secret » comme libellé de transcription factice : sans portée.
+- `language = "fr"` par défaut dans `cartesia.ts` et `deepgram.ts` : défaut orienté Nidalheim (le jeu est en
+  français), surchargeable ; à documenter ou à neutraliser.
+
+**Plugin UE5 (`Source/` hors `ThirdParty/`, README, CONTRIBUTING, SECURITY, CHANGELOG)** :
+- Aucun secret, aucune URL de production. Exemple README en `wss://my-backend.example.com`.
+- `"olaf"` apparaît comme valeur d'exemple d'`AgentId` (README et tests) : nom de PNJ du jeu, inoffensif mais
+  à remplacer par un identifiant neutre si on veut zéro trace.
+- Les mots « quests, inventory » apparaissent dans le README et le `.h` uniquement pour dire que cela reste à
+  l'hôte.
+- `ANidalheimNPCCharacter` n'est référencé nulle part dans `Source/` (grep sur `ANidalheim` hors préfixes du
+  plugin).
+- Noms `Nidalheim*` conservés dans l'API publique (`UNidalheimVoiceTurnPipelineComponent`, …) : cohérent avec la
+  marque, mais c'est un frein de réutilisation perçu (choix à assumer).
+
+Les deux copies de `Source/` (Perforce `client/Plugins/NidalheimVoiceTurnPipeline` et clone Git) sont
+identiques (`diff -rq` sans sortie).
+
+## 5. Partie privée : documentation existante
+
+Constaté : `backend/README.md` (architecture, stack, démarrage, domaines, CI/CD, gitleaks, base de données),
+`backend/CONTRIBUTING.md` (branches, commits, PR, migrations), `backend/CLAUDE.md` (variables d'environnement,
+services, auth, déploiement), `backend/LICENSE.md`, `client/CLAUDE.md` (plugin vocal et architecture client).
+Contrat d'auth consommé par `NidalheimDeviceAuth` : les endpoints `/device/*`, `/refresh` et `/logout` sont
+décrits dans `backend/CLAUDE.md` (dépôt de code) ; la forme exacte des réponses n'a pas été auditée. La liste
+des composants fermés avec la raison est le tableau de la section 2.
+
+## 6. Incohérences constatées, et leur état au 2026-10-15
+
+Les huit constats de la première rédaction, avec ce qui en est advenu. « Résolu » ne veut dire que ce qui est écrit dans
+la colonne de droite.
+
+| # | Constat d'origine | État | Ce qui a été fait ou reste à faire |
+|---|---|---|---|
+| 1 | Le README du plugin renvoyait vers le dépôt du jeu, devenu privé | **Résolu** | Lien retiré (plugin, PR #14) |
+| 2 | Les deux LICENSE MIT portent « Zarrock77 » seul, alors que `backend/LICENSE.md` vise l'équipe, titulaires « à compléter » | **Ouvert** | #130 : noms et position d'Epitech à établir |
+| 3 | Les README renvoyaient vers des projets GitHub personnels pour la roadmap | **Résolu** | `ROADMAP.md` dans chaque dépôt, README mis à jour (paquet PR #39, plugin PR #23) |
+| 4 | `SupportURL` de `NidalheimDeviceAuth` vers un dépôt non résolu | **Ouvert, sans objet pour Tech 5** | Le plugin reste fermé (section 3) ; le champ n'a pas été corrigé |
+| 5 | Le paquet Node journalisait le texte transcrit (`stt final`) | **Résolu en partie** | `stt final` ne logue plus que la longueur (paquet, PR #32, avec un test). **Reste** : l'aperçu JSON de 400 caractères des événements Deepgram, non prouvé inoffensif (issue publique #38) |
+| 6 | Publication du paquet sur npm non vérifiée | **Résolu** | `npm view` du 2026-10-15 : version 0.1.0 publiée ; release GitHub `v0.1.0` du 2026-10-01. **Reste** : `CONTRIBUTING.md` du paquet décrit encore la « première publication » comme à venir |
+| 7 | Version du moteur et absence de CI de build du plugin | **Ouvert** | `EngineVersion 5.8.0` : Fab compile « les trois dernières versions majeures », 5.8 n'est pas confirmée dans cette liste. CI : issue publique #22 du plugin |
+| 8 | Tests du plugin « non lancés » | **Résolu** | Lancés le 2026-10-15 avec UE 5.8 en headless : 7 tests sur 7 réussis. Aucun aller-retour vocal réel testé |
+
+## 7. Ce qui a été vérifié depuis, et ce qui reste à vérifier
+
+Vérifié le 2026-10-15 :
+
+- La publication du paquet sur npm (version 0.1.0). Le contenu exact du tarball n'a pas été inspecté.
+- L'historique Git des deux dépôts ouverts : `gitleaks` en local sur l'historique complet, aucune fuite.
+- Les projets GitHub de roadmap : sans objet, les README ne les citent plus.
+
+Reste à vérifier :
+
+- Le contrat exact d'`api-auth` consommé par `NidalheimDeviceAuth` (plugin fermé, donc non prioritaire).
+- Les titulaires des droits et la position d'Epitech (#130).
+- Le contenu du tarball npm (`files: ["dist"]`).
