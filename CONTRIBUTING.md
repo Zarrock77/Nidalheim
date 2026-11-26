@@ -105,8 +105,9 @@ il n'y a pas de Prettier, et les fins de ligne sont mixtes (LF/CRLF).
   et un faux Postgres à état quand le test traverse plusieurs requêtes. Ce que ces faux ne couvrent pas (le SQL
   lui-même, un vrai aller-retour micro vers voix) se vérifie à la main, et la PR le dit.
 - **Couverture** : `npm run test:coverage` ou `pnpm test:coverage`. Les **planchers** de `jest.config.cjs` (globaux,
-  et par fichier pour le chemin critique) font échouer la CI s'ils ne sont plus tenus. Ils sont fixés au niveau mesuré
-  le 2026-10-17 : on les **relève** quand on ajoute des tests, on ne les baisse jamais pour faire passer une PR.
+  et par fichier pour le chemin critique) font échouer la CI s'ils ne sont plus tenus. Chacun est fixé au niveau mesuré
+  le jour où il a été posé (date en commentaire) : on les **relève** quand on ajoute des tests, on ne les baisse jamais
+  pour faire passer une PR.
   Le « global » de Jest ne compte pas les fichiers qui ont leur propre plancher.
 - **Un test qui n'a jamais échoué ne prouve rien** : avant de le fusionner, casser volontairement le code qu'il
   protège et vérifier qu'il échoue.
