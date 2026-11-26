@@ -93,7 +93,7 @@ Le même serveur répond en HTTP à côté du WebSocket : `GET /health` → `{ s
 
 ## Heartbeat
 
-`ws.ping()` toutes les **30s** tant que la socket est `OPEN` (keep-alive proxys, nginx `proxy_read_timeout 86400s`).
+`ws.ping()` toutes les **30s** tant que la socket est `OPEN` (keep-alive proxys, nginx `proxy_read_timeout 86400s`). Un client qui n'a pas répondu par un `pong` au tick suivant est coupé (`ws.terminate()`, soit 30 à 60 s) : sans cela, une connexion à moitié ouverte (Wi-Fi coupé, veille) garderait sa session et ses connexions Deepgram/Cartesia jusqu'au timeout TCP, que le `proxy_read_timeout` de 24 h allonge. Le `terminate()` déclenche `close`, donc le `shutdown()` de la session. Logique dans `src/heartbeat.ts`.
 
 ## Variables d'env
 
