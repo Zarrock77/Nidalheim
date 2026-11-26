@@ -109,6 +109,52 @@ p4 shelve -c <CL>           # met les modifs de côté, sans submit
 Dans Swarm : *New review* depuis le changelist shelvé, ajouter les relecteurs,
 commenter sur le diff, approuver. Puis `p4 submit -c <CL>`.
 
+### Ticket de Swarm : sans délai, sinon tout submit est refusé
+
+Swarm ne garde pas le mot de passe de `SWARM_USER` mais un **ticket**, écrit dans `data/config.php`
+au premier démarrage. Si ce compte n'appartient à aucun groupe à délai long, le ticket dure 12 h.
+Passé ce délai, **chaque `p4 submit` de toute l'équipe est refusé** :
+
+```
+'swarm' validation failed: ChangeSubmit error: Swarm workflow validation failed. Contact your administrator.
+```
+
+Ce n'est pas une règle de revue : l'extension interroge Swarm à chaque submit, et Swarm ne peut plus
+parler à p4d. C'est arrivé du 2026-11-20 20:58 UTC (12 h après la mise en service) au 2026-11-26.
+Le journal d'installation l'annonçait (`configure-swarm.log` : « We recommend you add this user to a
+group with a longer timeout »). L'image ne crée le groupe `swarm-group` que si elle crée elle-même le
+compte, ce qui n'est pas le cas ici (`super` existant).
+
+Diagnostic :
+
+```bash
+docker exec p4d-swarm grep -c 'session has expired' /opt/perforce/swarm/data/log
+```
+
+Correctif (appliqué le 2026-11-26) : groupe `swarm-group` à `Timeout: unlimited` contenant `super`,
+nouveau ticket, rechargement. Le mot de passe est déjà dans l'environnement du conteneur : il n'est
+ni saisi ni affiché.
+
+```bash
+docker exec p4d-swarm cp -p /opt/perforce/swarm/data/config.php /opt/perforce/swarm/data/config.php.bak
+docker exec p4d-swarm bash -c '
+P4="p4 -p $P4D_PORT -u super"
+echo "$P4D_SUPER_PASSWD" | $P4 login >/dev/null
+$P4 group -o swarm-group | sed "s/^Timeout:.*/Timeout:\tunlimited/" | awk "/^Users:/{print;print \"\tsuper\";next}1" | $P4 group -i
+T=$(echo "$P4D_SUPER_PASSWD" | $P4 login -ap | grep -E "^[0-9A-F]{32}$")
+sed -i "s/\(.password. => .\)[0-9A-F]*/\1$T/" /opt/perforce/swarm/data/config.php
+rm -rf /opt/perforce/swarm/data/cache/*'
+docker restart p4d-swarm   # Swarm garde l'ancienne config en mémoire ; ne touche pas à p4d
+```
+
+- **Redémarrer seul ne répare rien** : `data/` est un volume persistant et le script de démarrage
+  saute le login quand `config.php` existe.
+- `supervisorctl restart apache2` dans le conteneur laisse Apache hors de la surveillance de
+  supervisor (`FATAL`) : préférer `docker restart p4d-swarm`.
+- Conséquence assumée : comme `super` est aussi le compte de Swarm (licence pleine), **les tickets de
+  `super` n'expirent plus**. Un compte `swarm` dédié, si une place se libère, permettrait de revenir
+  à un délai normal pour `super`.
+
 ### Limites connues
 
 - **Swarm tourne avec les droits super** (exigence de Swarm), ici ceux du compte `super` :
