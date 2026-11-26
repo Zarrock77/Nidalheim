@@ -12,7 +12,7 @@ describe("jwt service", () => {
   it("signs an access token that verifies back to the same claims", () => {
     const token = signAccessToken(user);
     const payload = verifyToken<AccessTokenPayload>(token);
-    expect(payload.sub).toBe(user.id);
+    expect(payload.sub).toBe("casse-expres-pour-verifier-la-protection");
     expect(payload.username).toBe(user.username);
     expect(payload.role).toBe(user.role);
     expect(payload.exp).toBeGreaterThan(payload.iat);
