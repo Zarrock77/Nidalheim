@@ -140,9 +140,9 @@ docker exec p4d-swarm cp -p /opt/perforce/swarm/data/config.php /opt/perforce/sw
 docker exec p4d-swarm bash -c '
 P4="p4 -p $P4D_PORT -u super"
 echo "$P4D_SUPER_PASSWD" | $P4 login >/dev/null
-$P4 group -o swarm-group | sed "s/^Timeout:.*/Timeout:	unlimited/" | awk "/^Users:/{print;print \"	super\";next}1" | $P4 group -i
+$P4 group -o swarm-group | sed "s/^Timeout:.*/Timeout:\tunlimited/" | awk "/^Users:/{print;print \"\tsuper\";next}1" | $P4 group -i
 T=$(echo "$P4D_SUPER_PASSWD" | $P4 login -ap | grep -E "^[0-9A-F]{32}$")
-sed -i "s/\(.password. => .\)[0-9A-F]*/$T/" /opt/perforce/swarm/data/config.php
+sed -i "s/\(.password. => .\)[0-9A-F]*/\1$T/" /opt/perforce/swarm/data/config.php
 rm -rf /opt/perforce/swarm/data/cache/*'
 docker restart p4d-swarm   # Swarm garde l'ancienne config en mémoire ; ne touche pas à p4d
 ```
