@@ -22,6 +22,9 @@ module.exports = {
     "./src/routes/logout.ts": { statements: 95, branches: 95, functions: 100, lines: 95 },
     "./src/services/user.ts": { statements: 85, branches: 70, functions: 100, lines: 88 },
     "./src/services/sessions.ts": { statements: 80, branches: 45, functions: 60, lines: 80 },
+    // Device flow du client UE5 (tests/device-flow.test.ts, 2026-11-26) : cible 70 %.
+    "./src/routes/device.ts": { statements: 95, branches: 82, functions: 100, lines: 95 },
+    "./src/services/devices.ts": { statements: 92, branches: 54, functions: 100, lines: 96 },
   },
   transform: {
     "^.+\\.tsx?$": [
