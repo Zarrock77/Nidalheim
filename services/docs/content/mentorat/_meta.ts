@@ -1,0 +1,17 @@
+export default {
+  index: "Vue d'ensemble",
+  "point-avancement": "Point d'avancement (11 nov. 2026)",
+  "-- objectif-1": { type: "separator", title: "Objectif 1 : ouvrir le projet" },
+  perimetre: "Périmètre de l'ouverture",
+  "licence-dependances": "Licence et dépendances",
+  "fab-checklist": "Publication sur Fab",
+  "suivi-communaute": "Suivi de l'ouverture",
+  "appels-contribution": "Appels à contribution",
+  "kit-testeur": "Kit du testeur",
+  "-- objectif-2": { type: "separator", title: "Objectif 2 : garantir la qualité" },
+  "politique-tests": "Politique de tests",
+  "mesure-initiale": "Mesure initiale (analyse statique)",
+  resilience: "Scénarios de résilience",
+  "f05-pertinence-quetes": "F05 : pertinence des quêtes",
+  "latence-vocale": "F06 : latence vocale P95",
+};

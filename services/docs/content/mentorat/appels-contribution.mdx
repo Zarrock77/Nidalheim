@@ -1,0 +1,130 @@
+# Tech 5, objectif 1 : appels à contribution (brouillons et journal)
+
+Document daté du 2026-11-02, relu le 2026-11-11. **Les messages sont des brouillons : rien n'a été publié.** Chaque
+dépôt a désormais un ticket d'accueil épinglé vers lequel un appel peut renvoyer :
+[paquet #72](https://github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/issues/72),
+[plugin #34](https://github.com/Zarrock77/NidalheimVoiceTurnPipelinePluginUE5/issues/34). Avant de publier l'appel D ou E,
+vérifier l'issue #34 du paquet (tests ElevenLabs) : la PR #65 semble l'avoir déjà traitée. Les règles de chaque lieu
+n'ont pas été lues : **les lire avant de poster** (auto-promotion, jours autorisés, langue). Les noms de lieux sont des
+candidats à vérifier, pas des lieux dont l'existence ou les règles sont confirmées.
+
+Dépôts : paquet Node `https://github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs`, plugin UE5
+`https://github.com/Zarrock77/NidalheimVoiceTurnPipelinePluginUE5`.
+
+## 1. Les 10 lieux (8 à 10 demandés)
+
+| # | Lieu candidat | Composant | Appel |
+|---|---|---|---|
+| 1 | Reddit r/unrealengine | Plugin | Appel A |
+| 2 | Forum Epic Developer Community (section plugins / audio) | Plugin | Appel B |
+| 3 | Communauté Deepgram (Discord ou forum de discussion) | Paquet | Appel C |
+| 4 | Communauté Cartesia (Discord ou forum) | Paquet | à écrire si besoin (variante de C) |
+| 5 | Communauté Node.js / TypeScript (Discord ou Reddit r/node) | Paquet | Appel D |
+| 6 | Annuaire de projets accueillant des débutants (up-for-grabs.net, ajout par PR) | Les deux | inscription |
+| 7 | Annuaire `good first issue` (goodfirstissue.dev) | Les deux | inscription |
+| 8 | Discord ou groupe d'étudiants en informatique d'une autre école (à identifier) | Les deux | Appel E (français) |
+| 9 | Communauté de développement de jeu (Discord ou r/gamedev) | Plugin | variante de A |
+| 10 | Dev.to ou Hashnode (article court sur la voix des PNJ) | Les deux | à écrire |
+
+Les appels A à E sont rédigés ci-dessous : **5 appels, chacun écrit pour son public**.
+
+## 2. Les 5 appels
+
+### Appel A : r/unrealengine (plugin, anglais)
+
+**Titre** : Open-source UE5 plugin for real-time NPC voice chat (WebSocket + low-latency audio), looking for contributors
+
+> I'm a student working on a Nordic action-adventure game where NPCs talk back in real time. We pulled the voice
+> client out of the game into a standalone UE5 plugin (MIT): push-to-talk capture and TTS playback through
+> miniaudio instead of the engine AudioMixer (about 20 ms instead of 100-500 ms), optional 3D voice, automatic
+> reconnection. Windows and UE 5.8 for now.
+>
+> It talks to a small Node.js backend package that we also open-sourced, but the plugin does not depend on our game.
+>
+> I'd love help on a few small things, all labelled `good first issue`: a neutral agent id in the README (#17),
+> documenting the `audio_config` fields (#18), tests for `SendRawJson` (#19). Bigger ones if you want them: choosing the
+> audio device (#20), macOS/Linux backends (#21).
+>
+> Repo: https://github.com/Zarrock77/NidalheimVoiceTurnPipelinePluginUE5. Feedback on the install steps is also very
+> welcome, there is an "Installation test report" issue form.
+
+### Appel B : forum Epic Developer Community (plugin, anglais, plus technique)
+
+**Titre** : Voice client plugin for UE5 that bypasses the AudioMixer: feedback and contributors wanted
+
+> We built `UNidalheimVoiceTurnPipelineComponent`, an `UActorComponent` that streams microphone PCM16 over a WebSocket
+> and plays the reply through miniaudio directly (WASAPI), with a jitter buffer that keeps reply order and a
+> spatializer that does distance attenuation and left/right balance inside the same path (no occlusion or HRTF).
+>
+> We tried the AudioMixer first and the latency was too high for conversation. Open question we would like opinions
+> on: lip sync (#13), exposing the voice level or visemes without going back through the AudioMixer.
+>
+> Seven automation tests run headless. A real round trip is checked by hand. MIT, UE 5.8, Windows only.
+> https://github.com/Zarrock77/NidalheimVoiceTurnPipelinePluginUE5. Issues for newcomers are labelled
+> `good first issue`; design discussion on #13 and #20 is open.
+
+### Appel C : communauté Deepgram (paquet, anglais)
+
+**Titre** : Open-source Node.js package that turns Deepgram streaming STT into a full voice-turn loop
+
+> `nidalheim-voice-turn-pipeline` (MIT, on npm) wraps Deepgram streaming speech-to-text, your own LLM call, and
+> streaming TTS (Cartesia or ElevenLabs) into one session object: you feed it audio and a commit signal, it handles the
+> turn queue and the audio events.
+>
+> Two things where Deepgram users could help directly: migrating the adapter to `@deepgram/sdk` v5 (#24; a Dependabot
+> bump already failed our CI on it, so we need a careful migration) and checking that debug logs never contain
+> recognised speech (#38, a privacy check).
+>
+> If you use Deepgram in Node, I'd also like to hear how the adapter fits your setup.
+> https://github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs
+
+### Appel D : communauté Node.js / TypeScript (paquet, anglais, orienté code)
+
+**Titre** : Small TypeScript library, ESM, structural interfaces for STT/TTS providers: looking for first contributions
+
+> A small TypeScript package (ESM, Node 22, Jest) with a deliberately small surface: `VoiceTurnSession` plus
+> `StreamingSTT` / `StreamingTTS` interfaces that any provider can implement without extending a base class.
+>
+> Good places to start, all self-contained: unit tests for the ElevenLabs adapter (#34), documenting the default
+> language of the adapters (#35), a runnable `examples/` folder from the README snippet (#36), and letting callers inject
+> a logger instead of `console.log` (#37).
+>
+> `pnpm install && pnpm test` is enough to run everything, no API key needed (tests use fake providers). CI and
+> gitleaks run on every PR. https://github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs
+
+### Appel E : groupe d'étudiants d'une autre école (les deux dépôts, français)
+
+**Titre** : Un projet open source étudiant cherche ses premières contributions (tests, doc, petites features)
+
+> Salut ! On est 4 étudiants et on a ouvert deux petits composants de notre jeu : un paquet Node/TypeScript et un
+> plugin Unreal Engine pour faire parler des PNJ en vocal. Tout est en MIT.
+>
+> Si tu veux une première contribution open source sans te perdre, on a des tâches courtes et expliquées, étiquetées
+> `good first issue` : écrire des tests (#34 côté Node, #19 côté Unreal), compléter de la documentation (#35, #18)
+> ou ajouter un exemple exécutable (#36). Pas besoin de connaître le jeu.
+>
+> Node : https://github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs
+> Unreal : https://github.com/Zarrock77/NidalheimVoiceTurnPipelinePluginUE5
+>
+> On répond en général sous une semaine, et chaque contribution acceptée est créditée. Et si tu veux juste tester
+> l'installation et nous dire où ça coince, il y a un formulaire d'issue prévu pour ça.
+
+## 3. Règles à respecter pour chaque publication
+
+1. Lire les règles du lieu avant de poster. En cas de doute, demander à un modérateur.
+2. Ne pas copier-coller le même texte ailleurs : chaque appel est écrit pour son public.
+3. Ne jamais demander des étoiles ou des votes.
+4. Répondre à chaque réaction dans la semaine (engagement pris dans CONTRIBUTING).
+5. Garder une preuve datée de chaque publication (capture ou lien) et remplir le journal ci-dessous le jour même.
+6. Relancer au moins une fois, une à deux semaines plus tard, avec un ajout utile (nouvelle issue, correction, remerciement),
+   pas un simple « up ».
+
+## 4. Journal (à remplir au fur et à mesure)
+
+| Date | Lieu | Message (résumé) | Public visé | Lien ou capture | Réponses | Relance (date) |
+|---|---|---|---|---|---|---|
+| | r/unrealengine | Appel A : plugin voix temps réel | Développeurs UE5 | | | |
+| | Epic Developer Community | Appel B : contourner l'AudioMixer | Développeurs UE5 avancés | | | |
+| | Communauté Deepgram | Appel C : migration SDK v5 et logs | Utilisateurs Deepgram | | | |
+| | Node.js / TypeScript | Appel D : bibliothèque ESM, premières contributions | Développeurs Node | | | |
+| | Autre école | Appel E : première contribution open source | Étudiants | | | |

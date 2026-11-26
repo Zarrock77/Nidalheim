@@ -1,0 +1,79 @@
+# Kit du testeur : test de reproductibilité par une personne extérieure
+
+Document interne daté du 2026-10-15, pour l'issue #227 (échéance **2026-10-29**). Il contient tout ce qu'il faut
+pour confier le test à quelqu'un sans avoir à expliquer le projet. Les messages sont des **brouillons** : ils n'ont
+été envoyés à personne.
+
+## 1. Qui choisir
+
+Le guide demande « au moins une personne extérieure à votre projet ». Retenir quelqu'un qui :
+
+- n'est **pas dans l'équipe** et n'a jamais travaillé sur Nidalheim ;
+- sait installer un projet depuis un README (un autre étudiant en informatique convient) ;
+- pour le plugin : a **Unreal Engine 5.8 et Visual Studio** sur une machine Windows. Sinon, le paquet seul suffit
+  pour valider l'objectif ; le plugin est un second test, plus lourd.
+
+Deux testeurs valent mieux qu'un : une personne pour le paquet Node, une pour le plugin Unreal.
+
+## 2. Ce qu'on lui demande
+
+| Composant | Prérequis chez le testeur | Temps estimé | Ce qu'il doit obtenir |
+|---|---|---|---|
+| Paquet Node | Node.js 22+ et pnpm | environ 15 minutes | Les tests passent et l'exemple du README se comprend |
+| Plugin UE5 | Unreal Engine 5.8, Windows, un projet C++ | environ 45 minutes | Le plugin compile dans son projet et les tests passent |
+
+Le temps du dépôt Node mesuré à froid par un agent est d'environ une minute ; un humain en mettra davantage. Les
+estimations ci-dessus sont des **ordres de grandeur**, pas des mesures.
+
+## 3. Message à envoyer (brouillon en français)
+
+> Salut, je finis un projet de fin d'études (jeu avec des PNJ vocaux). On a ouvert deux petits composants en open
+> source et l'école nous demande de vérifier qu'une personne extérieure peut les installer **uniquement avec le
+> README**. Tu aurais 15 à 20 minutes ?
+>
+> Le dépôt : https://github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs
+>
+> Règle du jeu : je ne t'aide pas, et c'est voulu. Suis le README, note où tu bloques, puis remplis le formulaire :
+> https://github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/issues/new?template=install-test.yml
+> Même si tout marche, dis-le : c'est utile. Merci !
+
+Version pour le plugin : remplacer le dépôt par
+`https://github.com/Zarrock77/NidalheimVoiceTurnPipelinePluginUE5` et le formulaire par
+`.../NidalheimVoiceTurnPipelinePluginUE5/issues/new?template=install-test.yml`, et préciser « il faut Unreal Engine
+5.8 sur Windows, environ 45 minutes ».
+
+## 4. Message en anglais (pour un forum ou un serveur)
+
+> I'm finishing a student project (a game with voice-driven NPCs) and we open-sourced two small components. I'd like
+> **one person who has never seen the project** to install it from the README alone and tell me where they got
+> stuck. About 15 minutes, no account needed beyond GitHub. I won't help, on purpose: that's the test. Repository:
+> https://github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs. Report form (an issue template):
+> https://github.com/Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs/issues/new?template=install-test.yml
+
+Avant de poster sur un forum ou un serveur, **lire ses règles** : certains interdisent la recherche de testeurs.
+
+## 5. Consignes pour toi, pendant le test
+
+1. **Ne l'aide pas.** Si tu aides, le test ne mesure plus la documentation. Note seulement qu'il a demandé de l'aide
+   et sur quoi.
+2. Ne lui donne pas ta machine ni tes clés : le test ne demande aucune clé d'API.
+3. Le formulaire d'issue est le rapport. Il crée une trace publique datée, qui compte aussi comme contribution
+   (« well-documented bug report ») pour #229.
+4. Si la personne bloque trop longtemps, la laisser abandonner et le noter : un échec documenté vaut mieux qu'un
+   succès aidé.
+
+## 6. Après le test
+
+| Quoi | Où |
+|---|---|
+| Corriger la documentation selon les blocages | PR sur le dépôt public concerné |
+| Créditer la personne si elle y consent | `CONTRIBUTORS.md` du dépôt, et le CHANGELOG de la prochaine version |
+| Consigner le rapport (qui, durée, blocages, corrections) | section 3 de `Nidalheim_Tech5_Open_Suivi_Communaute.md` |
+| Commenter et fermer l'issue | #227, en citant le lien du rapport public |
+
+Une personne qui a rempli le formulaire compte aussi dans les « outsiders who interacted » du suivi de trafic.
+
+## 7. Ce que ce kit ne fait pas
+
+Il ne trouve pas la personne, et ne lui écrit pas. Le choix et l'envoi du message sont à faire par un membre de
+l'équipe.

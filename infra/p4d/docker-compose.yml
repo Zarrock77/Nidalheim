@@ -19,9 +19,41 @@ services:
     ports:
       - 1666:1666
 
+  # P4 Code Review (ex-Helix Swarm) : revue des changelists shelvées.
+  # Publié sur 127.0.0.1 seulement : pas de TLS ici, passer par un tunnel SSH
+  # ou un reverse proxy TLS devant (voir README).
+  swarm:
+    container_name: "p4d-swarm"
+    image: perforce/helix-swarm:2026.4
+    restart: unless-stopped
+    env_file:
+      - .env.swarm
+    environment:
+      - P4D_PORT=ssl:p4d:1666
+      - SWARM_HOST=swarm
+      - SWARM_REDIS=swarm-redis
+      - SWARM_REDIS_PORT=7379
+    volumes:
+      - "swarmdata:/opt/perforce/swarm/data"
+    ports:
+      - "127.0.0.1:8081:80"
+    depends_on:
+      - p4d
+      - swarm-redis
+
+  swarm-redis:
+    container_name: "p4d-swarm-redis"
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--port", "7379"]
+    volumes:
+      - "swarmredis:/data"
+
 volumes:
   serverdata:
   serverlibrary:
   servercheckpoints:
   serverjournals:
   ssl:
+  swarmdata:
+  swarmredis:
