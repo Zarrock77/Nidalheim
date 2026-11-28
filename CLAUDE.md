@@ -152,6 +152,9 @@ Source de vérité : `infra/.env` (copié depuis `infra/.env.example`, gitignore
 | `OPENAI_FALLBACK_MODEL` | api-game | **Nom trompeur** : modèle OpenAI *primaire*, chat et donjon (default `gpt-5.4-mini`) |
 | `QUEST_LLM_API_KEY` / `QUEST_LLM_BASE_URL` / `QUEST_LLM_MODEL` | api-game | Surcharges du générateur de quêtes, sinon retombe sur les `LLM_*` |
 | `DUNGEON_LLM_MODEL` | api-game | Modèle Groq de secours pour l'extension de donjon |
+| `VILLAGE_DECISIONS` | api-game | `0` coupe tous les appels LLM du village (default : activé) |
+| `VILLAGE_DECISIONS_PER_DAY` | api-game | Plafond d'appels LLM du village par jour de jeu et par joueur (default `60`) |
+| `VILLAGE_LLM_MODEL` | api-game | Modèle OpenAI des décisions du village (default : celui de `resolveChatModels`) |
 | `TTS_PROVIDER` | api-game | `cartesia` (default) ou `elevenlabs` |
 | `CARTESIA_API_KEY` / `CARTESIA_VOICE_ID` / `CARTESIA_MODEL` | api-game | Provider TTS principal |
 | `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` | api-game | Provider TTS fallback (optionnel) |
@@ -234,7 +237,7 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
 - Client envoie `audio_config` pour régler le sample rate STT, `COMMIT` pour finaliser une utterance
 - Historique conversationnel par PNJ partagé entre `/text` et `/audio` via `ConversationStore` (Postgres)
 - Chaque PNJ a son propre `system_prompt` + `voice_id` + `llm_model` dans la table `npcs` (cache mémoire process via `npcStore`)
-- **Les trois PNJ sont seedés par migration depuis le 2026-10-25** (`0011_npc_voices`, #248) : `default` (Olaf, gardien du village, voix Antoine), `olaf` (Olaf le forgeron, voix Joris) et `sigrid` (Sigrid la sorcière, voix narratrice). `olaf` et `sigrid` avaient été **insérés à la main en base de production le 2026-04-25** et n'existaient dans aucune migration : une base reconstruite n'aurait eu que `default`. La migration les fige avec `ON CONFLICT DO NOTHING`, donc elle ne touche pas les lignes déjà en place
+- **Les trois PNJ sont seedés par migration depuis le 2026-10-25** (`0011_npc_voices`, #248) : `default` (Olaf, gardien du village, voix Antoine), `olaf` (Olaf le forgeron, voix Joris) et `sigrid` (Sigrid la sorcière, voix narratrice). `olaf` et `sigrid` avaient été **insérés à la main en base de production le 2026-04-25** et n'existaient dans aucune migration : une base reconstruite n'aurait eu que `default`. La migration les fige avec `ON CONFLICT DO NOTHING`, donc elle ne touche pas les lignes déjà en place. Depuis `0012_village_organisation`, `olaf` n'est plus forgeron : il est garde du village (même voix, nom « Olaf », fiche de glossaire réécrite), et onze autres villageois existent ; `default` et `sigrid` ne sont pas touchés
 - **Sans `voice_id`, tous les PNJ parlent avec la même voix**, celle de `CARTESIA_VOICE_ID`. C'était le cas des trois jusqu'au 2026-10-25. Les identifiants de voix se prennent dans le catalogue live (`GET https://api.cartesia.ai/voices/?limit=100`, 77 voix françaises), jamais de mémoire, et se valident par un `POST /tts/bytes` avant d'être écrits dans une migration
 - **Ajouter un PNJ** : une migration de données sur le modèle de `0011_npc_voices` (`INSERT ... ON CONFLICT DO NOTHING` puis `UPDATE` pour voix et codex), appliquée par `pnpm migrate`. ⚠️ L'horodatage `when` de l'entrée de journal doit être **postérieur à la dernière migration appliquée sur la base visée**, sinon drizzle la saute en silence en affichant quand même « Migrations complete ». Puis **redémarrer le service** : `npcStore` garde les PNJ en cache pour la vie du process
 - **Glossaire en jeu** (extension, onglet Glossaire du client, page Personnages — issue #201) : le client envoie `{"type":"glossary_request"}`
@@ -251,6 +254,31 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
   - Un PNJ sans fiche n'est jamais listé mais sa rencontre est enregistrée : écrire sa fiche plus tard le fait apparaître.
   - `clear_history` supprime aussi les rencontres du joueur (un reset repart d'un glossaire vide).
   - Texte de la fiche d'Olaf (migration `0010_olaf_codex`) : BROUILLON tiré de son prompt, à faire relire par l'équipe.
+- **Organisation du village** (2026-11-28, branche `feat/village-organisation`, doc complète : `services/api-game/docs/village-organisation.md`).
+  Douze villageois (`ragnvald` dirigeant, `gunnar` bras droit, dix gardes dont `olaf`) ont un planning, des consignes et une chaîne
+  de commandement (`npcs.reports_to`), et décident eux-mêmes par LLM.
+  - **Principe à ne pas enfreindre** : le code fournit des faits, des verbes, l'exécution et les limites du réel (autorité sur les
+    subordonnés directs seulement, lieu existant, quelqu'un au treuil). Il ne contient aucune règle de gestion du type « si tel fait
+    alors telle décision ». Ajouter un métier = des lignes de données (rôle, PNJ, gabarit), pas du code.
+  - **Contrat avec le client UE5** sur `/text` : le client envoie `world_sync` (heure, porte, registre des lieux, position des PNJ,
+    perception du PNJ adressé) et `village_event` (`day_started`, `night_started`, `villager_attacked`, `npc_killed`) ; le serveur
+    envoie `village_state` (révision, jour, PNJ, créneaux, décision sur la porte) à chaque connexion texte, même pour `default`, et
+    à chaque changement. Toute modification de ces formes se coordonne avec le client.
+  - **Un villageois** = une ligne de `npcs` avec `village_id` ET `role`. Son prompt est généré (`villagePrompt.ts`) à partir des
+    données ; `npcs.system_prompt` ne sert plus que de secours. Un PNJ hors village (`default`, `sigrid`) garde exactement le prompt
+    d'avant : `tests/systemPrompt.test.ts` le compare à des sorties figées (`tests/fixtures/legacyPrompts.json`).
+  - **État par joueur** : le seed (`user_id` à `NULL` dans `village_assignments` et `village_instructions`) est un gabarit, copié à la
+    première connexion du joueur et par `clear_history`. Le monde décrit par le client et les mesures de présence en cours sont en
+    mémoire du processus.
+  - **Verbes** (`villageVerbs.ts`) : `say_to`, `assign`, `unassign`, `set_role`, `instruct`, `revoke_instruction`, `set_gate`, `note`.
+    Quatre au plus par décision ; un refus revient au LLM avec sa raison, trois essais, jamais d'application forcée.
+  - **Un LLM décide** après chaque tour d'un villageois (extraction, texte et voix, sans bloquer la réponse) et aux moments
+    `day_started` (ceux qui commandent, du haut vers le bas) et `night_started` (comptes rendus des rôles `reports_daily`, puis
+    décisions). Une file par joueur, un seul appel en vol.
+  - **Épreuves du donjon** : l'état des missions est commun à tous les villageois d'un rôle `gives_missions` (clé
+    `village:<village>:role:<rôle>` dans `missionState`). Un villageois d'un autre rôle ne confie et ne valide rien.
+  - ⚠️ Jamais exécuté contre une vraie base ni un vrai modèle au 2026-11-28 : les tests simulent le pool et le client LLM, et le
+    SQL de la migration n'a été que vérifié par l'analyseur de Postgres. `scripts/e2e-village.mjs` est écrit, pas encore lancé.
 
 ### db (Drizzle ORM + pnpm)
 - Schéma dans `src/schema/` : `users.ts`, `player-profiles.ts`, `chat-messages.ts`, `npcs.ts`, `npc-discoveries.ts` (migration `0009`, glossaire : PNJ rencontrés par joueur, clé `(user_id, npc_id)`, cascade sur `users` et `npcs`), `quests.ts`, `auth-sessions.ts`, `admin-audit-log.ts`, `auth-factors.ts`
@@ -264,6 +292,14 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
 - Suppression RGPD = **anonymisation**, pas `DELETE` : les FK en cascade emporteraient
   quêtes et historique. La ligne survit, identifiants et mot de passe sont écrasés
 - Migrations dans `migrations/` ; le seed du NPC `default` est inclus dans `0002_*` (INSERT ... ON CONFLICT DO NOTHING)
+- `villages.ts` (`villages`, `village_roles`) et `village-organisation.ts` (`village_state`, `village_members`, `village_assignments`,
+  `village_instructions`, `village_messages`, `village_facts`, `village_journal`) portent l'organisation du village (migration
+  `0012_village_organisation`) ; `npcs` gagne `village_id`, `role`, `reports_to`, `display_name`, `persona`, `home`. La migration
+  est générée puis rendue rejouable à la main (`IF NOT EXISTS`, blocs `DO`), et son seed fait d'`olaf` un garde. Elle tolère une base
+  qui porte déjà les objets de l'ancienne tentative (`village_standing`, `directives`, `village_events`, `npcs.rank`, `npcs.title`),
+  qu'elle laisse en place
+- `pnpm generate` refusait de tourner : `0011_snapshot.json` était une copie de `0010` (même `id`). Corrigé le 2026-11-28 en lui
+  donnant son propre `id` et `0010` pour parent. Une migration de données écrite à la main doit garder cette chaîne intacte
 - Config : `drizzle.config.ts` (lit `../../infra/.env`)
 
 ### services/site (Next.js 16 App Router)
@@ -382,7 +418,7 @@ Les process staging sont lances manuellement et lisent `~/Nidalheim-staging/infr
 
 ## Points d'attention
 
-- Tests Jest : `api-auth` (7 suites, 142 tests au 2026-10-07 — gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn) et `api-game` (8 suites, 44 tests, revérifié le 2026-10-07 : l'ancien chiffre « 10 suites, 53 tests » était périmé) —
+- Tests Jest : `api-auth` (7 suites, 142 tests au 2026-10-07 : gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn) et `api-game` (17 suites, 205 tests au 2026-11-28, dont 8 suites pour l'organisation du village),
   `npm test` / `pnpm test`. Les tests `api-game` SIMULENT le pool Postgres : aucun test automatique n'exécute le SQL. Celui du glossaire a été vérifié UNE FOIS à la main le 2026-10-06
   (Postgres 16.13 jetable en Docker, les 11 migrations appliquées, le vrai `ConversationStore` et `GlossaryStore` rejoués sur 15 scénarios : découverte unique,
   PNJ sans fiche, id inconnu, réplique la plus récente, dates UTC, reset, cascades) ; ce n'est pas rejouable en CI.
