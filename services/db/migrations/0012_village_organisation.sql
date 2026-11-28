@@ -346,6 +346,7 @@ ON CONFLICT ("id") DO UPDATE SET
   "name" = EXCLUDED."name",
   "system_prompt" = EXCLUDED."system_prompt",
   "voice_id" = EXCLUDED."voice_id",
+  "tts_model" = NULL,
   "village_id" = EXCLUDED."village_id",
   "role" = EXCLUDED."role",
   "reports_to" = EXCLUDED."reports_to",
