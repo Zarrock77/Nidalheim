@@ -85,8 +85,9 @@ export async function loadDirectories(now: number = Date.now()): Promise<Directo
   try {
     directoryCache = await queryDirectories(now);
   } catch (err) {
-    console.warn("[village] annuaire indisponible, village desactive pour une minute:", (err as Error)?.message ?? err);
-    directoryCache = { byVillage: new Map(), villageOfNpc: new Map(), at: now };
+    const known = directoryCache !== null && directoryCache.byVillage.size > 0;
+    console.warn(`[village] annuaire indisponible, ${known ? "dernier annuaire connu conserve" : "village desactive"} pour une minute:`, (err as Error)?.message ?? err);
+    directoryCache = directoryCache && known ? { ...directoryCache, at: now } : { byVillage: new Map(), villageOfNpc: new Map(), at: now };
   }
   return directoryCache;
 }
@@ -210,18 +211,18 @@ export async function ensureState(userId: string, villageId: string): Promise<Vi
 
 export async function resetForUser(userId: string, villageId: string): Promise<VillageStateRow> {
   return inTransaction(async (client) => {
-    for (const table of ["village_assignments", "village_instructions", "village_messages", "village_facts", "village_journal"]) {
-      await client.query(`DELETE FROM ${table} WHERE user_id = $1 AND village_id = $2`, [userId, villageId]);
-    }
-    await client.query(
-      `DELETE FROM village_members WHERE user_id = $1 AND npc_id IN (SELECT id FROM npcs WHERE village_id = $2)`,
-      [userId, villageId],
-    );
     const state = await client.query<StateRow>(
       `INSERT INTO village_state (user_id, village_id) VALUES ($1, $2)
        ON CONFLICT (user_id, village_id)
        DO UPDATE SET day = 1, gate = NULL, revision = village_state.revision + 1, updated_at = now()
        RETURNING day, gate, revision`,
+      [userId, villageId],
+    );
+    for (const table of ["village_assignments", "village_instructions", "village_messages", "village_facts", "village_journal"]) {
+      await client.query(`DELETE FROM ${table} WHERE user_id = $1 AND village_id = $2`, [userId, villageId]);
+    }
+    await client.query(
+      `DELETE FROM village_members WHERE user_id = $1 AND npc_id IN (SELECT id FROM npcs WHERE village_id = $2)`,
       [userId, villageId],
     );
     await copyTemplate(client, userId, villageId);

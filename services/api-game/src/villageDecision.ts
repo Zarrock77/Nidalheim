@@ -25,7 +25,7 @@ export interface DecisionRequest {
 }
 
 export interface DecisionProvider {
-  client: { chat: { completions: { create: (args: any) => Promise<any> } } };
+  client: { chat: { completions: { create: (args: any, options?: any) => Promise<any> } } };
   model: string;
   label: string;
 }
@@ -39,6 +39,7 @@ export interface DecisionResult {
   verbs: VillageVerb[];
   errors: string[];
   calls: number;
+  answered: boolean;
 }
 
 export interface DecisionMessages {
@@ -49,6 +50,7 @@ export interface DecisionMessages {
 }
 
 const MAX_ATTEMPTS = 3;
+const CALL_TIMEOUT_MS = 30_000;
 const JSON_ONLY = "Tu generes UNIQUEMENT du JSON strict conforme au schema demande. Aucun texte hors JSON.";
 const GATE_FR: Record<string, string> = { open: "ouverte", closed: "fermee", opening: "en train de s'ouvrir", closing: "en train de se fermer" };
 
@@ -223,13 +225,16 @@ async function callProviders(
   for (const p of providers) {
     if (!spend()) return null;
     try {
-      const res = await p.client.chat.completions.create({
-        model: p.model,
-        messages: convo,
-        response_format: { type: "json_object" },
-        temperature: 0,
-        seed: 7,
-      });
+      const res = await p.client.chat.completions.create(
+        {
+          model: p.model,
+          messages: convo,
+          response_format: { type: "json_object" },
+          temperature: 0,
+          seed: 7,
+        },
+        { timeout: CALL_TIMEOUT_MS, maxRetries: 0 },
+      );
       return { text: res.choices?.[0]?.message?.content ?? "", label: p.label };
     } catch (err) {
       console.error(`[village-decision] appel LLM echoue (${p.label}):`, (err as Error)?.message ?? err);
@@ -242,7 +247,8 @@ export async function runDecision(req: DecisionRequest, deps: DecisionDeps = {})
   const { system, user, refs, allowed } = buildDecisionMessages(req);
   const providers = deps.providers ?? defaultProviders();
   let calls = 0;
-  if (allowed.length === 0 || providers.length === 0) return { verbs: [], errors: [], calls };
+  let answered = false;
+  if (allowed.length === 0 || providers.length === 0) return { verbs: [], errors: [], calls, answered };
   const budget = deps.spend ?? (() => true);
   const spend = (): boolean => {
     if (!budget()) return false;
@@ -259,7 +265,9 @@ export async function runDecision(req: DecisionRequest, deps: DecisionDeps = {})
     if (!answer) break;
     let check: DecisionCheck;
     try {
-      check = validateDecision(JSON.parse(answer.text), req.view, allowed, refs);
+      const parsed: unknown = JSON.parse(answer.text);
+      check = validateDecision(parsed, req.view, allowed, refs);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) answered = true;
     } catch {
       check = { verbs: [], errors: ["JSON illisible (syntaxe invalide)"] };
     }
@@ -268,7 +276,7 @@ export async function runDecision(req: DecisionRequest, deps: DecisionDeps = {})
       if (check.verbs.length) {
         console.log(`[village-decision] ${req.view.self.id} ${req.kind} (${answer.label}, essai ${attempt}) : ${check.verbs.map((v) => v.verb).join(", ")}`);
       }
-      return { verbs: check.verbs, errors: [], calls };
+      return { verbs: check.verbs, errors: [], calls, answered };
     }
     console.warn(`[village-decision] ${req.view.self.id} ${req.kind} essai ${attempt} (${answer.label}) refuse : ${check.errors.join(" | ")}`);
     convo.push({ role: "assistant", content: answer.text });
@@ -281,5 +289,5 @@ export async function runDecision(req: DecisionRequest, deps: DecisionDeps = {})
       ].join("\n"),
     });
   }
-  return { verbs: last.verbs, errors: last.errors, calls };
+  return { verbs: last.verbs, errors: last.errors, calls, answered };
 }

@@ -56,6 +56,7 @@ interface UserQueue {
 
 const lastStates = new Map<string, VillageStatePayload>();
 const queues = new Map<string, UserQueue>();
+const stateChains = new Map<string, Promise<void>>();
 const budgets = new Map<string, { day: number; calls: number; warned: boolean }>();
 let decisionDeps: DecisionDeps = {};
 
@@ -66,8 +67,23 @@ export function setVillageDecisionDeps(deps: DecisionDeps | null): void {
 export function resetVillageService(): void {
   lastStates.clear();
   queues.clear();
+  stateChains.clear();
   budgets.clear();
   decisionDeps = {};
+}
+
+function inStateOrder<T>(userId: string, work: () => Promise<T>): Promise<T> {
+  const previous = stateChains.get(userId) ?? Promise.resolve();
+  const run = previous.then(work);
+  const settled = run.then(
+    () => {},
+    () => {},
+  );
+  stateChains.set(userId, settled);
+  void settled.then(() => {
+    if (stateChains.get(userId) === settled) stateChains.delete(userId);
+  });
+  return run;
 }
 
 export function decisionsEnabled(): boolean {
@@ -217,17 +233,21 @@ export async function loadVillageView(userId: string, member: VillageMembership 
   }
 }
 
-async function notifyChanged(userId: string, villageId: string, patch: StatePatch = {}): Promise<void> {
-  await bumpState(userId, villageId, patch);
-  const payload = await buildStatePayload(userId, villageId);
-  if (payload) pushToUser(userId, payload);
+function notifyChanged(userId: string, villageId: string, patch: StatePatch = {}): Promise<void> {
+  return inStateOrder(userId, async () => {
+    await bumpState(userId, villageId, patch);
+    const payload = await buildStatePayload(userId, villageId);
+    if (payload) pushToUser(userId, payload);
+  });
 }
 
 export async function onTextConnected(userId: string, ws: WebSocket, villageId: string = DEFAULT_VILLAGE_ID): Promise<void> {
   registerVillageSocket(userId, ws);
   try {
-    const payload = await buildStatePayload(userId, villageId);
-    if (payload) sendToSocket(ws, payload);
+    await inStateOrder(userId, async () => {
+      const payload = await buildStatePayload(userId, villageId);
+      if (payload) sendToSocket(ws, payload);
+    });
   } catch (err) {
     fail(`etat du village pour ${userId}`, err);
   }
@@ -317,7 +337,8 @@ async function decide(
   const day = view.snapshot.state.day;
   const result = await runDecision({ kind, view, ...exchange }, { ...decisionDeps, spend: () => spendBudget(userId, day) });
   const outcome = await executeVerbs(userId, view, result.verbs);
-  if (kind !== "night_report" && result.calls > 0) await markMessagesHandled(userId, pending);
+  const weighsMessages = kind === "day" || kind === "night_decision" || (kind === "turn" && view.subordinates.length === 0);
+  if (weighsMessages && result.answered) await markMessagesHandled(userId, pending);
   if (outcome.changed) await notifyChanged(userId, villageId, outcome.gate !== undefined ? { gate: outcome.gate } : {});
   return outcome.told;
 }
@@ -410,12 +431,14 @@ export function resetVillage(userId: string, villageId: string = DEFAULT_VILLAGE
     userId,
     async () => {
       if (!(await loadDirectories()).byVillage.has(villageId)) return;
-      await resetForUser(userId, villageId);
-      clearAttendance(userId);
-      budgets.delete(userId);
-      console.log(`[village ${userId}] village remis a l'etat du gabarit`);
-      const payload = await buildStatePayload(userId, villageId);
-      if (payload) pushToUser(userId, payload);
+      await inStateOrder(userId, async () => {
+        await resetForUser(userId, villageId);
+        clearAttendance(userId);
+        budgets.delete(userId);
+        console.log(`[village ${userId}] village remis a l'etat du gabarit`);
+        const payload = await buildStatePayload(userId, villageId);
+        if (payload) pushToUser(userId, payload);
+      });
     },
     true,
   );

@@ -90,6 +90,16 @@ describe("attendance", () => {
     expect(closeAttendance("u")).toEqual([expect.objectContaining({ observedHours: 1, presentHours: 1, share: 1 })]);
   });
 
+  test("a sync at each change of hour only is enough to measure a slot", () => {
+    at("u", 6.01, "gate_front_right");
+    trackAttendance("u", [SLOT]);
+    at("u", 7.02, "gate_front_right");
+    trackAttendance("u", [SLOT]);
+    at("u", 8.03, "yard");
+    trackAttendance("u", [SLOT]);
+    expect(closeAttendance("u")).toEqual([expect.objectContaining({ observedHours: 2.02, presentHours: 1.01, share: 0.5 })]);
+  });
+
   test("a jump in time is not credited", () => {
     at("u", 6, "gate_front_right");
     trackAttendance("u", [SLOT]);

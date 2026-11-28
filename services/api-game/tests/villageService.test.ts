@@ -491,6 +491,34 @@ describe("after a dialogue turn", () => {
     await settle("u");
     expect(player("u").messages[0].handledAt).not.toBeNull();
   });
+
+  test("a leader keeps his pending messages through a dialogue turn, until his next decision moment", async () => {
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    player("u").messages.push({ id: "m1", from: "olaf", to: "gunnar", text: "Un inconnu rode.", day: 1, createdAt: new Date(), handledAt: null });
+    service.afterVillageTurn("u", await service.resolveMembership("u", "gunnar"), "Bonjour", "Bonjour, voyageur.");
+    await settle("u");
+    expect(player("u").messages[0].handledAt).toBeNull();
+    service.handleVillageEvent("u", { type: "village_event", kind: "night_started" });
+    await settle("u");
+    expect(model.calls.map((c) => speaker(c.system)).slice(1)).toEqual(["Gunnar", "Gunnar"]);
+    expect(player("u").messages[0].handledAt).not.toBeNull();
+  });
+
+  test("a decision that never got an answer leaves the messages pending", async () => {
+    const failing: DecisionProvider = {
+      label: "down",
+      model: "down-model",
+      client: { chat: { completions: { create: async () => { throw new Error("timeout"); } } } },
+    };
+    service.setVillageDecisionDeps({ providers: [failing] });
+    await service.onTextConnected("u", socket().ws);
+    player("u").messages.push({ id: "m1", from: "gunnar", to: "olaf", text: "Ouvre l'oeil.", day: 1, createdAt: new Date(), handledAt: null });
+    service.afterVillageTurn("u", await service.resolveMembership("u", "olaf"), "Quoi de neuf ?", "Rien.");
+    await settle("u");
+    expect(player("u").messages[0].handledAt).toBeNull();
+  });
 });
 
 describe("clear_history", () => {

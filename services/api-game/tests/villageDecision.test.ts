@@ -44,7 +44,7 @@ describe("runDecision", () => {
   test("extracts what the character just decided, as a JSON call at temperature 0", async () => {
     const { provider: p, calls } = provider([actions({ verb: "set_gate", state: "open" })]);
     const result = await runDecision({ kind: "turn", view: makeView("ulf"), userText: "Ouvre la porte.", npcReply: "Bien, j'ouvre." }, { providers: [p] });
-    expect(result).toEqual({ verbs: [{ verb: "set_gate", state: "open" }], errors: [], calls: 1 });
+    expect(result).toEqual({ verbs: [{ verb: "set_gate", state: "open" }], errors: [], calls: 1, answered: true });
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ model: "fake-model", temperature: 0, seed: 7, response_format: { type: "json_object" } });
     expect(calls[0].messages[1].content).toContain("Dernier message du voyageur : « Ouvre la porte. »");
@@ -53,7 +53,7 @@ describe("runDecision", () => {
 
   test("an empty list is a normal answer", async () => {
     const { provider: p, calls } = provider([`{"actions":[]}`]);
-    expect(await runDecision({ kind: "turn", view: makeView("olaf"), userText: "Bonjour", npcReply: "Bonjour." }, { providers: [p] })).toEqual({ verbs: [], errors: [], calls: 1 });
+    expect(await runDecision({ kind: "turn", view: makeView("olaf"), userText: "Bonjour", npcReply: "Bonjour." }, { providers: [p] })).toEqual({ verbs: [], errors: [], calls: 1, answered: true });
     expect(calls).toHaveLength(1);
   });
 
@@ -80,14 +80,22 @@ describe("runDecision", () => {
     expect(result.calls).toBe(3);
     expect(result.verbs).toEqual([{ verb: "note", text: "Vu." }]);
     expect(result.errors).toEqual([expect.stringContaining("n'est pas sous tes ordres directs")]);
+    expect(result.answered).toBe(true);
   });
 
   test("unreadable JSON counts as a try and yields nothing", async () => {
-    const { provider: p, calls } = provider(["pas du json", "toujours pas", "non"]);
+    const { provider: p, calls } = provider(["pas du json", "toujours pas", "[]"]);
     const result = await runDecision({ kind: "day", view: makeView("gunnar") }, { providers: [p] });
     expect(calls).toHaveLength(3);
     expect(result.verbs).toEqual([]);
-    expect(result.errors).toEqual(["JSON illisible (syntaxe invalide)"]);
+    expect(result.errors).toHaveLength(1);
+    expect(result.answered).toBe(false);
+  });
+
+  test("when every provider fails, the decision counts as not taken", async () => {
+    const first = provider([new Error("timeout"), new Error("timeout"), new Error("timeout")], "a");
+    const result = await runDecision({ kind: "day", view: makeView("gunnar") }, { providers: [first.provider] });
+    expect(result).toEqual({ verbs: [], errors: [], calls: 1, answered: false });
   });
 
   test("falls back to the next provider when a call fails", async () => {
@@ -96,14 +104,14 @@ describe("runDecision", () => {
     const result = await runDecision({ kind: "day", view: makeView("gunnar") }, { providers: [first.provider, second.provider] });
     expect(first.calls).toHaveLength(1);
     expect(second.calls).toHaveLength(1);
-    expect(result).toEqual({ verbs: [{ verb: "note", text: "Rien a signaler." }], errors: [], calls: 2 });
+    expect(result).toEqual({ verbs: [{ verb: "note", text: "Rien a signaler." }], errors: [], calls: 2, answered: true });
   });
 
   test("stops when the budget is spent, before calling any model", async () => {
     const { provider: p, calls } = provider([actions({ verb: "note", text: "x" })]);
     const result = await runDecision({ kind: "day", view: makeView("gunnar") }, { providers: [p], spend: () => false });
     expect(calls).toHaveLength(0);
-    expect(result).toEqual({ verbs: [], errors: [], calls: 0 });
+    expect(result).toEqual({ verbs: [], errors: [], calls: 0, answered: false });
   });
 
   test("the budget is charged once per model call", async () => {
@@ -117,7 +125,18 @@ describe("runDecision", () => {
   });
 
   test("returns nothing without any provider", async () => {
-    expect(await runDecision({ kind: "day", view: makeView("gunnar") }, { providers: [] })).toEqual({ verbs: [], errors: [], calls: 0 });
+    expect(await runDecision({ kind: "day", view: makeView("gunnar") }, { providers: [] })).toEqual({ verbs: [], errors: [], calls: 0, answered: false });
+  });
+
+  test("each call is bounded in time and never retried by the client library", async () => {
+    const options: unknown[] = [];
+    const p: DecisionProvider = {
+      label: "fake",
+      model: "fake-model",
+      client: { chat: { completions: { create: async (_args, opts) => { options.push(opts); return { choices: [{ message: { content: `{"actions":[]}` } }] }; } } } },
+    };
+    await runDecision({ kind: "day", view: makeView("gunnar") }, { providers: [p] });
+    expect(options).toEqual([{ timeout: 30_000, maxRetries: 0 }]);
   });
 
   test("aliases shown in the prompt are resolved to real ids", async () => {

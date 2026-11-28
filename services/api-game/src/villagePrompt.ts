@@ -145,7 +145,7 @@ function personaLines(view: VillageView): string[] {
   const lines: string[] = [];
   if (self.persona.trim()) lines.push("PERSONA (qui tu es, immuable) :", self.persona.trim(), "");
   lines.push("ROLE :");
-  lines.push(`Tu es ${self.name}, ${role.label} du village de ${snapshot.village.name}. ${self.name}, c'est toi : ne parle jamais ${de(self.name)} a la troisieme personne.`);
+  lines.push(`Tu es ${self.name}, ${role.label}, a ${snapshot.village.name}. ${self.name}, c'est toi : ne parle jamais ${de(self.name)} a la troisieme personne.`);
   if (role.description.trim()) lines.push(role.description.trim());
   return lines;
 }

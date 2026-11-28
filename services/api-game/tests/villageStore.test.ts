@@ -90,6 +90,18 @@ describe("loadDirectories", () => {
     respond = rows;
     expect((await store.loadDirectories(70_000)).byVillage.size).toBe(1);
   });
+
+  test("a failure after a good load keeps the last known directory", async () => {
+    respond = rows;
+    await store.loadDirectories(1_000);
+    respond = () => { throw new Error("connection terminated"); };
+    const kept = await store.loadDirectories(70_000);
+    expect(kept.byVillage.get("nidalheim")?.villagers.map((v) => v.id)).toEqual(["gunnar", "olaf"]);
+    expect(kept.villageOfNpc.get("olaf")).toBe("nidalheim");
+    const before = queries.length;
+    await store.loadDirectories(80_000);
+    expect(queries).toHaveLength(before);
+  });
 });
 
 describe("per player state", () => {
@@ -145,6 +157,11 @@ describe("per player state", () => {
     expect(all.filter((s) => s.startsWith("DELETE")).every((s) => s.includes("user_id = $1"))).toBe(true);
     expect(all.at(-1)).toBe("COMMIT");
     expect(all.some((s) => s.startsWith("INSERT INTO village_assignments"))).toBe(true);
+    const upsert = all.findIndex((s) => s.startsWith("INSERT INTO village_state"));
+    const firstDelete = all.findIndex((s) => s.startsWith("DELETE"));
+    const copy = all.findIndex((s) => s.startsWith("INSERT INTO village_assignments"));
+    expect(upsert).toBeLessThan(firstDelete);
+    expect(firstDelete).toBeLessThan(copy);
   });
 
   test("bumpState always raises the revision and applies only what is asked", async () => {

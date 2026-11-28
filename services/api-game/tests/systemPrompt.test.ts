@@ -58,8 +58,11 @@ describe("a guard of the village", () => {
 
   test("starts with persona then role, generated from the data and not from the stored prompt", () => {
     const text = prompt();
-    expect(text.startsWith("PERSONA (qui tu es, immuable) :\nOlaf, garde.\n\nROLE :\nTu es Olaf, garde du village de Nidalheim. Olaf, c'est toi : ne parle jamais d'Olaf a la troisieme personne.")).toBe(true);
+    expect(text.startsWith("PERSONA (qui tu es, immuable) :\nOlaf, garde.\n\nROLE :\nTu es Olaf, garde, a Nidalheim. Olaf, c'est toi : ne parle jamais d'Olaf a la troisieme personne.")).toBe(true);
     expect(text).toContain("Tu tiens ton poste.");
+    const chief = buildSystemPrompt(OLAF, [], [], undefined, makeView("ragnvald"));
+    expect(chief).toContain("Tu es Ragnvald, dirigeant du village, a Nidalheim.");
+    expect(chief).not.toContain("du village du village");
     expect(text).not.toContain("PROMPT DE SECOURS");
   });
 

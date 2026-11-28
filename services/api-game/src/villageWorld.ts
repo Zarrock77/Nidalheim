@@ -13,7 +13,7 @@ export type AttendanceSlot = Pick<Assignment, "id" | "npc" | "place" | "from" | 
 
 const PERCEPTION_TTL_MS = 30_000;
 const WORLD_TTL_MS = 12 * 3_600_000;
-const MAX_GAP_HOURS = 1;
+const MAX_GAP_HOURS = 1.5;
 const MIN_OBSERVED_HOURS = 0.05;
 
 interface AttendanceAccumulator {
