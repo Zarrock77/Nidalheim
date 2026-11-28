@@ -1,0 +1,284 @@
+import { GATE_CONTROL_TAG, type Assignment, type GateDecision, type Instruction, type VillagePlace, type VillageRole, type VillageView, type Villager } from "./villageTypes.js";
+
+export const VERB_NAMES = ["say_to", "assign", "unassign", "set_role", "instruct", "revoke_instruction", "set_gate", "note"] as const;
+export type VerbName = (typeof VERB_NAMES)[number];
+
+export const MAX_VERBS_PER_DECISION = 4;
+const MAX_MESSAGE_CHARS = 600;
+const MAX_INSTRUCTION_CHARS = 400;
+const MAX_NOTE_CHARS = 600;
+const MAX_LABEL_CHARS = 120;
+
+export type VillageVerb =
+  | { verb: "say_to"; to: string; text: string }
+  | { verb: "assign"; npc: string; place: string; from: number; to: number; label: string }
+  | { verb: "unassign"; assignment: string }
+  | { verb: "set_role"; npc: string; role: string }
+  | { verb: "instruct"; targetNpc: string | null; targetRole: string | null; text: string }
+  | { verb: "revoke_instruction"; id: string }
+  | { verb: "set_gate"; state: GateDecision }
+  | { verb: "note"; text: string };
+
+export interface VerbRefs {
+  assignments: Map<string, string>;
+  instructions: Map<string, string>;
+}
+
+export const NO_REFS: VerbRefs = { assignments: new Map(), instructions: new Map() };
+
+export interface VerbCatalogEntry {
+  shape: string;
+  describe: string;
+}
+
+export const VERB_CATALOG: Record<VerbName, VerbCatalogEntry> = {
+  say_to: {
+    shape: `{"verb":"say_to","to":"<personne>","text":"..."}`,
+    describe: "dire quelque chose a ton superieur ou a un subordonne direct (ordre, compte rendu, remarque)",
+  },
+  assign: {
+    shape: `{"verb":"assign","npc":"<personne>","place":"<lieu>","from":6,"to":12,"label":"..."}`,
+    describe: "donner un creneau de travail a un subordonne direct : heures entieres, 0 <= from < to <= 24 ; un creneau qui passe minuit se decoupe en deux ; un creneau qui chevauche un autre du meme subordonne le remplace",
+  },
+  unassign: {
+    shape: `{"verb":"unassign","assignment":"<creneau>"} ou {"verb":"unassign","npc":"<personne>","place":"<lieu>","from":6}`,
+    describe: "retirer un creneau de travail a un subordonne direct",
+  },
+  set_role: {
+    shape: `{"verb":"set_role","npc":"<personne>","role":"<metier>"}`,
+    describe: "muter un subordonne direct dans un autre metier",
+  },
+  instruct: {
+    shape: `{"verb":"instruct","target":"<personne ou metier>","text":"..."}`,
+    describe: "donner une consigne permanente a un subordonne direct, ou a tous tes subordonnes directs d'un metier",
+  },
+  revoke_instruction: {
+    shape: `{"verb":"revoke_instruction","id":"<consigne>"}`,
+    describe: "retirer une de tes consignes",
+  },
+  set_gate: {
+    shape: `{"verb":"set_gate","state":"open"} ou {"verb":"set_gate","state":"closed"}`,
+    describe: "ouvrir ou fermer la grande porte ; possible seulement si quelqu'un de vivant se tient a un poste d'ou on la manoeuvre",
+  },
+  note: {
+    shape: `{"verb":"note","text":"..."}`,
+    describe: "ecrire une note dans ton journal, pour t'en souvenir plus tard",
+  },
+};
+
+export type VerbCheck = { ok: true; verb: VillageVerb } | { ok: false; reason: string };
+
+export interface DecisionCheck {
+  verbs: VillageVerb[];
+  errors: string[];
+}
+
+export function isVerbName(value: unknown): value is VerbName {
+  return typeof value === "string" && (VERB_NAMES as readonly string[]).includes(value);
+}
+
+export function ownInstructions(view: VillageView): Instruction[] {
+  return view.snapshot.instructions.filter((i) => i.issuedBy === view.self.id);
+}
+
+export function permittedVerbs(view: VillageView): VerbName[] {
+  const commands = view.subordinates.length > 0;
+  const out: VerbName[] = [];
+  if (view.superior || commands) out.push("say_to");
+  if (commands) out.push("assign", "unassign", "set_role", "instruct");
+  if (ownInstructions(view).length > 0) out.push("revoke_instruction");
+  out.push("set_gate", "note");
+  return out;
+}
+
+function ref(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function same(a: string, b: string): boolean {
+  return a.localeCompare(b, "fr", { sensitivity: "base" }) === 0;
+}
+
+export function resolveVillager(view: VillageView, value: unknown): Villager | null {
+  const wanted = ref(value);
+  if (!wanted) return null;
+  const villagers = view.snapshot.villagers;
+  return villagers.find((v) => v.id === wanted) ?? villagers.find((v) => same(v.id, wanted)) ?? villagers.find((v) => same(v.name, wanted)) ?? null;
+}
+
+export function resolveRole(view: VillageView, value: unknown): VillageRole | null {
+  const wanted = ref(value);
+  if (!wanted) return null;
+  const roles = view.snapshot.roles;
+  return roles.find((r) => r.id === wanted) ?? roles.find((r) => same(r.id, wanted)) ?? roles.find((r) => same(r.label, wanted)) ?? null;
+}
+
+export function resolvePlace(view: VillageView, value: unknown): VillagePlace | null {
+  const wanted = ref(value);
+  if (!wanted) return null;
+  const places = view.world.places;
+  return places.find((p) => p.id === wanted) ?? places.find((p) => same(p.id, wanted)) ?? places.find((p) => p.name !== "" && same(p.name, wanted)) ?? null;
+}
+
+function isSubordinate(view: VillageView, villager: Villager): boolean {
+  return view.subordinates.some((s) => s.id === villager.id);
+}
+
+function nameOf(view: VillageView, id: string | null): string {
+  if (!id) return "personne";
+  return view.snapshot.villagers.find((v) => v.id === id)?.name ?? id;
+}
+
+function notUnderOrders(view: VillageView, villager: Villager): string {
+  if (villager.id === view.self.id) return "tu ne peux pas te viser toi-meme";
+  const chief = villager.reportsTo ? `c'est ${nameOf(view, villager.reportsTo)} qui le commande, passe par lui` : "personne ne le commande";
+  return `${villager.name} n'est pas sous tes ordres directs : ${chief}`;
+}
+
+function checkText(verb: VerbName, field: string, value: unknown, max: number): { ok: true; text: string } | { ok: false; reason: string } {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) return { ok: false, reason: `${verb} : ${field} est vide` };
+  if (text.length > max) return { ok: false, reason: `${verb} : ${field} depasse ${max} caracteres` };
+  if (text.includes("_")) return { ok: false, reason: `${verb} : ${field} contient un identifiant technique ; ecris les noms des personnes et des lieux en clair` };
+  return { ok: true, text };
+}
+
+function isHour(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 24;
+}
+
+function findAssignment(view: VillageView, raw: Record<string, unknown>, refs: VerbRefs): Assignment | null {
+  const assignments = view.snapshot.assignments;
+  const wanted = ref(raw.assignment) || ref(raw.id);
+  if (wanted) {
+    const id = refs.assignments.get(wanted) ?? wanted;
+    return assignments.find((a) => a.id === id) ?? null;
+  }
+  const villager = resolveVillager(view, raw.npc);
+  if (!villager) return null;
+  const place = resolvePlace(view, raw.place);
+  const candidates = assignments.filter((a) => a.npc === villager.id);
+  return (
+    candidates.find((a) => (!place || a.place === place.id) && a.from === raw.from) ??
+    (typeof raw.from === "number" ? null : candidates.find((a) => place !== null && a.place === place.id) ?? null)
+  );
+}
+
+export function gateOperators(view: VillageView): Villager[] {
+  const controls = new Set(view.world.places.filter((p) => p.tags.includes(GATE_CONTROL_TAG)).map((p) => p.id));
+  if (controls.size === 0) return [];
+  const out: Villager[] = [];
+  for (const npc of view.world.npcs) {
+    if (!npc.alive || !npc.place || !controls.has(npc.place)) continue;
+    const villager = view.snapshot.villagers.find((v) => v.id === npc.id);
+    if (villager) out.push(villager);
+  }
+  return out;
+}
+
+export function validateVerb(raw: unknown, view: VillageView, allowed: readonly VerbName[], refs: VerbRefs = NO_REFS): VerbCheck {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, reason: "chaque action doit etre un objet JSON" };
+  const r = raw as Record<string, unknown>;
+  if (!isVerbName(r.verb)) return { ok: false, reason: `verbe inconnu : ${String(r.verb)}` };
+  const verb = r.verb;
+  if (!allowed.includes(verb)) return { ok: false, reason: `${verb} : ${view.self.name} ne peut pas faire cela ici` };
+
+  if (verb === "say_to") {
+    const target = resolveVillager(view, r.to);
+    if (!target) return { ok: false, reason: `say_to : "${ref(r.to) || "(vide)"}" n'est pas un membre du village` };
+    if (target.id === view.self.id) return { ok: false, reason: "say_to : tu ne peux pas t'adresser un message a toi-meme" };
+    if (view.superior?.id !== target.id && !isSubordinate(view, target)) {
+      return { ok: false, reason: `say_to : ${target.name} n'est ni ton superieur direct ni sous tes ordres directs ; adresse-toi a ton superieur ou a un de tes subordonnes` };
+    }
+    const text = checkText(verb, "text", r.text, MAX_MESSAGE_CHARS);
+    return text.ok ? { ok: true, verb: { verb, to: target.id, text: text.text } } : text;
+  }
+
+  if (verb === "assign") {
+    const target = resolveVillager(view, r.npc);
+    if (!target) return { ok: false, reason: `assign : "${ref(r.npc) || "(vide)"}" n'est pas un membre du village` };
+    if (!isSubordinate(view, target)) return { ok: false, reason: `assign : ${notUnderOrders(view, target)}` };
+    if (view.world.places.length === 0) return { ok: false, reason: "assign : aucun lieu du village n'est connu pour l'instant" };
+    const place = resolvePlace(view, r.place);
+    if (!place) return { ok: false, reason: `assign : le lieu "${ref(r.place) || "(vide)"}" n'existe pas dans le village` };
+    if (!isHour(r.from) || !isHour(r.to) || r.from >= r.to) {
+      return { ok: false, reason: "assign : les heures doivent etre entieres avec 0 <= from < to <= 24 ; un creneau qui passe minuit se decoupe en deux" };
+    }
+    const label = typeof r.label === "string" && r.label.trim() ? checkText(verb, "label", r.label, MAX_LABEL_CHARS) : { ok: true as const, text: place.name || "travail" };
+    return label.ok ? { ok: true, verb: { verb, npc: target.id, place: place.id, from: r.from, to: r.to, label: label.text } } : label;
+  }
+
+  if (verb === "unassign") {
+    const assignment = findAssignment(view, r, refs);
+    if (!assignment) return { ok: false, reason: "unassign : ce creneau n'existe pas" };
+    const target = view.snapshot.villagers.find((v) => v.id === assignment.npc);
+    if (!target || !isSubordinate(view, target)) {
+      return { ok: false, reason: `unassign : ${target ? notUnderOrders(view, target) : "ce creneau n'appartient a personne que tu commandes"}` };
+    }
+    return { ok: true, verb: { verb, assignment: assignment.id } };
+  }
+
+  if (verb === "set_role") {
+    const target = resolveVillager(view, r.npc);
+    if (!target) return { ok: false, reason: `set_role : "${ref(r.npc) || "(vide)"}" n'est pas un membre du village` };
+    if (!isSubordinate(view, target)) return { ok: false, reason: `set_role : ${notUnderOrders(view, target)}` };
+    const role = resolveRole(view, r.role);
+    if (!role) return { ok: false, reason: `set_role : le metier "${ref(r.role) || "(vide)"}" n'existe pas` };
+    return { ok: true, verb: { verb, npc: target.id, role: role.id } };
+  }
+
+  if (verb === "instruct") {
+    const text = checkText(verb, "text", r.text, MAX_INSTRUCTION_CHARS);
+    if (!text.ok) return text;
+    const target = resolveVillager(view, r.target);
+    if (target) {
+      if (!isSubordinate(view, target)) return { ok: false, reason: `instruct : ${notUnderOrders(view, target)}` };
+      return { ok: true, verb: { verb, targetNpc: target.id, targetRole: null, text: text.text } };
+    }
+    const role = resolveRole(view, r.target);
+    if (!role) return { ok: false, reason: `instruct : "${ref(r.target) || "(vide)"}" n'est ni un membre du village ni un metier` };
+    if (!view.subordinates.some((s) => s.role === role.id)) {
+      return { ok: false, reason: `instruct : aucun de tes subordonnes directs n'exerce ce metier : ${role.label}` };
+    }
+    return { ok: true, verb: { verb, targetNpc: null, targetRole: role.id, text: text.text } };
+  }
+
+  if (verb === "revoke_instruction") {
+    const wanted = ref(r.id) || ref(r.instruction);
+    const id = refs.instructions.get(wanted) ?? wanted;
+    const instruction = view.snapshot.instructions.find((i) => i.id === id);
+    if (!instruction) return { ok: false, reason: "revoke_instruction : cette consigne n'existe pas ou n'est plus en vigueur" };
+    if (instruction.issuedBy !== view.self.id) {
+      return { ok: false, reason: `revoke_instruction : cette consigne vient de ${nameOf(view, instruction.issuedBy)} ; tu ne peux retirer que les tiennes` };
+    }
+    return { ok: true, verb: { verb, id: instruction.id } };
+  }
+
+  if (verb === "set_gate") {
+    if (r.state !== "open" && r.state !== "closed") return { ok: false, reason: `set_gate : state doit valoir "open" ou "closed"` };
+    if (view.world.gate === "none") return { ok: false, reason: "set_gate : il n'y a pas de grande porte ici" };
+    if (gateOperators(view).length === 0) {
+      return { ok: false, reason: "set_gate : personne de vivant ne se tient a un poste d'ou l'on manoeuvre la grande porte ; elle ne peut pas bouger" };
+    }
+    return { ok: true, verb: { verb, state: r.state } };
+  }
+
+  const text = checkText(verb, "text", r.text, MAX_NOTE_CHARS);
+  return text.ok ? { ok: true, verb: { verb: "note", text: text.text } } : text;
+}
+
+export function validateDecision(parsed: unknown, view: VillageView, allowed: readonly VerbName[], refs: VerbRefs = NO_REFS): DecisionCheck {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { verbs: [], errors: ["le JSON doit etre un objet de la forme {\"actions\":[...]}"] };
+  const raw = (parsed as Record<string, unknown>).actions;
+  if (raw === undefined || raw === null) return { verbs: [], errors: [] };
+  if (!Array.isArray(raw)) return { verbs: [], errors: ["actions doit etre une liste"] };
+  if (raw.length > MAX_VERBS_PER_DECISION) return { verbs: [], errors: [`au plus ${MAX_VERBS_PER_DECISION} actions par decision, tu en proposes ${raw.length}`] };
+  const verbs: VillageVerb[] = [];
+  const errors: string[] = [];
+  for (const entry of raw) {
+    const check = validateVerb(entry, view, allowed, refs);
+    if (check.ok) verbs.push(check.verb);
+    else errors.push(check.reason);
+  }
+  return { verbs, errors };
+}

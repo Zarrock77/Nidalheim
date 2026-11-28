@@ -1,0 +1,285 @@
+import OpenAI from "openai";
+import { resolveChatModels } from "./chatModels.js";
+import { de, formatHour, placeName, villageSituationLines, villageStableLines } from "./villagePrompt.js";
+import type { VillageView } from "./villageTypes.js";
+import {
+  MAX_VERBS_PER_DECISION,
+  VERB_CATALOG,
+  gateOperators,
+  ownInstructions,
+  permittedVerbs,
+  validateDecision,
+  type DecisionCheck,
+  type VerbName,
+  type VerbRefs,
+  type VillageVerb,
+} from "./villageVerbs.js";
+
+export type DecisionKind = "turn" | "day" | "night_report" | "night_decision";
+
+export interface DecisionRequest {
+  kind: DecisionKind;
+  view: VillageView;
+  userText?: string;
+  npcReply?: string;
+}
+
+export interface DecisionProvider {
+  client: { chat: { completions: { create: (args: any) => Promise<any> } } };
+  model: string;
+  label: string;
+}
+
+export interface DecisionDeps {
+  providers?: DecisionProvider[];
+  spend?: () => boolean;
+}
+
+export interface DecisionResult {
+  verbs: VillageVerb[];
+  errors: string[];
+  calls: number;
+}
+
+export interface DecisionMessages {
+  system: string;
+  user: string;
+  refs: VerbRefs;
+  allowed: VerbName[];
+}
+
+const MAX_ATTEMPTS = 3;
+const JSON_ONLY = "Tu generes UNIQUEMENT du JSON strict conforme au schema demande. Aucun texte hors JSON.";
+const GATE_FR: Record<string, string> = { open: "ouverte", closed: "fermee", opening: "en train de s'ouvrir", closing: "en train de se fermer" };
+
+let cachedProviders: { key: string; providers: DecisionProvider[] } | null = null;
+
+export function defaultProviders(): DecisionProvider[] {
+  const models = resolveChatModels(null);
+  const openaiKey = process.env.OPENAI_API_KEY || "";
+  const groqKey = process.env.LLM_API_KEY || process.env.GROQ_API_KEY || "";
+  const groqBase = process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1";
+  const openaiModel = process.env.VILLAGE_LLM_MODEL || models.openaiModel;
+  const key = [openaiKey, groqKey, groqBase, openaiModel, models.groqModel].join("|");
+  if (cachedProviders && cachedProviders.key === key) return cachedProviders.providers;
+  const providers: DecisionProvider[] = [];
+  if (openaiKey) providers.push({ client: new OpenAI({ apiKey: openaiKey }), model: openaiModel, label: "openai" });
+  if (groqKey) providers.push({ client: new OpenAI({ apiKey: groqKey, baseURL: groqBase }), model: models.groqModel, label: "groq" });
+  cachedProviders = { key, providers };
+  return providers;
+}
+
+export function allowedVerbsFor(kind: DecisionKind, view: VillageView): VerbName[] {
+  const permitted = permittedVerbs(view);
+  if (kind === "night_report") return permitted.filter((v) => v === "say_to" || v === "note");
+  return permitted;
+}
+
+function roleLabel(view: VillageView, roleId: string): string {
+  return view.snapshot.roles.find((r) => r.id === roleId)?.label ?? roleId;
+}
+
+export function buildReferences(view: VillageView, allowed: readonly VerbName[]): { lines: string[]; refs: VerbRefs } {
+  const refs: VerbRefs = { assignments: new Map(), instructions: new Map() };
+  const commands = view.subordinates.length > 0;
+  const lines = ["REFERENCES (identifiants a recopier tels quels dans le JSON, jamais dans un texte) :", "Personnes :"];
+  for (const v of view.snapshot.villagers) {
+    if (v.id === view.self.id) continue;
+    const link = view.superior?.id === v.id ? "ton superieur direct" : view.subordinates.some((s) => s.id === v.id) ? "sous tes ordres directs" : "hors de ton autorite";
+    lines.push(`- ${v.id} : ${v.name}, ${roleLabel(view, v.role)} (${link})`);
+  }
+  if (commands) {
+    lines.push(`Metiers : ${view.snapshot.roles.map((r) => `${r.id} (${r.label})`).join(", ")}`);
+    lines.push("Lieux :");
+    if (view.world.places.length) for (const p of view.world.places) lines.push(`- ${p.id} : ${p.name || p.id}`);
+    else lines.push("- (aucun lieu connu pour l'instant)");
+    const subordinateIds = new Set(view.subordinates.map((s) => s.id));
+    const slots = view.snapshot.assignments.filter((a) => subordinateIds.has(a.npc));
+    lines.push("Creneaux de tes subordonnes directs :");
+    if (slots.length === 0) lines.push("- (aucun)");
+    slots.forEach((a, index) => {
+      const alias = `a${index + 1}`;
+      refs.assignments.set(alias, a.id);
+      const who = view.snapshot.villagers.find((v) => v.id === a.npc)?.name ?? a.npc;
+      lines.push(`- ${alias} : ${who} (${a.npc}), de ${a.from} h a ${a.to} h, ${a.label || "travail"}, lieu ${a.place}`);
+    });
+  }
+  if (allowed.includes("revoke_instruction")) {
+    lines.push("Tes consignes en vigueur :");
+    ownInstructions(view).forEach((i, index) => {
+      const alias = `c${index + 1}`;
+      refs.instructions.set(alias, i.id);
+      lines.push(`- ${alias} : pour ${i.targetNpc ?? i.targetRole ?? "?"} : « ${i.text} »`);
+    });
+  }
+  return { lines, refs };
+}
+
+function verbLines(allowed: readonly VerbName[]): string[] {
+  return allowed.map((v) => `- ${VERB_CATALOG[v].shape} : ${VERB_CATALOG[v].describe}`);
+}
+
+function formatLines(view: VillageView): string[] {
+  return [
+    `Reponds avec ce JSON strict : {"actions":[ ... ]}. Reponds {"actions":[]} si aucune action. Au plus ${MAX_VERBS_PER_DECISION} actions.`,
+    `Dans les champs text et label, ecris en francais, comme ${view.self.name} le dirait, en nommant les personnes et les lieux en clair : jamais d'identifiant technique ni d'underscore.`,
+  ];
+}
+
+function situationLine(view: VillageView): string {
+  const parts = [`jour ${view.snapshot.state.day}`];
+  if (view.world.hour !== null) parts.push(`il est environ ${formatHour(view.world.hour)}`);
+  if (view.world.isNight !== null) parts.push(view.world.isNight ? "il fait nuit" : "il fait jour");
+  if (view.world.gate && GATE_FR[view.world.gate]) parts.push(`la grande porte est ${GATE_FR[view.world.gate]}`);
+  return `SITUATION : ${parts.join(" ; ")}.`;
+}
+
+function turnPrompt(req: DecisionRequest, allowed: readonly VerbName[], references: string[]): string {
+  const { view } = req;
+  const name = view.self.name;
+  const me = view.world.npcs.find((n) => n.id === view.self.id);
+  const here = placeName(view, me?.place ?? null);
+  const operators = gateOperators(view);
+  const lines = [
+    `Tu observes le village de ${view.snapshot.village.name}. Voici la fin d'un echange entre le voyageur et ${name}, ${view.role.label}.`,
+    "",
+    situationLine(view),
+  ];
+  if (here) lines.push(`${name} se trouve ici : ${here.replace(/^chez toi$/, "chez lui")}.`);
+  if (allowed.includes("set_gate")) {
+    lines.push(`A un poste d'ou l'on manoeuvre la grande porte en ce moment : ${operators.length ? operators.map((o) => o.name).join(", ") : "personne"}.`);
+  }
+  lines.push(
+    "",
+    `Dans les listes ci-dessous, « tu », « ton » et « tes » designent ${name}.`,
+    ...references,
+    "",
+    `ACTIONS POSSIBLES POUR ${name.toUpperCase()} :`,
+    ...verbLines(allowed),
+    "",
+    `Dernier message du voyageur : « ${req.userText ?? ""} »`,
+    `Reponse ${de(name)} : « ${req.npcReply ?? ""} »`,
+    "",
+    `Extrais UNIQUEMENT les actions EFFECTIVEMENT decidees ou accomplies par ${name} dans cette reponse. Ignore ce qu'il refuse, envisage, conditionne ou promet pour plus tard, et ce qu'il se contente de decrire ou de rappeler. Un ordre deja en vigueur qu'il ne fait que repeter n'est pas une nouvelle action.`,
+    "N'utilise note que si le personnage vient d'apprendre quelque chose qu'il voudra se rappeler plus tard (un nom, une promesse, un fait marquant).",
+    ...formatLines(view),
+  );
+  return lines.join("\n");
+}
+
+function momentInstruction(req: DecisionRequest): string[] {
+  const { view, kind } = req;
+  const day = view.snapshot.state.day;
+  if (kind === "day") {
+    return [
+      `C'est l'aube du jour ${day}. Personne ne te parle : tu fais le point seul avant que la journee commence.`,
+      "Relis ce que tu sais (consignes, messages, comptes rendus, faits mesures, plannings, ton journal) et decide de ce que tu fais maintenant. C'est toi qui juges : tu peux aussi ne rien changer.",
+    ];
+  }
+  if (kind === "night_report") {
+    return [
+      `La nuit tombe sur le jour ${day}. C'est l'heure de rendre compte a ${view.superior?.name ?? "ton superieur"}.`,
+      "Redige ton compte rendu de la journee avec say_to : ce que tu as fait, ce que tu as constate, ce dont tu as besoin. Appuie-toi uniquement sur ce que tu sais (ton planning, les faits mesures, les messages recus, ton journal) ; n'invente rien.",
+    ];
+  }
+  return [
+    `La nuit tombe sur le jour ${day}. Tu viens de recevoir des comptes rendus ou des messages, personne ne te parle.`,
+    "Lis-les, puis decide de ce que tu fais. C'est toi qui juges : tu peux aussi ne rien changer.",
+  ];
+}
+
+export function buildDecisionMessages(req: DecisionRequest): DecisionMessages {
+  const { view } = req;
+  const allowed = allowedVerbsFor(req.kind, view);
+  const { lines: references, refs } = buildReferences(view, allowed);
+  if (req.kind === "turn") {
+    return { system: JSON_ONLY, user: turnPrompt(req, allowed, references), refs, allowed };
+  }
+  const system = [
+    ...villageStableLines(view),
+    "",
+    ...villageSituationLines(view),
+    "",
+    "Tu prends tes decisions toi-meme, selon ton caractere et ce que tu sais. " + JSON_ONLY,
+  ].join("\n");
+  const user = [
+    ...momentInstruction(req),
+    "",
+    ...references,
+    "",
+    "CE QUE TU PEUX FAIRE :",
+    ...verbLines(allowed),
+    "",
+    ...formatLines(view),
+  ].join("\n");
+  return { system, user, refs, allowed };
+}
+
+async function callProviders(
+  providers: DecisionProvider[],
+  convo: Array<{ role: "system" | "user" | "assistant"; content: string }>,
+  spend: () => boolean,
+): Promise<{ text: string; label: string } | null> {
+  for (const p of providers) {
+    if (!spend()) return null;
+    try {
+      const res = await p.client.chat.completions.create({
+        model: p.model,
+        messages: convo,
+        response_format: { type: "json_object" },
+        temperature: 0,
+        seed: 7,
+      });
+      return { text: res.choices?.[0]?.message?.content ?? "", label: p.label };
+    } catch (err) {
+      console.error(`[village-decision] appel LLM echoue (${p.label}):`, (err as Error)?.message ?? err);
+    }
+  }
+  return null;
+}
+
+export async function runDecision(req: DecisionRequest, deps: DecisionDeps = {}): Promise<DecisionResult> {
+  const { system, user, refs, allowed } = buildDecisionMessages(req);
+  const providers = deps.providers ?? defaultProviders();
+  let calls = 0;
+  if (allowed.length === 0 || providers.length === 0) return { verbs: [], errors: [], calls };
+  const budget = deps.spend ?? (() => true);
+  const spend = (): boolean => {
+    if (!budget()) return false;
+    calls++;
+    return true;
+  };
+  const convo: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+    { role: "system", content: system },
+    { role: "user", content: user },
+  ];
+  let last: DecisionCheck = { verbs: [], errors: [] };
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const answer = await callProviders(providers, convo, spend);
+    if (!answer) break;
+    let check: DecisionCheck;
+    try {
+      check = validateDecision(JSON.parse(answer.text), req.view, allowed, refs);
+    } catch {
+      check = { verbs: [], errors: ["JSON illisible (syntaxe invalide)"] };
+    }
+    last = check;
+    if (check.errors.length === 0) {
+      if (check.verbs.length) {
+        console.log(`[village-decision] ${req.view.self.id} ${req.kind} (${answer.label}, essai ${attempt}) : ${check.verbs.map((v) => v.verb).join(", ")}`);
+      }
+      return { verbs: check.verbs, errors: [], calls };
+    }
+    console.warn(`[village-decision] ${req.view.self.id} ${req.kind} essai ${attempt} (${answer.label}) refuse : ${check.errors.join(" | ")}`);
+    convo.push({ role: "assistant", content: answer.text });
+    convo.push({
+      role: "user",
+      content: [
+        "Certaines actions ont ete REFUSEES par le village :",
+        ...check.errors.map((e) => `- ${e}`),
+        "Renvoie le JSON COMPLET corrige (meme forme) : garde les actions valables, corrige celles qui peuvent l'etre et retire ce qui est impossible.",
+      ].join("\n"),
+    });
+  }
+  return { verbs: last.verbs, errors: last.errors, calls };
+}

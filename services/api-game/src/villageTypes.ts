@@ -1,0 +1,372 @@
+export const DEFAULT_VILLAGE_ID = "nidalheim";
+
+export interface VillageInfo {
+  id: string;
+  name: string;
+  lore: string;
+}
+
+export interface VillageRole {
+  id: string;
+  villageId: string;
+  label: string;
+  description: string;
+  givesMissions: boolean;
+  reportsDaily: boolean;
+}
+
+export interface Villager {
+  id: string;
+  villageId: string;
+  name: string;
+  role: string;
+  reportsTo: string | null;
+  persona: string;
+  home: string | null;
+}
+
+export interface VillageDirectory {
+  village: VillageInfo;
+  roles: VillageRole[];
+  villagers: Villager[];
+}
+
+export interface VillagePlace {
+  id: string;
+  name: string;
+  kind: string;
+  zone: string;
+  tags: string[];
+}
+
+export const GATE_STATES = ["open", "closed", "opening", "closing", "none"] as const;
+export type GateState = (typeof GATE_STATES)[number];
+export type GateDecision = "open" | "closed";
+
+export const NPC_ACTIVITIES = ["work", "sleep", "moving", "talking", "combat", "idle"] as const;
+export type NpcActivity = (typeof NPC_ACTIVITIES)[number];
+
+export const GATE_CONTROL_TAG = "gate_control";
+
+export interface WorldNpc {
+  id: string;
+  place: string | null;
+  zone: string | null;
+  activity: NpcActivity;
+  alive: boolean;
+}
+
+export interface WorldPlayer {
+  place: string | null;
+  zone: string | null;
+}
+
+export interface Perception {
+  npc: string;
+  sees: Array<{ who: string; distance: number | null }>;
+  nearby: Array<{ place: string; distance: number | null }>;
+  reachable: string[];
+  blocked: Array<{ place: string; reason: string }>;
+}
+
+export interface WorldSync {
+  hour: number | null;
+  isNight: boolean | null;
+  gate: GateState | null;
+  places: VillagePlace[] | null;
+  npcs: WorldNpc[] | null;
+  player: WorldPlayer | null;
+  perception: Perception | null;
+}
+
+export type AssignmentSource = "seed" | "llm";
+
+export interface Assignment {
+  id: string;
+  npc: string;
+  place: string;
+  from: number;
+  to: number;
+  label: string;
+  issuedBy: string | null;
+  source: AssignmentSource;
+}
+
+export interface Instruction {
+  id: string;
+  issuedBy: string;
+  targetNpc: string | null;
+  targetRole: string | null;
+  text: string;
+  source: AssignmentSource;
+  createdAt: Date;
+}
+
+export interface VillageMessage {
+  id: string;
+  from: string;
+  to: string;
+  text: string;
+  day: number;
+  createdAt: Date;
+  handledAt: Date | null;
+}
+
+export interface VillageFact {
+  id: string;
+  npc: string;
+  kind: string;
+  payload: Record<string, unknown>;
+  day: number;
+  createdAt: Date;
+}
+
+export interface JournalNote {
+  npc: string;
+  day: number;
+  text: string;
+  createdAt: Date;
+}
+
+export interface VillageStateRow {
+  day: number;
+  gate: GateDecision | null;
+  revision: number;
+}
+
+export const VILLAGE_EVENT_KINDS = ["day_started", "night_started", "villager_attacked", "npc_killed"] as const;
+export type VillageEventKind = (typeof VILLAGE_EVENT_KINDS)[number];
+
+export interface VillageEvent {
+  kind: VillageEventKind;
+  npc: string | null;
+  params: Record<string, unknown>;
+}
+
+export interface VillageStatePayload {
+  type: "village_state";
+  revision: number;
+  day: number;
+  village: { id: string; name: string };
+  npcs: Array<{
+    id: string;
+    displayName: string;
+    role: string;
+    roleLabel: string;
+    reportsTo: string | null;
+    home: string | null;
+  }>;
+  assignments: Array<{ id: string; npc: string; place: string; from: number; to: number; label: string }>;
+  gate: GateDecision | null;
+}
+
+export interface VillageSnapshot {
+  village: VillageInfo;
+  roles: VillageRole[];
+  villagers: Villager[];
+  state: VillageStateRow;
+  assignments: Assignment[];
+  instructions: Instruction[];
+  messages: VillageMessage[];
+  facts: VillageFact[];
+}
+
+export interface WorldView {
+  hour: number | null;
+  isNight: boolean | null;
+  gate: GateState | null;
+  places: VillagePlace[];
+  npcs: WorldNpc[];
+  player: WorldPlayer | null;
+  perception: Perception | null;
+}
+
+export interface VillageView {
+  snapshot: VillageSnapshot;
+  self: Villager;
+  role: VillageRole;
+  superior: Villager | null;
+  subordinates: Villager[];
+  others: Villager[];
+  world: WorldView;
+  journal: JournalNote[];
+}
+
+export interface VillageMembership {
+  villageId: string;
+  npcId: string;
+  role: string;
+  givesMissions: boolean;
+  missionKey: string;
+}
+
+type Dict = Record<string, unknown>;
+
+export function lowerKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(lowerKeys);
+  if (value && typeof value === "object") {
+    const out: Dict = {};
+    for (const [k, v] of Object.entries(value as Dict)) out[k.toLowerCase()] = lowerKeys(v);
+    return out;
+  }
+  return value;
+}
+
+function asDict(value: unknown): Dict | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Dict) : null;
+}
+
+function asId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function asDistance(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function isOneOf<T extends string>(list: readonly T[], value: unknown): value is T {
+  return typeof value === "string" && (list as readonly string[]).includes(value);
+}
+
+function parsePlaces(raw: unknown): VillagePlace[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: VillagePlace[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    const p = asDict(entry);
+    const id = asId(p?.id);
+    if (!p || !id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name: asId(p.name) ?? "",
+      kind: asId(p.kind) ?? "post",
+      zone: asId(p.zone) ?? "",
+      tags: Array.isArray(p.tags) ? p.tags.filter((t): t is string => typeof t === "string" && t.trim() !== "").map((t) => t.trim()) : [],
+    });
+  }
+  return out;
+}
+
+function parseNpcs(raw: unknown): WorldNpc[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: WorldNpc[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    const n = asDict(entry);
+    const id = asId(n?.id);
+    if (!n || !id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      place: asId(n.place),
+      zone: asId(n.zone),
+      activity: isOneOf(NPC_ACTIVITIES, n.activity) ? n.activity : "idle",
+      alive: n.alive !== false,
+    });
+  }
+  return out;
+}
+
+function parsePerception(raw: unknown, fallbackNpc: string | null): Perception | null {
+  const p = asDict(raw);
+  if (!p) return null;
+  const npc = asId(p.npc) ?? fallbackNpc;
+  if (!npc) return null;
+  const sees: Perception["sees"] = [];
+  for (const entry of Array.isArray(p.sees) ? p.sees : []) {
+    const who = asId(asDict(entry)?.who);
+    if (who) sees.push({ who, distance: asDistance(asDict(entry)?.distance) });
+  }
+  const nearby: Perception["nearby"] = [];
+  for (const entry of Array.isArray(p.nearby) ? p.nearby : []) {
+    const place = asId(asDict(entry)?.place);
+    if (place) nearby.push({ place, distance: asDistance(asDict(entry)?.distance) });
+  }
+  const reachable = (Array.isArray(p.reachable) ? p.reachable : []).map(asId).filter((x): x is string => x !== null);
+  const blocked: Perception["blocked"] = [];
+  for (const entry of Array.isArray(p.blocked) ? p.blocked : []) {
+    const place = asId(asDict(entry)?.place);
+    if (place) blocked.push({ place, reason: asId(asDict(entry)?.reason) ?? "no_path" });
+  }
+  return { npc, sees, nearby, reachable, blocked };
+}
+
+export function parseWorldSync(raw: unknown, addressedNpc: string | null = null): WorldSync | null {
+  const r = asDict(lowerKeys(raw));
+  if (!r || r.type !== "world_sync") return null;
+  const hour = typeof r.hour === "number" && Number.isFinite(r.hour) && r.hour >= 0 && r.hour <= 24 ? r.hour % 24 : null;
+  const player = asDict(r.player);
+  return {
+    hour,
+    isNight: typeof r.isnight === "boolean" ? r.isnight : null,
+    gate: isOneOf(GATE_STATES, r.gate) ? r.gate : null,
+    places: parsePlaces(r.places),
+    npcs: parseNpcs(r.npcs),
+    player: player ? { place: asId(player.place), zone: asId(player.zone) } : null,
+    perception: parsePerception(r.perception, addressedNpc),
+  };
+}
+
+function plainParams(raw: unknown): Record<string, unknown> {
+  const dict = asDict(raw);
+  if (!dict) return {};
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(dict)) {
+    if (typeof v === "string" || typeof v === "boolean") out[k] = v;
+    else if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
+  }
+  return out;
+}
+
+export function parseVillageEvent(raw: unknown): VillageEvent | null {
+  const r = asDict(lowerKeys(raw));
+  if (!r || r.type !== "village_event") return null;
+  if (!isOneOf(VILLAGE_EVENT_KINDS, r.kind)) return null;
+  return { kind: r.kind, npc: asId(r.npc), params: plainParams(r.params) };
+}
+
+export function statePayload(snapshot: Pick<VillageSnapshot, "village" | "roles" | "villagers" | "state" | "assignments">): VillageStatePayload {
+  return {
+    type: "village_state",
+    revision: snapshot.state.revision,
+    day: snapshot.state.day,
+    village: { id: snapshot.village.id, name: snapshot.village.name },
+    npcs: snapshot.villagers.map((v) => ({
+      id: v.id,
+      displayName: v.name,
+      role: v.role,
+      roleLabel: snapshot.roles.find((r) => r.id === v.role)?.label ?? v.role,
+      reportsTo: v.reportsTo,
+      home: v.home,
+    })),
+    assignments: snapshot.assignments.map((a) => ({ id: a.id, npc: a.npc, place: a.place, from: a.from, to: a.to, label: a.label })),
+    gate: snapshot.state.gate,
+  };
+}
+
+export function viewFrom(snapshot: VillageSnapshot, npcId: string, world: WorldView, journal: JournalNote[]): VillageView | null {
+  const self = snapshot.villagers.find((v) => v.id === npcId);
+  const role = snapshot.roles.find((r) => r.id === self?.role);
+  if (!self || !role) return null;
+  const superior = self.reportsTo ? snapshot.villagers.find((v) => v.id === self.reportsTo) ?? null : null;
+  const subordinates = snapshot.villagers.filter((v) => v.reportsTo === self.id);
+  const others = snapshot.villagers.filter((v) => v.id !== self.id && v.id !== superior?.id && v.reportsTo !== self.id);
+  return { snapshot, self, role, superior, subordinates, others, world, journal };
+}
+
+export function depthOf(villagers: Villager[], villager: Villager): number {
+  const seen = new Set([villager.id]);
+  let current = villager;
+  let depth = 0;
+  while (current.reportsTo) {
+    const next = villagers.find((v) => v.id === current.reportsTo);
+    if (!next || seen.has(next.id)) break;
+    seen.add(next.id);
+    current = next;
+    depth++;
+  }
+  return depth;
+}

@@ -15,6 +15,8 @@ import { buildSystemPrompt } from "./systemPrompt.js";
 import { ConversationStore } from "./conversationStore.js";
 import { applyDeterministicMissionActions } from "./missionTool.js";
 import { acquireMissionState, releaseMissionState, type MissionState } from "./missionState.js";
+import { afterVillageTurn, loadVillageView } from "./villageService.js";
+import type { VillageMembership } from "./villageTypes.js";
 import type { AuthenticatedUser, ChatMessage, Npc } from "./types.js";
 
 export interface VoicePipelineConfig {
@@ -35,6 +37,8 @@ export interface VoicePipelineConfig {
   llmModel?: string;
   openaiModel?: string;
   llmBaseUrl?: string;
+
+  villageMember?: VillageMembership | null;
 }
 
 // Textes conserves a l'identique de l'ancien audioPipeline.ts : le plugin nidalheim-voice-turn-pipeline
@@ -85,6 +89,7 @@ export class VoicePipeline {
   private readonly config: VoicePipelineConfig;
   private readonly session: VoiceTurnSession;
   private readonly missionState: MissionState;
+  private readonly missionKey: string;
   private _debugStream: fs.WriteStream | null = null;
   private _debugStreamPath: string | null = null;
   private _tCommit = 0;
@@ -98,7 +103,9 @@ export class VoicePipeline {
     this.npc = npc;
     this.config = config;
     // Etat des missions partage avec le canal texte du meme joueur (cf. missionState.ts).
-    this.missionState = acquireMissionState(user.id, npc.id);
+    const member = config.villageMember ?? null;
+    this.missionKey = member?.missionKey ?? npc.id;
+    this.missionState = acquireMissionState(user.id, this.missionKey);
 
     const engine = new ChatEngine({
       groqApiKey: config.llmApiKey,
@@ -130,18 +137,21 @@ export class VoicePipeline {
         };
         // Recharge l'historique partage a CHAQUE tour serialise (sync live vocal<->texte).
         let history: ChatMessage[] = [];
+        const villagePromise = loadVillageView(user.id, member);
         try {
           history = await conversationStore.loadRecent(user.id, npc.id);
         } catch (err) {
           console.error(`[voice ${user.username}/${npc.id}] history load failed:`, (err as Error)?.message ?? err);
         }
-        const actions = applyDeterministicMissionActions(this.missionState);
+        const village = await villagePromise;
+        const givesMissions = village ? village.role.givesMissions : member ? member.givesMissions : true;
+        const actions = givesMissions ? applyDeterministicMissionActions(this.missionState) : { events: [], notes: [] };
         for (const ev of actions.events) {
           send({ ...ev });
           console.log(`[voice ${user.username}/${npc.id}] ${ev.type} ${ev.missionId ?? "-"} (auto)`);
         }
         const messages = [
-          { role: "system" as const, content: buildSystemPrompt(npc, this.missionState.all(), this.missionState.getInventory(), this.missionState.getPlayer()) },
+          { role: "system" as const, content: buildSystemPrompt(npc, givesMissions ? this.missionState.all() : [], this.missionState.getInventory(), this.missionState.getPlayer(), village) },
           ...history,
           { role: "user" as const, content: userText },
           ...actions.notes.map((n) => ({ role: "system" as const, content: n })),
@@ -152,6 +162,7 @@ export class VoicePipeline {
       },
       onTurnComplete: async (userText, full) => {
         await conversationStore.appendTurn(user.id, npc.id, userText, full, "audio");
+        afterVillageTurn(user.id, member, userText, full);
       },
     });
   }
@@ -200,7 +211,7 @@ export class VoicePipeline {
 
   shutdown(): void {
     this.session.shutdown();
-    releaseMissionState(this.user.id, this.npc.id);
+    releaseMissionState(this.user.id, this.missionKey);
     if (this._debugStream) {
       this._debugStream.end();
       console.log(`[voice ${this.user?.username ?? "?"}] [debug] closed PCM dump ${this._debugStreamPath}`);

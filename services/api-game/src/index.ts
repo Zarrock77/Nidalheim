@@ -18,6 +18,17 @@ import { generateDungeonExtension, type CatalogItem } from "./dungeonExpansion.j
 import { QuestGenerator } from "./questGenerator.js";
 import { registerQuestRoutes } from "./questRoutes.js";
 import { QuestStore } from "./questStore.js";
+import {
+  afterVillageTurn,
+  handleVillageEvent,
+  handleWorldSync,
+  loadVillageView,
+  onTextClosed,
+  onTextConnected,
+  resetVillage,
+  resolveMembership,
+} from "./villageService.js";
+import { DEFAULT_VILLAGE_ID, type VillageMembership } from "./villageTypes.js";
 import type { AuthenticatedUser, ChatMessage, Npc } from "./types.js";
 
 config({ path: "../../infra/.env" });
@@ -62,6 +73,7 @@ async function handleTextConnection(
   websocket: WebSocket,
   user: AuthenticatedUser,
   npc: Npc,
+  member: VillageMembership | null,
 ): Promise<void> {
   console.log(`Client connected to text endpoint (user: ${user.username}, npc: ${npc.id})`);
   startHeartbeat(websocket);
@@ -69,35 +81,40 @@ async function handleTextConnection(
   const store = new ConversationStore({ maxHistory: 20 });
   const chatEngine = makeChatEngine(npc);
   // Etat des missions partage avec le canal vocal du meme joueur (cf. missionState.ts).
-  const missionState = acquireMissionState(user.id, npc.id);
+  const missionKey = member?.missionKey ?? npc.id;
+  const villageId = member?.villageId ?? DEFAULT_VILLAGE_ID;
+  const missionState = acquireMissionState(user.id, missionKey);
 
   websocket.on("message", async (message) => {
     const userText = message.toString().trim();
     if (!userText) return;
 
     // Messages de controle JSON du client (ex: mission_sync, clear_history) — ne passent jamais par le LLM.
-    if (userText.startsWith("{") && handleTextControlMessage(websocket, user, npc, missionState, store, userText)) {
+    if (userText.startsWith("{") && handleTextControlMessage(websocket, user, npc, missionState, store, userText, villageId)) {
       return;
     }
     console.log(`[text ${user.username}/${npc.id}] user: ${userText}`);
 
     // Recharge l'historique partage a CHAQUE tour -> sync live vocal<->texte.
     let history: ChatMessage[] = [];
+    const villagePromise = loadVillageView(user.id, member);
     try {
       history = await store.loadRecent(user.id, npc.id);
     } catch (err) {
       console.error(`[text ${user.username}/${npc.id}] history load failed:`, (err as Error)?.message ?? err);
     }
+    const village = await villagePromise;
+    const givesMissions = village ? village.role.givesMissions : member ? member.givesMissions : true;
 
     // Regles DETERMINISTES : le CODE confie/valide les epreuves (garanties demo), le LLM annonce.
-    const actions = applyDeterministicMissionActions(missionState);
+    const actions = givesMissions ? applyDeterministicMissionActions(missionState) : { events: [], notes: [] };
     for (const ev of actions.events) {
       if (websocket.readyState === WebSocket.OPEN) { websocket.send(JSON.stringify(ev)); }
       console.log(`[text ${user.username}/${npc.id}] ${ev.type} ${ev.missionId ?? "-"} (auto)`);
     }
 
     const messages = [
-      { role: "system" as const, content: buildSystemPrompt(npc, missionState.all(), missionState.getInventory(), missionState.getPlayer()) },
+      { role: "system" as const, content: buildSystemPrompt(npc, givesMissions ? missionState.all() : [], missionState.getInventory(), missionState.getPlayer(), village) },
       ...history,
       { role: "user" as const, content: userText },
       ...actions.notes.map((n) => ({ role: "system" as const, content: n })),
@@ -118,16 +135,21 @@ async function handleTextConnection(
     store
       .appendTurn(user.id, npc.id, userText, reply, "text")
       .catch((err) => console.error(`[text ${user.username}/${npc.id}] save failed:`, (err as Error)?.message ?? err));
+
+    afterVillageTurn(user.id, member, userText, reply);
   });
 
   websocket.on("close", () => {
-    releaseMissionState(user.id, npc.id);
+    releaseMissionState(user.id, missionKey);
+    onTextClosed(user.id, websocket);
     console.log(`Client disconnected from text endpoint (user: ${user.username}, npc: ${npc.id})`);
   });
 
   websocket.on("error", (error) => {
     console.log(`Text WebSocket error: ${error}`);
   });
+
+  void onTextConnected(user.id, websocket, villageId);
 }
 
 /**
@@ -143,6 +165,7 @@ function handleTextControlMessage(
   missionState: MissionState,
   store: ConversationStore,
   raw: string,
+  villageId: string,
 ): boolean {
   let ctrl: { type?: unknown; missions?: unknown };
   try {
@@ -156,6 +179,18 @@ function handleTextControlMessage(
     const missions = parseMissionSync(ctrl as { missions?: unknown });
     missionState.replaceAll(missions);
     console.log(`[text ${user.username}/${npc.id}] mission_sync -> ${missions.length} mission(s)`);
+    return true;
+  }
+
+  if (ctrl.type === "world_sync") {
+    handleWorldSync(user.id, npc.id, ctrl);
+    return true;
+  }
+
+  if (ctrl.type === "village_event") {
+    if (!handleVillageEvent(user.id, ctrl, villageId)) {
+      console.warn(`[text ${user.username}/${npc.id}] village_event ignore (forme inconnue)`);
+    }
     return true;
   }
 
@@ -232,6 +267,7 @@ function handleTextControlMessage(
       .clearHistory(user.id)
       .then(() => console.log(`[text ${user.username}/${npc.id}] clear_history -> historique efface`))
       .catch((err) => console.error(`[text ${user.username}/${npc.id}] clear_history failed:`, (err as Error)?.message ?? err));
+    resetVillage(user.id, villageId);
     return true;
   }
 
@@ -240,7 +276,7 @@ function handleTextControlMessage(
   return true;
 }
 
-function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc: Npc): void {
+function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc: Npc, member: VillageMembership | null): void {
   console.log(`Client connected to audio endpoint (user: ${user.username}, npc: ${npc.id})`);
   startHeartbeat(clientWs);
 
@@ -261,6 +297,8 @@ function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc
     llmModel: resolveChatModels(npc).groqModel,
     openaiModel: resolveChatModels(npc).openaiModel,
     llmBaseUrl: process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1",
+
+    villageMember: member,
   });
 
   pipeline.start().catch((err) => {
@@ -382,13 +420,15 @@ function main(): void {
 
     console.log(`[auth ${clientIp}] OK ${path} user=${user.username} npc=${npc.id} token=${tokenPreview}`);
 
+    const member = path === "/text" || path === "/audio" ? await resolveMembership(user.id, npc.id) : null;
+
     if (path === "/text") {
       wss.handleUpgrade(request, socket, head, (ws) => {
-        void handleTextConnection(ws, user, npc);
+        void handleTextConnection(ws, user, npc, member);
       });
     } else if (path === "/audio") {
       wss.handleUpgrade(request, socket, head, (ws) => {
-        handleAudioConnection(ws, user, npc);
+        handleAudioConnection(ws, user, npc, member);
       });
     } else {
       console.log(`[auth ${clientIp}] REJECTED ${path}: unknown endpoint (user=${user.username})`);

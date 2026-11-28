@@ -1,0 +1,218 @@
+import { jest } from "@jest/globals";
+import { allowedVerbsFor, buildDecisionMessages, buildReferences, defaultProviders, runDecision, type DecisionProvider } from "../src/villageDecision.js";
+import { permittedVerbs } from "../src/villageVerbs.js";
+import { makeSnapshot, makeView, makeWorld, worldNpc } from "./villageFixtures.js";
+
+function provider(replies: Array<string | Error>, label = "fake"): { provider: DecisionProvider; calls: Array<Record<string, any>> } {
+  const calls: Array<Record<string, any>> = [];
+  const p: DecisionProvider = {
+    label,
+    model: `${label}-model`,
+    client: {
+      chat: {
+        completions: {
+          create: async (args) => {
+            calls.push(JSON.parse(JSON.stringify(args)));
+            const next = replies.shift() ?? `{"actions":[]}`;
+            if (next instanceof Error) throw next;
+            return { choices: [{ message: { content: next } }] };
+          },
+        },
+      },
+    },
+  };
+  return { provider: p, calls };
+}
+
+const actions = (...list: Array<Record<string, unknown>>) => JSON.stringify({ actions: list });
+
+let warn: ReturnType<typeof jest.spyOn>;
+let error: ReturnType<typeof jest.spyOn>;
+let log: ReturnType<typeof jest.spyOn>;
+beforeEach(() => {
+  warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  error = jest.spyOn(console, "error").mockImplementation(() => {});
+  log = jest.spyOn(console, "log").mockImplementation(() => {});
+});
+afterEach(() => {
+  warn.mockRestore();
+  error.mockRestore();
+  log.mockRestore();
+});
+
+describe("runDecision", () => {
+  test("extracts what the character just decided, as a JSON call at temperature 0", async () => {
+    const { provider: p, calls } = provider([actions({ verb: "set_gate", state: "open" })]);
+    const result = await runDecision({ kind: "turn", view: makeView("ulf"), userText: "Ouvre la porte.", npcReply: "Bien, j'ouvre." }, { providers: [p] });
+    expect(result).toEqual({ verbs: [{ verb: "set_gate", state: "open" }], errors: [], calls: 1 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ model: "fake-model", temperature: 0, seed: 7, response_format: { type: "json_object" } });
+    expect(calls[0].messages[1].content).toContain("Dernier message du voyageur : « Ouvre la porte. »");
+    expect(calls[0].messages[1].content).toContain("Reponse d'Ulf : « Bien, j'ouvre. »");
+  });
+
+  test("an empty list is a normal answer", async () => {
+    const { provider: p, calls } = provider([`{"actions":[]}`]);
+    expect(await runDecision({ kind: "turn", view: makeView("olaf"), userText: "Bonjour", npcReply: "Bonjour." }, { providers: [p] })).toEqual({ verbs: [], errors: [], calls: 1 });
+    expect(calls).toHaveLength(1);
+  });
+
+  test("a refused verb is sent back with its reason in French and corrected", async () => {
+    const { provider: p, calls } = provider([
+      actions({ verb: "assign", npc: "olaf", place: "forge", from: 6, to: 12, label: "garde" }),
+      actions({ verb: "assign", npc: "olaf", place: "gate_front_left", from: 6, to: 12, label: "garde devant la grande porte" }),
+    ]);
+    const result = await runDecision({ kind: "day", view: makeView("gunnar") }, { providers: [p] });
+    expect(result.verbs).toEqual([{ verb: "assign", npc: "olaf", place: "gate_front_left", from: 6, to: 12, label: "garde devant la grande porte" }]);
+    expect(result.calls).toBe(2);
+    const second = calls[1].messages;
+    expect(second).toHaveLength(4);
+    expect(second[2].role).toBe("assistant");
+    expect(second[3].content).toContain("REFUSEES");
+    expect(second[3].content).toContain("le lieu \"forge\" n'existe pas dans le village");
+  });
+
+  test("gives up after three tries and never applies a refused verb by force", async () => {
+    const bad = actions({ verb: "note", text: "Vu." }, { verb: "assign", npc: "ragnvald", place: "yard", from: 6, to: 8 });
+    const { provider: p, calls } = provider([bad, bad, bad, bad]);
+    const result = await runDecision({ kind: "day", view: makeView("gunnar") }, { providers: [p] });
+    expect(calls).toHaveLength(3);
+    expect(result.calls).toBe(3);
+    expect(result.verbs).toEqual([{ verb: "note", text: "Vu." }]);
+    expect(result.errors).toEqual([expect.stringContaining("n'est pas sous tes ordres directs")]);
+  });
+
+  test("unreadable JSON counts as a try and yields nothing", async () => {
+    const { provider: p, calls } = provider(["pas du json", "toujours pas", "non"]);
+    const result = await runDecision({ kind: "day", view: makeView("gunnar") }, { providers: [p] });
+    expect(calls).toHaveLength(3);
+    expect(result.verbs).toEqual([]);
+    expect(result.errors).toEqual(["JSON illisible (syntaxe invalide)"]);
+  });
+
+  test("falls back to the next provider when a call fails", async () => {
+    const first = provider([new Error("429 rate limit")], "a");
+    const second = provider([actions({ verb: "note", text: "Rien a signaler." })], "b");
+    const result = await runDecision({ kind: "day", view: makeView("gunnar") }, { providers: [first.provider, second.provider] });
+    expect(first.calls).toHaveLength(1);
+    expect(second.calls).toHaveLength(1);
+    expect(result).toEqual({ verbs: [{ verb: "note", text: "Rien a signaler." }], errors: [], calls: 2 });
+  });
+
+  test("stops when the budget is spent, before calling any model", async () => {
+    const { provider: p, calls } = provider([actions({ verb: "note", text: "x" })]);
+    const result = await runDecision({ kind: "day", view: makeView("gunnar") }, { providers: [p], spend: () => false });
+    expect(calls).toHaveLength(0);
+    expect(result).toEqual({ verbs: [], errors: [], calls: 0 });
+  });
+
+  test("the budget is charged once per model call", async () => {
+    let left = 2;
+    const bad = actions({ verb: "assign", npc: "ragnvald", place: "yard", from: 6, to: 8 });
+    const { provider: p, calls } = provider([bad, bad, bad]);
+    const result = await runDecision({ kind: "day", view: makeView("gunnar") }, { providers: [p], spend: () => left-- > 0 });
+    expect(calls).toHaveLength(2);
+    expect(result.calls).toBe(2);
+    expect(result.verbs).toEqual([]);
+  });
+
+  test("returns nothing without any provider", async () => {
+    expect(await runDecision({ kind: "day", view: makeView("gunnar") }, { providers: [] })).toEqual({ verbs: [], errors: [], calls: 0 });
+  });
+
+  test("aliases shown in the prompt are resolved to real ids", async () => {
+    const view = makeView("gunnar");
+    const { refs } = buildReferences(view, permittedVerbs(view));
+    const alias = [...refs.assignments.entries()].find(([, id]) => id === "s-sten")![0];
+    const { provider: p } = provider([actions({ verb: "unassign", assignment: alias }, { verb: "revoke_instruction", id: "c1" })]);
+    const result = await runDecision({ kind: "day", view }, { providers: [p] });
+    expect(result.verbs).toEqual([{ verb: "unassign", assignment: "s-sten" }, { verb: "revoke_instruction", id: "i-watch" }]);
+  });
+});
+
+describe("decision prompts", () => {
+  test("the turn prompt lists only what this character can do", () => {
+    const guard = buildDecisionMessages({ kind: "turn", view: makeView("olaf"), userText: "u", npcReply: "r" });
+    expect(guard.allowed).toEqual(["say_to", "set_gate", "note"]);
+    expect(guard.user).toContain(`{"verb":"set_gate","state":"open"}`);
+    expect(guard.user).not.toContain(`"verb":"assign"`);
+    expect(guard.user).not.toContain("Lieux :");
+    expect(guard.user).toContain("- gunnar : Gunnar, bras droit du dirigeant (ton superieur direct)");
+    expect(guard.user).toContain("- ragnvald : Ragnvald, dirigeant du village (hors de ton autorite)");
+    expect(guard.user).toContain("A un poste d'ou l'on manoeuvre la grande porte en ce moment : Ulf.");
+    expect(guard.system).toContain("UNIQUEMENT du JSON");
+  });
+
+  test("the turn prompt says when nobody can operate the gate", () => {
+    const view = makeView("olaf", { world: makeWorld({ npcs: [worldNpc("olaf", "gate_front_right")] }) });
+    expect(buildDecisionMessages({ kind: "turn", view, userText: "u", npcReply: "r" }).user).toContain("en ce moment : personne.");
+  });
+
+  test("a leader gets places, roles, the slots of his subordinates and his own instructions as references", () => {
+    const second = buildDecisionMessages({ kind: "day", view: makeView("gunnar") });
+    expect(second.allowed).toEqual(permittedVerbs(makeView("gunnar")));
+    expect(second.user).toContain("C'est l'aube du jour 3.");
+    expect(second.user).toContain("Metiers : chief (dirigeant du village), second (bras droit du dirigeant), guard (garde)");
+    expect(second.user).toContain("- gate_winch : le treuil de la grande porte");
+    expect(second.user).toMatch(/- a\d+ : Olaf \(olaf\), de 6 h a 12 h, garde devant la grande porte, lieu gate_front_right/);
+    expect(second.user).toContain("- c1 : pour guard : « Observe qui approche de la porte. »");
+    expect(second.user).not.toContain("s-ragnvald");
+    expect(second.system).toContain("PERSONA (qui tu es, immuable) :");
+    expect(second.system).toContain("CEUX QUI SONT SOUS TES ORDRES DIRECTS :");
+    expect(second.system).toContain("Tu prends tes decisions toi-meme");
+    expect(second.refs.assignments.size).toBe(12);
+    expect(second.refs.instructions.get("c1")).toBe("i-watch");
+  });
+
+  test("the evening report is limited to speaking to the superior and taking notes", () => {
+    const report = buildDecisionMessages({ kind: "night_report", view: makeView("gunnar") });
+    expect(report.allowed).toEqual(["say_to", "note"]);
+    expect(report.user).toContain("La nuit tombe sur le jour 3. C'est l'heure de rendre compte a Ragnvald.");
+    expect(report.user).not.toContain(`"verb":"assign"`);
+    expect(allowedVerbsFor("night_decision", makeView("ragnvald"))).toContain("assign");
+  });
+
+  test("the decision prompts hold no rule of management, only facts and verbs", () => {
+    for (const kind of ["day", "night_decision", "night_report"] as const) {
+      const { system, user } = buildDecisionMessages({ kind, view: makeView("gunnar") });
+      expect(`${system}\n${user}`).not.toMatch(/\bsi\b[^.\n]*\balors\b/i);
+    }
+  });
+
+  test("a villager with no place registry gets a clear placeholder", () => {
+    const view = makeView("gunnar", { world: makeWorld({ places: [] }) });
+    expect(buildDecisionMessages({ kind: "day", view }).user).toContain("- (aucun lieu connu pour l'instant)");
+  });
+
+  test("without instructions of his own, there is nothing to revoke", () => {
+    const view = makeView("gunnar", { snapshot: makeSnapshot({ instructions: [] }) });
+    const { user, allowed } = buildDecisionMessages({ kind: "day", view });
+    expect(allowed).not.toContain("revoke_instruction");
+    expect(user).not.toContain("Tes consignes en vigueur :");
+  });
+});
+
+describe("defaultProviders", () => {
+  const saved = { ...process.env };
+  afterEach(() => {
+    process.env = { ...saved };
+  });
+
+  test("takes its models from the shared resolver, with one variable to override the decision model", () => {
+    process.env.OPENAI_API_KEY = "sk-test";
+    process.env.LLM_API_KEY = "gsk-test";
+    process.env.OPENAI_FALLBACK_MODEL = "primary-from-env";
+    process.env.CHAT_LLM_MODEL = "fallback-from-env";
+    delete process.env.VILLAGE_LLM_MODEL;
+    expect(defaultProviders().map((p) => [p.label, p.model])).toEqual([["openai", "primary-from-env"], ["groq", "fallback-from-env"]]);
+    process.env.VILLAGE_LLM_MODEL = "decision-model";
+    expect(defaultProviders().map((p) => [p.label, p.model])).toEqual([["openai", "decision-model"], ["groq", "fallback-from-env"]]);
+  });
+
+  test("has no provider without any key", () => {
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.LLM_API_KEY;
+    delete process.env.GROQ_API_KEY;
+    expect(defaultProviders()).toEqual([]);
+  });
+});

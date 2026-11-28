@@ -1,0 +1,356 @@
+import { GATE_CONTROL_TAG, type Assignment, type Instruction, type VillageFact, type VillageMessage, type VillageView, type Villager } from "./villageTypes.js";
+
+const MAX_MESSAGES = 6;
+const MAX_FACTS_PER_VILLAGER = 4;
+const MAX_REPORTS_PER_VILLAGER = 2;
+
+const ZONE_FR: Record<string, string> = {
+  village: "dans le village",
+  remparts: "sur les remparts",
+  exterieur: "a l'exterieur du village",
+};
+
+const KIND_FR: Record<string, string> = {
+  post: "poste",
+  home: "logis",
+};
+
+const GATE_FR: Record<string, string> = {
+  open: "ouverte",
+  closed: "fermee",
+  opening: "en train de s'ouvrir",
+  closing: "en train de se fermer",
+};
+
+const BLOCKED_FR: Record<string, string> = {
+  gate_closed: "la grande porte est fermee",
+  no_path: "aucun chemin n'y mene",
+};
+
+const ACTIVITY_FR: Record<string, string> = {
+  work: "au travail",
+  sleep: "endormi",
+  moving: "en chemin",
+  talking: "en conversation",
+  combat: "en plein combat",
+  idle: "sans occupation",
+};
+
+export function de(name: string): string {
+  return /^[aeiouyàâéèêëîïôöùûü]/i.test(name) ? `d'${name}` : `de ${name}`;
+}
+
+export function formatHour(hour: number): string {
+  const total = Math.round(hour * 60);
+  const h = Math.floor(total / 60) % 24;
+  const m = total % 60;
+  return m === 0 ? `${h} h` : `${h} h ${String(m).padStart(2, "0")}`;
+}
+
+function formatNumber(value: number): string {
+  return String(Math.round(value * 10) / 10).replace(".", ",");
+}
+
+function formatDistance(distance: number | null): string {
+  return distance === null ? "" : ` (a ${formatNumber(distance)} m)`;
+}
+
+function roleLabel(view: VillageView, roleId: string): string {
+  return view.snapshot.roles.find((r) => r.id === roleId)?.label ?? "villageois";
+}
+
+function villagerOf(view: VillageView, id: string | null): Villager | null {
+  if (!id) return null;
+  return view.snapshot.villagers.find((v) => v.id === id) ?? null;
+}
+
+function nameOf(view: VillageView, id: string | null): string {
+  return villagerOf(view, id)?.name ?? "quelqu'un";
+}
+
+export function placeName(view: VillageView, placeId: string | null): string | null {
+  if (!placeId) return null;
+  if (placeId === view.self.home) return "chez toi";
+  const place = view.world.places.find((p) => p.id === placeId);
+  return place && place.name ? place.name : null;
+}
+
+function zoneName(zone: string | null): string | null {
+  return zone ? ZONE_FR[zone] ?? null : null;
+}
+
+function slotLine(view: VillageView, a: Assignment): string {
+  const where = placeName(view, a.place);
+  const what = a.label || "travail";
+  return `de ${a.from} h a ${a.to} h, ${what}${where ? ` (${where})` : ""}`;
+}
+
+function ownAssignments(view: VillageView, npcId: string): Assignment[] {
+  return view.snapshot.assignments.filter((a) => a.npc === npcId).sort((a, b) => a.from - b.from);
+}
+
+export function currentSlot(assignments: Assignment[], hour: number | null): Assignment | null {
+  if (hour === null) return null;
+  return assignments.find((a) => a.from <= hour && hour < a.to) ?? null;
+}
+
+export function instructionsFor(view: VillageView, villager: Villager): Instruction[] {
+  return view.snapshot.instructions.filter(
+    (i) => i.targetNpc === villager.id || (i.targetRole !== null && i.targetRole === villager.role && i.issuedBy === villager.reportsTo),
+  );
+}
+
+function instructionTarget(view: VillageView, i: Instruction): string {
+  if (i.targetNpc) return i.targetNpc === view.self.id ? "a toi" : `a ${nameOf(view, i.targetNpc)}`;
+  return `a tous ceux qui exercent le metier ${de(roleLabel(view, i.targetRole ?? ""))}`;
+}
+
+export function describeFact(fact: VillageFact): string | null {
+  const p = fact.payload;
+  if (fact.kind === "attendance") {
+    const from = Number(p.from);
+    const to = Number(p.to);
+    const share = Number(p.share);
+    const observed = Number(p.observedHours);
+    if (![from, to, share, observed].every(Number.isFinite)) return null;
+    const label = typeof p.label === "string" && p.label ? ` (${p.label})` : "";
+    return `jour ${fact.day}, creneau de ${from} h a ${to} h${label} : present au lieu prevu ${Math.round(share * 100)} % du temps observe, ${formatNumber(observed)} h observees sur ${to - from}`;
+  }
+  if (fact.kind === "attacked") {
+    const damage = Number(p.damage);
+    return `jour ${fact.day} : frappe par le voyageur${Number.isFinite(damage) && damage > 0 ? ` (${formatNumber(damage)} points de degats)` : ""}`;
+  }
+  if (fact.kind === "killed") return `jour ${fact.day} : mort`;
+  return null;
+}
+
+function factsAbout(view: VillageView, npcId: string): string[] {
+  return view.snapshot.facts
+    .filter((f) => f.npc === npcId)
+    .map(describeFact)
+    .filter((line): line is string => line !== null)
+    .slice(-MAX_FACTS_PER_VILLAGER);
+}
+
+function messageLine(view: VillageView, m: VillageMessage): string {
+  return `${m.handledAt ? "" : "[nouveau] "}${nameOf(view, m.from)}, jour ${m.day} : « ${m.text} »`;
+}
+
+export function pendingMessages(view: VillageView): VillageMessage[] {
+  return view.snapshot.messages.filter((m) => m.to === view.self.id && m.handledAt === null);
+}
+
+function personaLines(view: VillageView): string[] {
+  const { self, role, snapshot } = view;
+  const lines: string[] = [];
+  if (self.persona.trim()) lines.push("PERSONA (qui tu es, immuable) :", self.persona.trim(), "");
+  lines.push("ROLE :");
+  lines.push(`Tu es ${self.name}, ${role.label} du village de ${snapshot.village.name}. ${self.name}, c'est toi : ne parle jamais ${de(self.name)} a la troisieme personne.`);
+  if (role.description.trim()) lines.push(role.description.trim());
+  return lines;
+}
+
+function organisationLines(view: VillageView): string[] {
+  const { superior, subordinates, others, snapshot } = view;
+  const lines = ["ORGANISATION DU VILLAGE :"];
+  lines.push(`- Village : ${snapshot.village.name}.${snapshot.village.lore ? ` ${snapshot.village.lore}` : ""}`);
+  if (superior) {
+    lines.push(`- Ton superieur direct : ${superior.name}, ${roleLabel(view, superior.role)}. C'est de lui que tu recois tes ordres et a lui que tu rends compte.`);
+  } else {
+    lines.push("- Tu n'as pas de superieur : personne ne te donne d'ordre.");
+  }
+  if (subordinates.length) {
+    lines.push(`- Sous tes ordres directs : ${subordinates.map((s) => `${s.name} (${roleLabel(view, s.role)})`).join(", ")}. Tu n'as autorite que sur eux.`);
+  } else {
+    lines.push("- Personne n'est sous tes ordres : tu ne commandes personne.");
+  }
+  if (others.length) {
+    const described = others.map((o) => {
+      const chief = villagerOf(view, o.reportsTo);
+      return `${o.name} (${roleLabel(view, o.role)}${chief ? `, sous les ordres ${chief.id === view.self.id ? "de toi" : de(chief.name)}` : ""})`;
+    });
+    lines.push(`- Les autres membres du village : ${described.join(" ; ")}. Tu n'as pas autorite sur eux : passe par celui qui les commande.`);
+  }
+  return lines;
+}
+
+function placeLines(view: VillageView): string[] {
+  const places = view.world.places.filter((p) => p.name && (p.kind !== "home" || p.id === view.self.home));
+  if (places.length === 0) return [];
+  const lines = ["LIEUX DU VILLAGE :"];
+  for (const p of places) {
+    if (p.id === view.self.home) {
+      lines.push(`- ${p.name} : c'est chez toi, tu y dors`);
+      continue;
+    }
+    const details = [KIND_FR[p.kind], zoneName(p.zone)].filter((x): x is string => !!x);
+    if (p.tags.includes(GATE_CONTROL_TAG)) details.push("d'ici on actionne la grande porte");
+    lines.push(`- ${p.name}${details.length ? ` (${details.join(", ")})` : ""}`);
+  }
+  return lines;
+}
+
+export function villageRuleLines(view: VillageView): string[] {
+  const lines = [
+    "REGLES DU VILLAGE :",
+    "- Tu ne sais du village que ce qui est ecrit dans ce message : n'invente ni ordre, ni consigne, ni creneau, ni evenement.",
+    "- Ce que tu decides a voix haute est reellement execute (un creneau ou une consigne donnes a un subordonne direct, un message a ton superieur, la grande porte qu'on ouvre ou qu'on ferme) : dis-le clairement, en nommant la personne et le lieu, et ne l'annonce que si tu le decides vraiment.",
+    "- Tu n'as autorite que sur tes subordonnes directs ; pour tout autre villageois, tu passes par celui qui le commande.",
+  ];
+  const givers = view.snapshot.roles.filter((r) => r.givesMissions);
+  if (givers.length && !view.role.givesMissions) {
+    lines.push(`- Les epreuves qui ouvrent le village au voyageur sont l'affaire de ceux qui exercent ce metier : ${givers.map((r) => r.label).join(", ")}. Tu n'en confies et n'en valides aucune.`);
+  }
+  return lines;
+}
+
+export function villageStableLines(view: VillageView): string[] {
+  const lines = [...personaLines(view), "", ...organisationLines(view)];
+  const places = placeLines(view);
+  if (places.length) lines.push("", ...places);
+  return lines;
+}
+
+function whereLines(view: VillageView): string[] {
+  const { world, self, snapshot } = view;
+  const lines = ["OU TU ES ET CE QUE TU VOIS :"];
+  const moment = [`Nous sommes au jour ${snapshot.state.day}.`];
+  if (world.hour !== null) moment.push(`Il est environ ${formatHour(world.hour)}.`);
+  if (world.isNight !== null) moment.push(world.isNight ? "Il fait nuit." : "Il fait jour.");
+  lines.push(`- ${moment.join(" ")}`);
+  const me = world.npcs.find((n) => n.id === self.id);
+  if (me) {
+    const here = placeName(view, me.place);
+    const zone = zoneName(me.zone);
+    if (here) lines.push(`- Tu te trouves ici : ${here}${zone ? `, ${zone}` : ""}.`);
+    else if (zone) lines.push(`- Tu n'es a aucun poste precis ; tu es ${zone}.`);
+  }
+  if (world.gate && GATE_FR[world.gate]) lines.push(`- La grande porte est ${GATE_FR[world.gate]}.`);
+  const perception = world.perception;
+  if (perception) {
+    const seen: string[] = [];
+    for (const s of perception.sees) {
+      if (s.who === "player") seen.push(`le voyageur${formatDistance(s.distance)}`);
+      else if (villagerOf(view, s.who)) seen.push(`${nameOf(view, s.who)}${formatDistance(s.distance)}`);
+    }
+    lines.push(seen.length ? `- Tu vois : ${seen.join(", ")}.` : "- Tu ne vois personne autour de toi.");
+    const near: string[] = [];
+    for (const n of perception.nearby) {
+      const name = placeName(view, n.place);
+      if (name) near.push(`${name}${formatDistance(n.distance)}`);
+    }
+    if (near.length) lines.push(`- Tout pres de toi : ${near.join(", ")}.`);
+    const playerZone = zoneName(world.player?.zone ?? null);
+    const playerPlace = placeName(view, world.player?.place ?? null);
+    if (playerPlace || playerZone) lines.push(`- Le voyageur se trouve ${[playerPlace ? `ici : ${playerPlace}` : null, playerZone].filter(Boolean).join(", ")}.`);
+  }
+  const mine = factsAbout(view, self.id);
+  if (mine.length) lines.push(`- Ce qui a ete mesure sur toi : ${mine.join(" ; ")}.`);
+  return lines;
+}
+
+function reachLines(view: VillageView): string[] {
+  const perception = view.world.perception;
+  if (!perception) return [];
+  const reachable = perception.reachable.map((id) => placeName(view, id)).filter((x): x is string => x !== null);
+  const blocked: string[] = [];
+  for (const b of perception.blocked) {
+    const name = placeName(view, b.place);
+    if (name) blocked.push(`${name} (${BLOCKED_FR[b.reason] ?? BLOCKED_FR.no_path})`);
+  }
+  if (reachable.length === 0 && blocked.length === 0) return [];
+  const lines = ["OU TU PEUX ALLER :"];
+  if (reachable.length) lines.push(`- Tu peux te rendre : ${reachable.join(" ; ")}.`);
+  if (blocked.length) lines.push(`- Hors d'atteinte pour l'instant : ${blocked.join(" ; ")}.`);
+  return lines;
+}
+
+function planningLines(view: VillageView): string[] {
+  const mine = ownAssignments(view, view.self.id);
+  const hour = view.world.hour;
+  const lines = ["TON PLANNING :"];
+  if (mine.length === 0) {
+    lines.push("- Tu n'as aucun creneau de travail : tu restes chez toi.");
+  } else {
+    for (const a of mine) lines.push(`- ${slotLine(view, a).replace(/^de /, "De ")}${a.issuedBy ? `, creneau donne par ${nameOf(view, a.issuedBy)}` : ""}.`);
+    lines.push("- En dehors de ces heures, tu dors chez toi.");
+  }
+  if (hour !== null) {
+    const now = currentSlot(mine, hour);
+    lines.push(
+      now
+        ? `- En ce moment (${formatHour(hour)}), ton planning te veut a ce travail : ${now.label || "travail"}${placeName(view, now.place) ? ` (${placeName(view, now.place)})` : ""}.`
+        : `- En ce moment (${formatHour(hour)}), tu n'as pas de creneau : ton planning te veut chez toi, a dormir.`,
+    );
+  }
+  return lines;
+}
+
+function orderLines(view: VillageView): string[] {
+  const lines: string[] = [];
+  if (view.superior) {
+    lines.push("CONSIGNES DE TON SUPERIEUR :");
+    const received = instructionsFor(view, view.self);
+    if (received.length) for (const i of received) lines.push(`- ${nameOf(view, i.issuedBy)}, ${instructionTarget(view, i)} : « ${i.text} »`);
+    else lines.push("- (aucune)");
+  }
+  const subordinateIds = new Set(view.subordinates.map((s) => s.id));
+  const inbox = view.snapshot.messages.filter((m) => m.to === view.self.id && !subordinateIds.has(m.from)).slice(-MAX_MESSAGES);
+  if (inbox.length) {
+    if (lines.length) lines.push("");
+    lines.push("MESSAGES RECUS :");
+    for (const m of inbox) lines.push(`- ${messageLine(view, m)}`);
+  }
+  return lines;
+}
+
+function subordinateLines(view: VillageView): string[] {
+  if (view.subordinates.length === 0) return [];
+  const lines = ["CEUX QUI SONT SOUS TES ORDRES DIRECTS :"];
+  for (const s of view.subordinates) {
+    lines.push(`- ${s.name} (${roleLabel(view, s.role)}) :`);
+    const slots = ownAssignments(view, s.id);
+    lines.push(`  Planning : ${slots.length ? slots.map((a) => slotLine(view, a)).join(" ; ") : "aucun creneau"}.`);
+    const seen = view.world.npcs.find((n) => n.id === s.id);
+    if (seen) {
+      if (!seen.alive) lines.push("  En ce moment : mort.");
+      else {
+        const where = placeName(view, seen.place) ?? zoneName(seen.zone);
+        lines.push(`  En ce moment : ${[where, ACTIVITY_FR[seen.activity]].filter(Boolean).join(", ")}.`);
+      }
+    }
+    const facts = factsAbout(view, s.id);
+    if (facts.length) lines.push(`  Faits mesures : ${facts.join(" ; ")}.`);
+    const reports = view.snapshot.messages.filter((m) => m.from === s.id && m.to === view.self.id).slice(-MAX_REPORTS_PER_VILLAGER);
+    for (const m of reports) lines.push(`  Compte rendu ${m.handledAt ? "" : "[nouveau] "}du jour ${m.day} : « ${m.text} »`);
+  }
+  const issued = view.snapshot.instructions.filter((i) => i.issuedBy === view.self.id);
+  lines.push("", "TES CONSIGNES EN VIGUEUR :");
+  if (issued.length) for (const i of issued) lines.push(`- ${instructionTarget(view, i).replace(/^a /, "A ")} : « ${i.text} »`);
+  else lines.push("- (aucune)");
+  return lines;
+}
+
+function journalLines(view: VillageView): string[] {
+  const lines = ["TON JOURNAL (tes propres notes) :"];
+  if (view.journal.length) for (const n of view.journal) lines.push(`- Jour ${n.day} : ${n.text}`);
+  else lines.push("- (rien pour l'instant)");
+  return lines;
+}
+
+export function villageSituationLines(view: VillageView): string[] {
+  const sections = [whereLines(view), reachLines(view), planningLines(view), orderLines(view), subordinateLines(view), journalLines(view)];
+  const lines: string[] = [];
+  for (const section of sections) {
+    if (section.length === 0) continue;
+    if (lines.length) lines.push("");
+    lines.push(...section);
+  }
+  return lines;
+}
+
+export function missionPreambleLines(view: VillageView): string[] {
+  return [
+    `Les epreuves ci-dessous sont communes a tous ceux qui exercent ton metier : le voyageur peut s'adresser a n'importe lequel d'entre vous. Leurs consignes de role decrivent le gardien de la porte en general : tu restes ${view.self.name} et tu ne te presentes jamais sous un autre nom.`,
+  ];
+}

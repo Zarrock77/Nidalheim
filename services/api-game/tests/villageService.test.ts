@@ -1,0 +1,518 @@
+import { jest } from "@jest/globals";
+import type WebSocket from "ws";
+import type { DecisionProvider } from "../src/villageDecision.js";
+import type { Assignment, GateDecision, Instruction, JournalNote, VillageFact, VillageMessage, VillageStateRow } from "../src/villageTypes.js";
+import { PLACES, ROLES, VILLAGE, VILLAGERS, seedAssignments, seedInstructions } from "./villageFixtures.js";
+
+interface PlayerDb {
+  state: VillageStateRow;
+  assignments: Assignment[];
+  instructions: Instruction[];
+  messages: VillageMessage[];
+  facts: VillageFact[];
+  journal: JournalNote[];
+  overrides: Map<string, string>;
+}
+
+const players = new Map<string, PlayerDb>();
+let directoriesFail = false;
+let nextId = 1;
+
+function seeded(revision: number): PlayerDb {
+  return { state: { day: 1, gate: null, revision }, assignments: seedAssignments(), instructions: seedInstructions(), messages: [], facts: [], journal: [], overrides: new Map() };
+}
+
+function player(userId: string): PlayerDb {
+  const p = players.get(userId);
+  if (!p) throw new Error(`no state for ${userId}`);
+  return p;
+}
+
+jest.unstable_mockModule("../src/villageStore.js", () => ({
+  loadDirectories: async () => {
+    if (directoriesFail) throw new Error("relation \"villages\" does not exist");
+    return {
+      byVillage: new Map([["nidalheim", { village: VILLAGE, roles: ROLES, villagers: VILLAGERS.map((v) => ({ ...v })) }]]),
+      villageOfNpc: new Map(VILLAGERS.map((v) => [v.id, "nidalheim"])),
+      at: 0,
+    };
+  },
+  invalidateDirectories: () => {},
+  loadState: async (userId: string) => players.get(userId)?.state ?? null,
+  ensureState: async (userId: string) => {
+    if (!players.has(userId)) players.set(userId, seeded(1));
+    return { ...player(userId).state };
+  },
+  resetForUser: async (userId: string) => {
+    const revision = (players.get(userId)?.state.revision ?? 0) + 1;
+    players.set(userId, seeded(revision));
+    return { ...player(userId).state };
+  },
+  bumpState: async (userId: string, _villageId: string, patch: { nextDay?: boolean; gate?: GateDecision | null } = {}) => {
+    const state = player(userId).state;
+    state.revision++;
+    if (patch.nextDay) state.day++;
+    if (patch.gate !== undefined) state.gate = patch.gate;
+    return { ...state };
+  },
+  loadRoleOverrides: async (userId: string) => new Map(players.get(userId)?.overrides ?? []),
+  setRoleOverride: async (userId: string, npcId: string, role: string) => { player(userId).overrides.set(npcId, role); },
+  listAssignments: async (userId: string) => player(userId).assignments.map((a) => ({ ...a })),
+  replaceAssignment: async (userId: string, _villageId: string, input: { npc: string; place: string; from: number; to: number; label: string; issuedBy: string }) => {
+    const p = player(userId);
+    const before = p.assignments.length;
+    p.assignments = p.assignments.filter((a) => !(a.npc === input.npc && a.from < input.to && a.to > input.from));
+    const assignment: Assignment = { id: `new-${nextId++}`, npc: input.npc, place: input.place, from: input.from, to: input.to, label: input.label, issuedBy: input.issuedBy, source: "llm" };
+    p.assignments.push(assignment);
+    return { replaced: before - (p.assignments.length - 1), assignment };
+  },
+  removeAssignment: async (userId: string, _villageId: string, id: string) => {
+    const p = player(userId);
+    const before = p.assignments.length;
+    p.assignments = p.assignments.filter((a) => a.id !== id);
+    return before - p.assignments.length;
+  },
+  listInstructions: async (userId: string) => player(userId).instructions.map((i) => ({ ...i })),
+  insertInstruction: async (userId: string, _villageId: string, input: { issuedBy: string; targetNpc: string | null; targetRole: string | null; text: string }) => {
+    player(userId).instructions.push({ id: `new-${nextId++}`, ...input, source: "llm", createdAt: new Date() });
+  },
+  revokeInstruction: async (userId: string, _villageId: string, id: string, issuedBy: string) => {
+    const p = player(userId);
+    const before = p.instructions.length;
+    p.instructions = p.instructions.filter((i) => !(i.id === id && i.issuedBy === issuedBy));
+    return before - p.instructions.length;
+  },
+  listMessages: async (userId: string) => player(userId).messages.map((m) => ({ ...m })),
+  insertMessage: async (userId: string, _villageId: string, from: string, to: string, text: string, day: number) => {
+    player(userId).messages.push({ id: `msg-${nextId++}`, from, to, text, day, createdAt: new Date(), handledAt: null });
+  },
+  markMessagesHandled: async (userId: string, ids: string[]) => {
+    let n = 0;
+    for (const m of player(userId).messages) {
+      if (ids.includes(m.id) && m.handledAt === null) { m.handledAt = new Date(); n++; }
+    }
+    return n;
+  },
+  listFacts: async (userId: string) => player(userId).facts.map((f) => ({ ...f })),
+  insertFact: async (userId: string, _villageId: string, npc: string, kind: string, payload: Record<string, unknown>, day: number) => {
+    player(userId).facts.push({ id: `fact-${nextId++}`, npc, kind, payload, day, createdAt: new Date() });
+  },
+  listJournal: async (userId: string, _villageId: string, npcId: string) => player(userId).journal.filter((n) => n.npc === npcId),
+  insertJournal: async (userId: string, _villageId: string, npcId: string, day: number, text: string) => {
+    player(userId).journal.push({ npc: npcId, day, text, createdAt: new Date() });
+  },
+}));
+
+const service = await import("../src/villageService.js");
+const { resetVillageSockets } = await import("../src/villagePush.js");
+const { resetWorlds } = await import("../src/villageWorld.js");
+
+interface Llm {
+  provider: DecisionProvider;
+  calls: Array<{ system: string; user: string }>;
+  running: { now: number; max: number };
+}
+
+function llm(answer: (system: string, user: string) => unknown, delayMs = 0): Llm {
+  const calls: Llm["calls"] = [];
+  const running = { now: 0, max: 0 };
+  const provider: DecisionProvider = {
+    label: "fake",
+    model: "fake-model",
+    client: {
+      chat: {
+        completions: {
+          create: async (args) => {
+            const system = args.messages[0].content as string;
+            const user = args.messages[1].content as string;
+            calls.push({ system, user });
+            running.now++;
+            running.max = Math.max(running.max, running.now);
+            if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
+            running.now--;
+            return { choices: [{ message: { content: JSON.stringify({ actions: answer(system, user) ?? [] }) } }] };
+          },
+        },
+      },
+    },
+  };
+  return { provider, calls, running };
+}
+
+function socket(readyState = 1): { ws: WebSocket; sent: Array<Record<string, any>> } {
+  const sent: Array<Record<string, any>> = [];
+  return { ws: { readyState, send: (s: string) => sent.push(JSON.parse(s)) } as unknown as WebSocket, sent };
+}
+
+async function settle(userId: string): Promise<void> {
+  for (let round = 0; round < 6; round++) {
+    for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+    await service.whenVillageIdle(userId);
+  }
+}
+
+const speaker = (system: string): string => /Tu es (\w+),/.exec(system)?.[1] ?? "?";
+const SYNC = { type: "world_sync", hour: 10, isNight: false, gate: "closed", places: PLACES, npcs: [{ id: "ulf", place: "gate_winch", alive: true }, { id: "olaf", place: "gate_front_right", alive: true }] };
+
+const savedEnv = { ...process.env };
+let spies: Array<ReturnType<typeof jest.spyOn>> = [];
+
+beforeEach(() => {
+  players.clear();
+  directoriesFail = false;
+  nextId = 1;
+  service.resetVillageService();
+  resetVillageSockets();
+  resetWorlds();
+  delete process.env.VILLAGE_DECISIONS;
+  delete process.env.VILLAGE_DECISIONS_PER_DAY;
+  spies = [jest.spyOn(console, "log"), jest.spyOn(console, "warn"), jest.spyOn(console, "error")].map((s) => s.mockImplementation(() => {}));
+});
+
+afterEach(() => {
+  for (const s of spies) s.mockRestore();
+  process.env = { ...savedEnv };
+});
+
+describe("membership", () => {
+  test("every villager of a role that gives missions shares one mission state", async () => {
+    const olaf = await service.resolveMembership("u", "olaf");
+    const sten = await service.resolveMembership("u", "sten");
+    expect(olaf).toEqual({ villageId: "nidalheim", npcId: "olaf", role: "guard", givesMissions: true, missionKey: "village:nidalheim:role:guard" });
+    expect(sten?.missionKey).toBe(olaf?.missionKey);
+  });
+
+  test("other villagers keep a mission state of their own and do not give missions", async () => {
+    expect(await service.resolveMembership("u", "gunnar")).toEqual({ villageId: "nidalheim", npcId: "gunnar", role: "second", givesMissions: false, missionKey: "gunnar" });
+  });
+
+  test("a character outside the village has no membership", async () => {
+    expect(await service.resolveMembership("u", "default")).toBeNull();
+    expect(await service.resolveMembership("u", "sigrid")).toBeNull();
+    expect(await service.loadVillageView("u", null)).toBeNull();
+  });
+
+  test("the role of a villager is the one this player's village gave him", async () => {
+    players.set("u", seeded(1));
+    player("u").overrides.set("sten", "second");
+    expect((await service.resolveMembership("u", "sten"))?.role).toBe("second");
+    expect((await service.resolveMembership("other", "sten"))?.role).toBe("guard");
+  });
+
+  test("a database without the village tables behaves as if there were no village", async () => {
+    directoriesFail = true;
+    expect(await service.resolveMembership("u", "olaf")).toBeNull();
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    expect(sent).toEqual([]);
+  });
+});
+
+describe("village_state", () => {
+  test("is sent at each text connection, whoever the player addresses, from the seed at first", async () => {
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ type: "village_state", revision: 1, day: 1, village: { id: "nidalheim", name: "Nidalheim" }, gate: null });
+    expect(sent[0].npcs).toHaveLength(12);
+    expect(sent[0].assignments).toHaveLength(14);
+    const again = socket();
+    await service.onTextConnected("u", again.ws);
+    expect(again.sent[0].revision).toBe(1);
+    expect(player("u").assignments).toHaveLength(14);
+  });
+
+  test("a closed socket no longer receives the changes", async () => {
+    const a = socket();
+    const b = socket();
+    await service.onTextConnected("u", a.ws);
+    await service.onTextConnected("u", b.ws);
+    service.onTextClosed("u", b.ws);
+    service.handleVillageEvent("u", { type: "village_event", kind: "day_started" });
+    await settle("u");
+    expect(a.sent.at(-1)).toMatchObject({ type: "village_state", day: 2, revision: 2 });
+    expect(b.sent).toHaveLength(1);
+  });
+
+  test("the view of a villager joins the stored state and the world the client described", async () => {
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", { ...SYNC, perception: { npc: "olaf", sees: [{ who: "player", distance: 2 }] } });
+    const view = await service.loadVillageView("u", await service.resolveMembership("u", "olaf"));
+    expect(view?.self.id).toBe("olaf");
+    expect(view?.superior?.id).toBe("gunnar");
+    expect(view?.world.places).toHaveLength(PLACES.length);
+    expect(view?.world.perception?.sees).toEqual([{ who: "player", distance: 2 }]);
+    expect(view?.snapshot.assignments).toHaveLength(14);
+  });
+});
+
+describe("world_sync and village_event", () => {
+  test("junk is refused without throwing", () => {
+    expect(service.handleWorldSync("u", "olaf", { type: "nope" })).toBe(false);
+    expect(service.handleWorldSync("u", "olaf", null)).toBe(false);
+    expect(service.handleWorldSync("u", "olaf", { type: "world_sync" })).toBe(true);
+    expect(service.handleVillageEvent("u", { type: "village_event", kind: "door_forced" })).toBe(false);
+  });
+
+  test("attendance is measured from the syncs and stored as a fact when the slot ends", async () => {
+    await service.onTextConnected("u", socket().ws);
+    const tick = (hour: number, place: string) => service.handleWorldSync("u", "olaf", { type: "world_sync", hour, npcs: [{ id: "olaf", place, alive: true }] });
+    tick(6, "gate_front_right");
+    tick(7, "gate_front_right");
+    tick(8, "yard");
+    tick(12, "yard");
+    await settle("u");
+    expect(player("u").facts).toEqual([
+      expect.objectContaining({
+        npc: "olaf",
+        kind: "attendance",
+        day: 1,
+        payload: { assignment: "s-olaf", place: "gate_front_right", from: 6, to: 12, label: "garde devant la grande porte", observedHours: 2, presentHours: 1, share: 0.5 },
+      }),
+    ]);
+  });
+
+  test("an attack or a death on a villager is stored as a fact, strangers are ignored", async () => {
+    await service.onTextConnected("u", socket().ws);
+    service.handleVillageEvent("u", { type: "village_event", kind: "villager_attacked", npc: "sten", params: { damage: 25 } });
+    service.handleVillageEvent("u", { type: "village_event", kind: "npc_killed", npc: "leif" });
+    service.handleVillageEvent("u", { type: "village_event", kind: "npc_killed", npc: "bandit" });
+    service.handleVillageEvent("u", { type: "village_event", kind: "villager_attacked" });
+    await settle("u");
+    expect(player("u").facts.map((f) => [f.npc, f.kind, f.payload, f.day])).toEqual([
+      ["sten", "attacked", { damage: 25 }, 1],
+      ["leif", "killed", {}, 1],
+    ]);
+  });
+});
+
+describe("decision moments", () => {
+  test("day_started moves to the next day, then the chief decides before his second", async () => {
+    const model = llm((system) => {
+      if (speaker(system) === "Ragnvald") return [{ verb: "say_to", to: "gunnar", text: "Double la garde ce matin." }];
+      return [{ verb: "assign", npc: "bjorn", place: "gate_front_right", from: 6, to: 12, label: "renfort devant la grande porte" }];
+    });
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "olaf", SYNC);
+    service.handleVillageEvent("u", { type: "village_event", kind: "day_started" });
+    await settle("u");
+
+    expect(model.calls.map((c) => speaker(c.system))).toEqual(["Ragnvald", "Gunnar"]);
+    expect(model.calls[0].user).toContain("C'est l'aube du jour 2.");
+    expect(model.calls[1].system).toContain("« Double la garde ce matin. »");
+    const p = player("u");
+    expect(p.state.day).toBe(2);
+    expect(p.messages).toEqual([expect.objectContaining({ from: "ragnvald", to: "gunnar", text: "Double la garde ce matin.", day: 2 })]);
+    expect(p.messages[0].handledAt).not.toBeNull();
+    expect(p.assignments.filter((a) => a.npc === "bjorn")).toEqual([
+      expect.objectContaining({ id: "s-bjorn", from: 0, to: 6 }),
+      expect.objectContaining({ place: "gate_front_right", from: 6, to: 12, issuedBy: "gunnar", source: "llm" }),
+    ]);
+    const states = sent.filter((m) => m.type === "village_state");
+    expect(states.map((s) => s.revision)).toEqual([1, 2, 3]);
+    expect(states[1].day).toBe(2);
+    expect(states[2].assignments).toHaveLength(15);
+  });
+
+  test("an overlapping slot of the same villager is replaced", async () => {
+    const model = llm((system) => (speaker(system) === "Gunnar" ? [{ verb: "assign", npc: "olaf", place: "gate_winch", from: 8, to: 14, label: "service du treuil de la grande porte" }] : []));
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", SYNC);
+    service.handleVillageEvent("u", { type: "village_event", kind: "day_started" });
+    await settle("u");
+    expect(player("u").assignments.filter((a) => a.npc === "olaf")).toEqual([expect.objectContaining({ place: "gate_winch", from: 8, to: 14 })]);
+  });
+
+  test("night_started: those who report daily write to their superior, who then decides", async () => {
+    const model = llm((system, user) => {
+      if (speaker(system) === "Gunnar") return [{ verb: "say_to", to: "ragnvald", text: "La porte a tenu, Sten a quitte son poste une heure." }];
+      if (user.includes("comptes rendus")) return [{ verb: "note", text: "Surveiller Sten." }];
+      return [];
+    });
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleVillageEvent("u", { type: "village_event", kind: "night_started" });
+    await settle("u");
+
+    expect(model.calls.map((c) => speaker(c.system))).toEqual(["Gunnar", "Ragnvald"]);
+    expect(model.calls[0].user).toContain("C'est l'heure de rendre compte a Ragnvald.");
+    expect(model.calls[0].user).not.toContain(`"verb":"assign"`);
+    expect(model.calls[1].system).toContain("Compte rendu [nouveau] du jour 1 : « La porte a tenu, Sten a quitte son poste une heure. »");
+    const p = player("u");
+    expect(p.state.day).toBe(1);
+    expect(p.journal).toEqual([expect.objectContaining({ npc: "ragnvald", day: 1, text: "Surveiller Sten." })]);
+    expect(p.messages[0].handledAt).not.toBeNull();
+  });
+
+  test("a superior who received nothing does not decide at night", async () => {
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleVillageEvent("u", { type: "village_event", kind: "night_started" });
+    await settle("u");
+    expect(model.calls.map((c) => speaker(c.system))).toEqual(["Gunnar"]);
+  });
+
+  test("an order given at night goes down the chain the same night", async () => {
+    const model = llm((system, user) => {
+      if (speaker(system) === "Ragnvald") return [{ verb: "say_to", to: "gunnar", text: "Renforce la veille de nuit." }];
+      if (user.includes("rendre compte")) return [{ verb: "say_to", to: "ragnvald", text: "Un inconnu a rode pres de la porte." }];
+      return [{ verb: "instruct", target: "guard", text: "Personne n'entre de nuit sans mon accord." }];
+    });
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleVillageEvent("u", { type: "village_event", kind: "night_started" });
+    await settle("u");
+    expect(model.calls.map((c) => speaker(c.system))).toEqual(["Gunnar", "Ragnvald", "Gunnar"]);
+    expect(model.calls[2].system).toContain("- [nouveau] Ragnvald, jour 1 : « Renforce la veille de nuit. »");
+    expect(player("u").instructions.at(-1)).toMatchObject({ issuedBy: "gunnar", targetRole: "guard", text: "Personne n'entre de nuit sans mon accord." });
+    expect(player("u").messages.every((m) => m.handledAt !== null)).toBe(true);
+  });
+
+  test("a dead leader does not decide", async () => {
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", { type: "world_sync", hour: 6, npcs: [{ id: "ragnvald", place: null, alive: false }] });
+    service.handleVillageEvent("u", { type: "village_event", kind: "day_started" });
+    await settle("u");
+    expect(model.calls.map((c) => speaker(c.system))).toEqual(["Gunnar"]);
+  });
+
+  test("VILLAGE_DECISIONS=0 cuts every model call but the day still advances", async () => {
+    process.env.VILLAGE_DECISIONS = "0";
+    const model = llm(() => [{ verb: "note", text: "x" }]);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleVillageEvent("u", { type: "village_event", kind: "day_started" });
+    service.handleVillageEvent("u", { type: "village_event", kind: "night_started" });
+    service.afterVillageTurn("u", await service.resolveMembership("u", "ulf"), "Ouvre.", "J'ouvre.");
+    await settle("u");
+    expect(model.calls).toHaveLength(0);
+    expect(player("u").state.day).toBe(2);
+    expect(sent.at(-1)).toMatchObject({ type: "village_state", day: 2 });
+  });
+
+  test("the cap of calls per game day and per player stops the calls, and a new day reopens them", async () => {
+    process.env.VILLAGE_DECISIONS_PER_DAY = "1";
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    await service.onTextConnected("v", socket().ws);
+    service.handleVillageEvent("u", { type: "village_event", kind: "day_started" });
+    await settle("u");
+    expect(model.calls.map((c) => speaker(c.system))).toEqual(["Ragnvald"]);
+    service.handleVillageEvent("v", { type: "village_event", kind: "day_started" });
+    await settle("v");
+    expect(model.calls).toHaveLength(2);
+    service.handleVillageEvent("u", { type: "village_event", kind: "day_started" });
+    await settle("u");
+    expect(model.calls).toHaveLength(3);
+    expect(player("u").state.day).toBe(3);
+  });
+});
+
+describe("after a dialogue turn", () => {
+  test("what the villager decided aloud is extracted, executed and pushed", async () => {
+    const model = llm(() => [{ verb: "set_gate", state: "open" }]);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "ulf", SYNC);
+    service.afterVillageTurn("u", await service.resolveMembership("u", "ulf"), "Ouvre la porte, Ulf.", "Bien, j'ouvre.");
+    await settle("u");
+    expect(model.calls).toHaveLength(1);
+    expect(model.calls[0].user).toContain("Reponse d'Ulf : « Bien, j'ouvre. »");
+    expect(player("u").state.gate).toBe("open");
+    expect(sent.at(-1)).toMatchObject({ type: "village_state", gate: "open", revision: 2 });
+  });
+
+  test("the gate does not move when nobody stands where it is operated", async () => {
+    const model = llm(() => [{ verb: "set_gate", state: "open" }]);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "olaf", { ...SYNC, npcs: [{ id: "olaf", place: "gate_front_right", alive: true }] });
+    service.afterVillageTurn("u", await service.resolveMembership("u", "olaf"), "Ouvre.", "Ulf ! Ouvre la porte !");
+    await settle("u");
+    expect(model.calls).toHaveLength(3);
+    expect(model.calls[2].user).toContain("Reponse d'Olaf");
+    expect(player("u").state.gate).toBeNull();
+    expect(sent).toHaveLength(1);
+  });
+
+  test("a change of role is stored for this player and shown in the next state", async () => {
+    const model = llm(() => [{ verb: "set_role", npc: "sten", role: "second" }, { verb: "instruct", target: "olaf", text: "Tu fouilles les sacs." }, { verb: "revoke_instruction", id: "c1" }]);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "gunnar", SYNC);
+    service.afterVillageTurn("u", await service.resolveMembership("u", "gunnar"), "Sten merite mieux.", "Sten, tu passes bras droit.");
+    await settle("u");
+    const p = player("u");
+    expect(p.overrides.get("sten")).toBe("second");
+    expect(p.instructions.map((i) => i.text)).toEqual(["Tiens la grande porte gardee jour et nuit.", "Seul le garde au treuil ouvre ou ferme la grande porte.", "Tu fouilles les sacs."]);
+    expect(sent.at(-1)?.npcs.find((n: { id: string }) => n.id === "sten")).toMatchObject({ role: "second", roleLabel: "bras droit du dirigeant" });
+  });
+
+  test("nothing runs for a character outside the village or for an empty reply", async () => {
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.afterVillageTurn("u", null, "Bonjour", "Bonjour.");
+    service.afterVillageTurn("u", await service.resolveMembership("u", "olaf"), "Bonjour", "   ");
+    await settle("u");
+    expect(model.calls).toHaveLength(0);
+  });
+
+  test("one model call at a time per player, the others wait in line", async () => {
+    const model = llm(() => [], 15);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    const member = await service.resolveMembership("u", "olaf");
+    service.afterVillageTurn("u", member, "Un", "Un.");
+    service.afterVillageTurn("u", member, "Deux", "Deux.");
+    service.afterVillageTurn("u", member, "Trois", "Trois.");
+    await settle("u");
+    expect(model.calls.map((c) => /Reponse d'Olaf : « (\w+)/.exec(c.user)?.[1])).toEqual(["Un", "Deux", "Trois"]);
+    expect(model.running.max).toBe(1);
+  });
+
+  test("a message is treated once its recipient has had a turn with it in mind", async () => {
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    player("u").messages.push({ id: "m1", from: "gunnar", to: "olaf", text: "Ouvre l'oeil.", day: 1, createdAt: new Date(), handledAt: null });
+    service.afterVillageTurn("u", await service.resolveMembership("u", "olaf"), "Quoi de neuf ?", "Gunnar veut que j'ouvre l'oeil.");
+    await settle("u");
+    expect(player("u").messages[0].handledAt).not.toBeNull();
+  });
+});
+
+describe("clear_history", () => {
+  test("puts the village of this player back to the seed and pushes it", async () => {
+    const model = llm(() => [{ verb: "set_gate", state: "closed" }]);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "ulf", SYNC);
+    service.handleVillageEvent("u", { type: "village_event", kind: "day_started" });
+    await settle("u");
+    player("u").journal.push({ npc: "olaf", day: 2, text: "x", createdAt: new Date() });
+    expect(player("u").state).toMatchObject({ day: 2, gate: "closed" });
+    const before = player("u").state.revision;
+
+    service.resetVillage("u");
+    await settle("u");
+    const p = player("u");
+    expect(p.state).toEqual({ day: 1, gate: null, revision: before + 1 });
+    expect(p.assignments).toHaveLength(14);
+    expect(p.journal).toEqual([]);
+    expect(sent.at(-1)).toMatchObject({ type: "village_state", day: 1, gate: null, revision: before + 1 });
+    expect(sent.at(-1)?.assignments).toHaveLength(14);
+  });
+});
