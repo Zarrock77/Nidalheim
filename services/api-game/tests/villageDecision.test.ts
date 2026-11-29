@@ -149,10 +149,26 @@ describe("runDecision", () => {
   });
 });
 
+describe("scene and memory moments", () => {
+  test("a witness may speak aloud or seize, a memory only takes notes", () => {
+    const view = makeView("olaf");
+    expect(allowedVerbsFor("scene", view)).toEqual(["say_to", "set_gate", "note", "say_aloud", "seize"]);
+    expect(allowedVerbsFor("memory", view)).toEqual(["note"]);
+    const scene = buildDecisionMessages({ kind: "scene", view, scene: ["CE QUE TU VOIS EN CE MOMENT : Le voyageur se tient contre la grande porte fermee."] });
+    expect(scene.user).toContain("CE QUE TU VOIS EN CE MOMENT : Le voyageur se tient contre la grande porte fermee.");
+    expect(scene.user).toContain("- voyageur : le voyageur");
+    expect(scene.user).toContain(`{"verb":"seize","who":"<personne ou voyageur>"}`);
+    const memory = buildDecisionMessages({ kind: "memory", view, scene: ["- Le voyageur, a toi : « Je m'appelle Melvyn. »"] });
+    expect(memory.user).toContain("- Le voyageur, a toi : « Je m'appelle Melvyn. »");
+    expect(memory.user).toContain("N'ecris que ce que tu as reellement entendu ou vu");
+    expect(memory.user).not.toContain("- voyageur : le voyageur");
+  });
+});
+
 describe("decision prompts", () => {
   test("the turn prompt lists only what this character can do", () => {
     const guard = buildDecisionMessages({ kind: "turn", view: makeView("olaf"), userText: "u", npcReply: "r" });
-    expect(guard.allowed).toEqual(["say_to", "set_gate", "note"]);
+    expect(guard.allowed).toEqual(["say_to", "set_gate", "seize"]);
     expect(guard.user).toContain(`{"verb":"set_gate","state":"open"}`);
     expect(guard.user).not.toContain(`"verb":"assign"`);
     expect(guard.user).not.toContain("Lieux :");

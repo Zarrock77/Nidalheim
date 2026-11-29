@@ -60,6 +60,7 @@ export interface WorldNpc {
 export interface WorldPlayer {
   place: string | null;
   zone: string | null;
+  hears: Witness[] | null;
 }
 
 export interface Perception {
@@ -135,13 +136,27 @@ export interface VillageStateRow {
   revision: number;
 }
 
-export const VILLAGE_EVENT_KINDS = ["day_started", "night_started", "villager_attacked", "npc_killed"] as const;
+export const SCENE_EVENT_KINDS = ["gate_approach", "gate_contact", "gate_crossed", "encounter"] as const;
+export const VILLAGE_EVENT_KINDS = ["day_started", "night_started", "villager_attacked", "npc_killed", ...SCENE_EVENT_KINDS] as const;
 export type VillageEventKind = (typeof VILLAGE_EVENT_KINDS)[number];
+export type SceneEventKind = (typeof SCENE_EVENT_KINDS)[number];
+export const PLAYER_ID = "player";
+const MAX_WITNESSES = 8;
+
+export interface Witness {
+  id: string;
+  distance: number | null;
+}
 
 export interface VillageEvent {
   kind: VillageEventKind;
   npc: string | null;
   params: Record<string, unknown>;
+  witnesses?: Witness[];
+}
+
+export function isSceneEvent(kind: VillageEventKind): kind is SceneEventKind {
+  return (SCENE_EVENT_KINDS as readonly string[]).includes(kind);
 }
 
 export interface VillageStatePayload {
@@ -306,9 +321,19 @@ export function parseWorldSync(raw: unknown, addressedNpc: string | null = null)
     gate: isOneOf(GATE_STATES, r.gate) ? r.gate : null,
     places: parsePlaces(r.places),
     npcs: parseNpcs(r.npcs),
-    player: player ? { place: asId(player.place), zone: asId(player.zone) } : null,
+    player: player ? { place: asId(player.place), zone: asId(player.zone), hears: parseWitnesses(player.hears) } : null,
     perception: parsePerception(r.perception, addressedNpc),
   };
+}
+
+function parseWitnesses(raw: unknown): Witness[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: Witness[] = [];
+  for (const entry of raw.slice(0, MAX_WITNESSES * 2)) {
+    const id = asId(asDict(entry)?.npc);
+    if (id && !out.some((w) => w.id === id)) out.push({ id, distance: asDistance(asDict(entry)?.distance) });
+  }
+  return out;
 }
 
 function plainParams(raw: unknown): Record<string, unknown> {
@@ -326,7 +351,10 @@ export function parseVillageEvent(raw: unknown): VillageEvent | null {
   const r = asDict(lowerKeys(raw));
   if (!r || r.type !== "village_event") return null;
   if (!isOneOf(VILLAGE_EVENT_KINDS, r.kind)) return null;
-  return { kind: r.kind, npc: asId(r.npc), params: plainParams(r.params) };
+  const event: VillageEvent = { kind: r.kind, npc: asId(r.npc), params: plainParams(r.params) };
+  const witnesses = parseWitnesses(r.witnesses)?.slice(0, MAX_WITNESSES) ?? [];
+  if (witnesses.length) event.witnesses = witnesses;
+  return event;
 }
 
 export function statePayload(snapshot: Pick<VillageSnapshot, "village" | "roles" | "villagers" | "state" | "assignments">): VillageStatePayload {

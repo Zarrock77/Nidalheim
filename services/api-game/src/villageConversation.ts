@@ -9,7 +9,7 @@ import { buildSystemPrompt } from "./systemPrompt.js";
 import { callProviders, defaultProviders, JSON_ONLY, type DecisionProvider } from "./villageDecision.js";
 import { customsLines, de, formatHour, instructionsFor, placeName } from "./villagePrompt.js";
 import { pushToUser } from "./villagePush.js";
-import { afterVillageTurn, decisionsEnabled, loadSnapshot, loadVillageView, resolveMembership } from "./villageService.js";
+import { afterVillageTurn, decisionsEnabled, loadSnapshot, loadVillageView, rememberScene, resolveMembership } from "./villageService.js";
 import { listJournal } from "./villageStore.js";
 import { asDict, asDistance, asId, viewFrom, type VillageMembership, type VillageSnapshot, type VillageView } from "./villageTypes.js";
 import { worldView } from "./villageWorld.js";
@@ -28,6 +28,7 @@ const STAGE_HOLD_MS = 90_000;
 const JOURNAL_NOTES = 4;
 const PERSONA_CHARS = 240;
 const DEFAULT_FLOOR_CALLS_PER_DAY = 80;
+const MEMORY_QUIET_MS = 20_000;
 
 export interface Hearer {
   id: string;
@@ -47,6 +48,7 @@ export interface SceneLine {
   text: string;
   hearers: string[];
   storedFor: string | null;
+  act?: boolean;
 }
 
 export interface VoiceTts {
@@ -100,6 +102,8 @@ interface PlayerConversation {
   epoch: number;
   tail: Promise<void>;
   budget: { day: number; calls: number };
+  remembered: Map<string, number>;
+  memoryTimer: ReturnType<typeof setTimeout> | null;
 }
 
 interface Stage {
@@ -117,6 +121,7 @@ export function setConversationDeps(next: ConversationDeps | null): void {
 }
 
 export function resetConversations(): void {
+  for (const conversation of conversations.values()) if (conversation.memoryTimer) clearTimeout(conversation.memoryTimer);
   conversations.clear();
   stages.clear();
   deps = {};
@@ -129,7 +134,7 @@ function fail(scope: string, err: unknown): void {
 function conversationOf(userId: string): PlayerConversation {
   let conversation = conversations.get(userId);
   if (!conversation) {
-    conversation = { routing: null, scene: [], epoch: 0, tail: Promise.resolve(), budget: { day: 0, calls: 0 } };
+    conversation = { routing: null, scene: [], epoch: 0, tail: Promise.resolve(), budget: { day: 0, calls: 0 }, remembered: new Map(), memoryTimer: null };
     conversations.set(userId, conversation);
   }
   return conversation;
@@ -194,19 +199,46 @@ export function clearConversation(userId: string): void {
   conversation.scene = [];
   conversation.routing = null;
   conversation.epoch++;
+  conversation.remembered.clear();
+  if (conversation.memoryTimer) clearTimeout(conversation.memoryTimer);
+  conversation.memoryTimer = null;
 }
 
-function addLine(userId: string, line: Omit<SceneLine, "at">, now: number = Date.now()): void {
+export function addLine(userId: string, line: Omit<SceneLine, "at">, now: number = Date.now()): void {
   const conversation = conversationOf(userId);
   conversation.scene = conversation.scene.filter((l) => now - l.at <= SCENE_TTL_MS);
   conversation.scene.push({ ...line, at: now });
   if (conversation.scene.length > SCENE_MAX_LINES) conversation.scene.splice(0, conversation.scene.length - SCENE_MAX_LINES);
+  if (conversation.memoryTimer) clearTimeout(conversation.memoryTimer);
+  conversation.memoryTimer = setTimeout(() => flushMemories(userId), MEMORY_QUIET_MS);
+  conversation.memoryTimer.unref?.();
+}
+
+function involves(line: SceneLine, id: string): boolean {
+  return line.speaker === id || line.to === id || line.hearers.includes(id);
+}
+
+export function flushMemories(userId: string, now: number = Date.now()): void {
+  const conversation = conversations.get(userId);
+  if (!conversation) return;
+  if (conversation.memoryTimer) clearTimeout(conversation.memoryTimer);
+  conversation.memoryTimer = null;
+  const recent = conversation.scene.filter((l) => now - l.at <= SCENE_TTL_MS);
+  const ids = new Set<string>();
+  for (const line of recent) for (const id of [line.speaker, line.to, ...line.hearers]) if (id && id !== VOYAGEUR) ids.add(id);
+  for (const id of ids) {
+    const since = conversation.remembered.get(id) ?? 0;
+    const lived = recent.filter((l) => l.at > since && involves(l, id));
+    if (!lived.length) continue;
+    conversation.remembered.set(id, now);
+    rememberScene(userId, id, lived);
+  }
 }
 
 function heardBy(userId: string, ids: string[], keep: (line: SceneLine) => boolean = () => true, now: number = Date.now()): SceneLine[] {
   return (conversations.get(userId)?.scene ?? [])
     .filter((l) => now - l.at <= SCENE_TTL_MS && keep(l))
-    .filter((l) => ids.some((id) => l.speaker === id || l.to === id || l.hearers.includes(id)))
+    .filter((l) => ids.some((id) => involves(l, id)))
     .slice(-SCENE_PROMPT_LINES);
 }
 
@@ -237,6 +269,7 @@ function audienceLabel(snapshot: VillageSnapshot, to: string | null, self: strin
 }
 
 function lineText(snapshot: VillageSnapshot, line: SceneLine, self: string | null): string {
+  if (line.act) return `- ${speakerLabel(snapshot, line.speaker, self)} (geste) : ${line.text}.`;
   return `- ${speakerLabel(snapshot, line.speaker, self)}, ${audienceLabel(snapshot, line.to, self)} : « ${line.text} »`;
 }
 
@@ -245,7 +278,7 @@ export function sceneSection(view: VillageView, lines: SceneLine[], company: Hea
   const self = view.self.id;
   const out: string[] = [];
   if (lines.length) {
-    out.push("CE QUI SE DIT AUTOUR DE TOI (ce que tu as entendu, du plus ancien au plus recent) :");
+    out.push("CE QUI SE DIT ET SE FAIT AUTOUR DE TOI (ce que tu as entendu et vu, du plus ancien au plus recent) :");
     for (const line of lines) out.push(lineText(snapshot, line, self));
   }
   const others = company.filter((h) => h.id !== self && snapshot.villagers.some((v) => v.id === h.id));
@@ -546,7 +579,7 @@ function interjectionNote(snapshot: VillageSnapshot | null, decision: FloorDecis
   if (decision.to === VOYAGEUR) audience = "au voyageur";
   else if (decision.to) audience = `a ${snapshot ? nameIn(snapshot, decision.to) : decision.to}`;
   return [
-    "NOTE : personne ne t'a adresse la parole. Tu prends la parole de toi-meme dans ce qui se dit autour de toi (voir CE QUI SE DIT AUTOUR DE TOI)",
+    "NOTE : personne ne t'a adresse la parole. Tu prends la parole de toi-meme dans ce qui se dit autour de toi (voir CE QUI SE DIT ET SE FAIT AUTOUR DE TOI)",
     decision.reason ? `, parce que : ${decision.reason}` : "",
     `. Tu t'adresses ${audience}. Une ou deux phrases courtes, avec tes propres mots : ne reprends jamais ce que quelqu'un vient de dire.`,
   ].join("");

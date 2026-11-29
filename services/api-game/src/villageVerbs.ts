@@ -1,6 +1,6 @@
-import { GATE_CONTROL_TAG, type Assignment, type GateDecision, type Instruction, type VillagePlace, type VillageRole, type VillageView, type Villager } from "./villageTypes.js";
+import { GATE_CONTROL_TAG, PLAYER_ID, type Assignment, type GateDecision, type Instruction, type VillagePlace, type VillageRole, type VillageView, type Villager } from "./villageTypes.js";
 
-export const VERB_NAMES = ["say_to", "assign", "unassign", "set_role", "instruct", "revoke_instruction", "set_gate", "note"] as const;
+export const VERB_NAMES = ["say_to", "assign", "unassign", "set_role", "instruct", "revoke_instruction", "set_gate", "say_aloud", "seize", "note"] as const;
 export type VerbName = (typeof VERB_NAMES)[number];
 
 export const MAX_VERBS_PER_DECISION = 8;
@@ -8,6 +8,8 @@ const MAX_MESSAGE_CHARS = 600;
 const MAX_INSTRUCTION_CHARS = 400;
 const MAX_NOTE_CHARS = 600;
 const MAX_LABEL_CHARS = 120;
+export const SEIZE_REACH_M = 30;
+const TRAVELER = "voyageur";
 
 export type VillageVerb =
   | { verb: "say_to"; to: string; text: string }
@@ -17,6 +19,8 @@ export type VillageVerb =
   | { verb: "instruct"; targetNpc: string | null; targetRole: string | null; text: string }
   | { verb: "revoke_instruction"; id: string }
   | { verb: "set_gate"; state: GateDecision }
+  | { verb: "say_aloud"; to: string | null; text: string }
+  | { verb: "seize"; who: string }
   | { verb: "note"; text: string };
 
 export interface VerbRefs {
@@ -59,6 +63,14 @@ export const VERB_CATALOG: Record<VerbName, VerbCatalogEntry> = {
   set_gate: {
     shape: `{"verb":"set_gate","state":"open"} ou {"verb":"set_gate","state":"closed"}`,
     describe: "ouvrir ou fermer la grande porte ; possible seulement si quelqu'un de vivant se tient a un poste d'ou on la manoeuvre",
+  },
+  say_aloud: {
+    shape: `{"verb":"say_aloud","to":"<personne, voyageur, ou null>","text":"..."}`,
+    describe: "dire quelque chose a voix haute, la ou tu es : ceux qui sont pres de toi l'entendent, le voyageur compris ; to designe a qui tu t'adresses (null : a tous ceux qui sont la)",
+  },
+  seize: {
+    shape: `{"verb":"seize","who":"<personne ou voyageur>"}`,
+    describe: `saisir de force quelqu'un que tu vois, a moins de ${SEIZE_REACH_M} m (tu vas jusqu'a lui), et l'eloigner d'une dizaine de pas de la grande porte, du cote ou il se trouve`,
   },
   note: {
     shape: `{"verb":"note","text":"..."}`,
@@ -118,6 +130,24 @@ export function resolvePlace(view: VillageView, value: unknown): VillagePlace | 
   if (!wanted) return null;
   const places = view.world.places;
   return places.find((p) => p.id === wanted) ?? places.find((p) => same(p.id, wanted)) ?? places.find((p) => p.name !== "" && same(p.name, wanted)) ?? null;
+}
+
+export function resolvePerson(view: VillageView, value: unknown): string | null {
+  const wanted = ref(value);
+  if (!wanted) return null;
+  if (wanted === PLAYER_ID || same(wanted, TRAVELER) || same(wanted, `le ${TRAVELER}`)) return PLAYER_ID;
+  return resolveVillager(view, wanted)?.id ?? null;
+}
+
+export function personName(view: VillageView, id: string): string {
+  return id === PLAYER_ID ? `le ${TRAVELER}` : nameOf(view, id);
+}
+
+function seenDistance(view: VillageView, who: string): number | null | undefined {
+  const perception = view.world.perception;
+  if (!perception || perception.npc !== view.self.id) return undefined;
+  const seen = perception.sees.find((s) => s.who === who);
+  return seen ? seen.distance : undefined;
 }
 
 function isSubordinate(view: VillageView, villager: Villager): boolean {
@@ -274,6 +304,28 @@ export function validateVerb(raw: unknown, view: VillageView, allowed: readonly 
       return { ok: false, reason: "set_gate : personne de vivant ne se tient ni n'est de service a un poste d'ou l'on manoeuvre la grande porte ; elle ne peut pas bouger" };
     }
     return { ok: true, verb: { verb, state: r.state } };
+  }
+
+  if (verb === "say_aloud") {
+    const text = checkText(verb, "text", r.text, MAX_MESSAGE_CHARS);
+    if (!text.ok) return text;
+    if (!ref(r.to)) return { ok: true, verb: { verb, to: null, text: text.text } };
+    const to = resolvePerson(view, r.to);
+    if (!to) return { ok: false, reason: `say_aloud : "${ref(r.to)}" n'est ni le voyageur ni un membre du village` };
+    if (to === view.self.id) return { ok: false, reason: "say_aloud : tu ne peux pas te parler a toi-meme" };
+    return { ok: true, verb: { verb, to, text: text.text } };
+  }
+
+  if (verb === "seize") {
+    const who = resolvePerson(view, r.who);
+    if (!who) return { ok: false, reason: `seize : "${ref(r.who) || "(vide)"}" n'est ni le voyageur ni un membre du village` };
+    if (who === view.self.id) return { ok: false, reason: "seize : tu ne peux pas te saisir toi-meme" };
+    const distance = seenDistance(view, who);
+    if (distance === undefined) return { ok: false, reason: `seize : tu ne vois pas ${personName(view, who)} en ce moment` };
+    if (distance !== null && distance > SEIZE_REACH_M) {
+      return { ok: false, reason: `seize : ${personName(view, who)} est a ${Math.round(distance)} m, trop loin pour que tu le saisisses` };
+    }
+    return { ok: true, verb: { verb, who } };
   }
 
   const text = checkText(verb, "text", r.text, MAX_NOTE_CHARS);

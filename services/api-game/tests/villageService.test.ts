@@ -103,7 +103,14 @@ jest.unstable_mockModule("../src/villageStore.js", () => ({
   },
 }));
 
+jest.unstable_mockModule("../src/npcStore.js", () => ({
+  getNpc: async (id: string) => ({ id, name: id, systemPrompt: "", voiceId: null, ttsModel: null, llmModel: null }),
+  invalidate: () => {},
+  invalidateAll: () => {},
+}));
+
 const service = await import("../src/villageService.js");
+const conversation = await import("../src/villageConversation.js");
 const { resetVillageSockets } = await import("../src/villagePush.js");
 const { resetWorlds } = await import("../src/villageWorld.js");
 
@@ -162,6 +169,7 @@ beforeEach(() => {
   directoriesFail = false;
   nextId = 1;
   service.resetVillageService();
+  conversation.resetConversations();
   resetVillageSockets();
   resetWorlds();
   delete process.env.VILLAGE_DECISIONS;
@@ -519,6 +527,116 @@ describe("after a dialogue turn", () => {
     service.afterVillageTurn("u", await service.resolveMembership("u", "olaf"), "Quoi de neuf ?", "Rien.");
     await settle("u");
     expect(player("u").messages[0].handledAt).toBeNull();
+  });
+});
+
+describe("scenes the villagers witness", () => {
+  const HEARD_BY = (...ids: string[]) => ({ ...SYNC, player: { zone: "exterieur", hears: ids.map((npc) => ({ npc, distance: 3 })) } });
+  const gateEvent = (kind: string, npc: string, side: string, witnesses: Array<[string, number]>) => ({
+    type: "village_event",
+    kind,
+    npc,
+    params: { side },
+    witnesses: witnesses.map(([w, distance]) => ({ npc: w, distance })),
+  });
+
+  test("someone against the closed gate: the witnesses decide in turn from the closest, each seeing what the others did", async () => {
+    const model = llm((system) =>
+      speaker(system) === "Olaf" ? [{ verb: "say_aloud", to: "voyageur", text: "Halte ! Qui es-tu ?" }, { verb: "seize", who: "voyageur" }] : [],
+    );
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "olaf", HEARD_BY("olaf", "ulf"));
+    service.handleVillageEvent("u", gateEvent("gate_contact", "player", "exterieur", [["ulf", 9], ["olaf", 2]]));
+    await settle("u");
+    expect(model.calls.map((c) => speaker(c.system))).toEqual(["Olaf", "Ulf"]);
+    expect(model.calls[0].user).toContain("CE QUE TU VOIS EN CE MOMENT : Le voyageur se tient contre la grande porte fermee, du cote de l'exterieur.");
+    expect(sent).toContainEqual({ type: "npc_say", npc: "olaf", text: "Halte ! Qui es-tu ?" });
+    expect(sent).toContainEqual({ type: "village_act", act: "seize", npc: "olaf", who: "player" });
+    expect(model.calls[1].user).toContain("- Olaf, au voyageur : « Halte ! Qui es-tu ? »");
+    expect(model.calls[1].user).toContain("- Olaf (geste) : saisit le voyageur et l'eloigne de la grande porte.");
+  });
+
+  test("a villager spoken to aloud may answer or act in turn", async () => {
+    const model = llm((system, user) => {
+      if (speaker(system) === "Olaf" && user.includes("se tient contre")) return [{ verb: "say_aloud", to: "ulf", text: "Ulf, ouvre a Sten." }];
+      if (speaker(system) === "Ulf" && user.includes("Olaf vient de te parler a voix haute.")) return [{ verb: "set_gate", state: "open" }];
+      return [];
+    });
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "olaf", HEARD_BY("olaf"));
+    service.handleVillageEvent("u", gateEvent("gate_contact", "sten", "village", [["olaf", 3], ["ulf", 8]]));
+    await settle("u");
+    expect(model.calls.map((c) => speaker(c.system))).toEqual(["Olaf", "Ulf", "Ulf"]);
+    expect(model.calls[0].user).toContain("Sten se tient contre la grande porte fermee, du cote du village. Son planning l'appelle en ce moment a ce travail : garde devant la grande porte (le poste de gauche devant la grande porte).");
+    expect(player("u").state.gate).toBe("open");
+  });
+
+  test("strangers to the village and unknown witnesses start nothing", async () => {
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", SYNC);
+    service.handleVillageEvent("u", gateEvent("gate_approach", "bandit", "exterieur", [["olaf", 3]]));
+    service.handleVillageEvent("u", gateEvent("gate_approach", "player", "exterieur", [["bandit", 3]]));
+    service.handleVillageEvent("u", gateEvent("gate_crossed", "player", "village", []));
+    await settle("u");
+    expect(model.calls).toHaveLength(0);
+  });
+
+  test("villagers side by side may talk; it is voiced only for a player within earshot", async () => {
+    const other = (system: string): string => (speaker(system) === "Olaf" ? "sten" : "olaf");
+    const model = llm((system, user) => {
+      if (user.includes("Je le savais deja.")) return [];
+      if (user.includes("Personne ne dit rien pour l'instant.")) return [{ verb: "say_aloud", to: other(system), text: "Le voyageur s'appelle Melvyn." }];
+      if (user.includes("vient de te parler a voix haute.")) return [{ verb: "say_aloud", to: other(system), text: "Je le savais deja." }];
+      return [];
+    });
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "olaf", HEARD_BY());
+    service.handleVillageEvent("u", { type: "village_event", kind: "encounter", npc: "olaf", witnesses: [{ npc: "sten", distance: 4 }] });
+    await settle("u");
+    expect(model.calls).toHaveLength(3);
+    expect(model.calls[0].user).toMatch(/tu es pres de (Sten|Olaf) \(a 4 m\)\. Personne ne dit rien pour l'instant\./);
+    expect(sent.filter((m) => m.type === "npc_say")).toEqual([]);
+    expect(model.calls[2].user).toContain("« Je le savais deja. »");
+  });
+
+  test("an encounter waits while one of them is talking with the player", async () => {
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", SYNC);
+    conversation.setRouting("u", { to: "olaf", hearers: [{ id: "olaf", distance: 2 }], at: Date.now() });
+    service.handleVillageEvent("u", { type: "village_event", kind: "encounter", npc: "sten", witnesses: [{ npc: "olaf", distance: 4 }] });
+    await settle("u");
+    expect(model.calls).toHaveLength(0);
+  });
+
+  test("what was heard is remembered by each villager present, in his own notes, once", async () => {
+    const model = llm((_system, user) => (user.includes("Ecris avec note") ? [{ verb: "note", text: "Le voyageur s'appelle Melvyn." }] : []));
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", SYNC);
+    conversation.addLine("u", { speaker: "voyageur", to: "olaf", text: "Je m'appelle Melvyn.", hearers: ["olaf", "ulf"], storedFor: "olaf" });
+    conversation.flushMemories("u");
+    await settle("u");
+    const byWho = new Map(model.calls.map((c) => [speaker(c.system), c.user]));
+    expect([...byWho.keys()].sort()).toEqual(["Olaf", "Ulf"]);
+    expect(byWho.get("Olaf")).toContain("- Le voyageur, a toi : « Je m'appelle Melvyn. »");
+    expect(byWho.get("Ulf")).toContain("- Le voyageur, a Olaf : « Je m'appelle Melvyn. »");
+    expect(player("u").journal.map((n) => [n.npc, n.text]).sort()).toEqual([
+      ["olaf", "Le voyageur s'appelle Melvyn."],
+      ["ulf", "Le voyageur s'appelle Melvyn."],
+    ]);
+    conversation.flushMemories("u");
+    await settle("u");
+    expect(model.calls).toHaveLength(2);
   });
 });
 

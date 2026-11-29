@@ -15,13 +15,14 @@ import {
   type VillageVerb,
 } from "./villageVerbs.js";
 
-export type DecisionKind = "turn" | "day" | "night_report" | "night_decision";
+export type DecisionKind = "turn" | "day" | "night_report" | "night_decision" | "scene" | "memory";
 
 export interface DecisionRequest {
   kind: DecisionKind;
   view: VillageView;
   userText?: string;
   npcReply?: string;
+  scene?: string[];
 }
 
 export interface DecisionProvider {
@@ -74,6 +75,9 @@ export function defaultProviders(): DecisionProvider[] {
 export function allowedVerbsFor(kind: DecisionKind, view: VillageView): VerbName[] {
   const permitted = permittedVerbs(view);
   if (kind === "night_report") return permitted.filter((v) => v === "say_to" || v === "note");
+  if (kind === "memory") return ["note"];
+  if (kind === "turn") return [...permitted.filter((v) => v !== "note"), "seize"];
+  if (kind === "scene") return [...permitted, "say_aloud", "seize"];
   return permitted;
 }
 
@@ -85,6 +89,7 @@ export function buildReferences(view: VillageView, allowed: readonly VerbName[])
   const refs: VerbRefs = { assignments: new Map(), instructions: new Map() };
   const commands = view.subordinates.length > 0;
   const lines = ["REFERENCES (identifiants a recopier tels quels dans le JSON, jamais dans un texte) :", "Personnes :"];
+  if (allowed.includes("say_aloud") || allowed.includes("seize")) lines.push("- voyageur : le voyageur");
   for (const v of view.snapshot.villagers) {
     if (v.id === view.self.id) continue;
     const link = view.superior?.id === v.id ? "ton superieur direct" : view.subordinates.some((s) => s.id === v.id) ? "sous tes ordres directs" : "hors de ton autorite";
@@ -163,7 +168,6 @@ function turnPrompt(req: DecisionRequest, allowed: readonly VerbName[], referenc
     `Reponse ${de(name)} : « ${req.npcReply ?? ""} »`,
     "",
     `Extrais UNIQUEMENT les actions EFFECTIVEMENT decidees ou accomplies par ${name} dans cette reponse. Ignore ce qu'il refuse, envisage, conditionne ou promet pour plus tard, et ce qu'il se contente de decrire ou de rappeler. Un ordre deja en vigueur qu'il ne fait que repeter n'est pas une nouvelle action.`,
-    "N'utilise note que si le personnage vient d'apprendre quelque chose qu'il voudra se rappeler plus tard (un nom, une promesse, un fait marquant).",
     ...formatLines(view),
   );
   return lines.join("\n");
@@ -176,6 +180,22 @@ function momentInstruction(req: DecisionRequest): string[] {
     return [
       `C'est l'aube du jour ${day}. Personne ne te parle : tu fais le point seul avant que la journee commence.`,
       "Relis ce que tu sais (consignes, messages, comptes rendus, faits mesures, plannings, ton journal) et decide de ce que tu fais maintenant. C'est toi qui juges : tu peux aussi ne rien changer.",
+    ];
+  }
+  if (kind === "scene") {
+    return [
+      ...(req.scene ?? []),
+      "",
+      "Personne ne te demande rien : decide toi-meme de ce que tu fais maintenant, selon ton caractere, tes consignes, les usages du village et ce que tu sais. Tu peux aussi ne rien faire.",
+      "Si tu parles, c'est a voix haute avec say_aloud, en une ou deux phrases, comme tu parlerais vraiment. Reste coherent avec ce qui vient de se dire et de se faire autour de toi.",
+    ];
+  }
+  if (kind === "memory") {
+    return [
+      ...(req.scene ?? []),
+      "",
+      "Personne ne te demande rien. Ecris avec note ce que tu voudras te rappeler plus tard de ce que tu viens d'entendre et de voir, a ta facon et en peu de mots : un nom, qui est qui, ce que quelqu'un a fait, promis ou annonce, une nouvelle qui compte.",
+      "N'ecris que ce que tu as reellement entendu ou vu, sans rien supposer ni ajouter. Si rien ne merite d'etre retenu, ou si ton journal le dit deja, ne fais rien.",
     ];
   }
   if (kind === "night_report") {

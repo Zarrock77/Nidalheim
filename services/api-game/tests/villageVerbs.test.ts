@@ -1,5 +1,5 @@
 import type { VillageView } from "../src/villageTypes.js";
-import { MAX_VERBS_PER_DECISION, VERB_CATALOG, VERB_NAMES, gateOperators, permittedVerbs, validateDecision, validateVerb, type VerbRefs } from "../src/villageVerbs.js";
+import { MAX_VERBS_PER_DECISION, VERB_CATALOG, VERB_NAMES, gateOperators, permittedVerbs, validateDecision, validateVerb, type VerbName, type VerbRefs } from "../src/villageVerbs.js";
 import { EMPTY_WORLD, makeSnapshot, makeView, makeWorld, worldNpc } from "./villageFixtures.js";
 
 function check(view: VillageView, raw: Record<string, unknown>, refs?: VerbRefs) {
@@ -30,7 +30,7 @@ describe("permittedVerbs", () => {
 
   test("every verb of the contract has a catalog entry", () => {
     expect([...VERB_NAMES].sort()).toEqual(Object.keys(VERB_CATALOG).sort());
-    expect(VERB_NAMES).toHaveLength(8);
+    expect(VERB_NAMES).toHaveLength(10);
     expect(MAX_VERBS_PER_DECISION).toBe(8);
   });
 });
@@ -154,6 +154,37 @@ describe("revoke_instruction", () => {
     expect(check(second(), { verb: "revoke_instruction", id: "c1" }, refs)).toEqual({ ok: true, verb: { verb: "revoke_instruction", id: "i-watch" } });
     refused(second(), { verb: "revoke_instruction", id: "i-chief" }, "cette consigne vient de Ragnvald");
     refused(second(), { verb: "revoke_instruction", id: "nope" }, "n'existe pas ou n'est plus en vigueur");
+  });
+});
+
+describe("say_aloud and seize", () => {
+  const PHYSICAL: VerbName[] = ["say_aloud", "seize"];
+  const seeing = (sees: Array<{ who: string; distance: number | null }>): VillageView =>
+    makeView("olaf", { world: makeWorld({ perception: { npc: "olaf", sees, nearby: [], reachable: [], blocked: [] } }) });
+  const reason = (view: VillageView, raw: Record<string, unknown>): string => {
+    const result = validateVerb(raw, view, PHYSICAL);
+    return result.ok ? "" : result.reason;
+  };
+
+  test("say_aloud speaks to the traveller, to a villager or to everyone there", () => {
+    const view = makeView("olaf");
+    expect(validateVerb({ verb: "say_aloud", to: "voyageur", text: "Halte !" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "say_aloud", to: "player", text: "Halte !" } });
+    expect(validateVerb({ verb: "say_aloud", to: "Ulf", text: "Ouvre !" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "say_aloud", to: "ulf", text: "Ouvre !" } });
+    expect(validateVerb({ verb: "say_aloud", to: null, text: "Fermez !" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "say_aloud", to: null, text: "Fermez !" } });
+    expect(reason(view, { verb: "say_aloud", to: "olaf", text: "Moi." })).toContain("toi-meme");
+    expect(reason(view, { verb: "say_aloud", to: "bandit", text: "Toi." })).toContain("ni le voyageur ni un membre du village");
+    expect(reason(view, { verb: "say_aloud", to: "ulf", text: " " })).toContain("text est vide");
+  });
+
+  test("seize reaches only someone the villager sees, close enough", () => {
+    expect(validateVerb({ verb: "seize", who: "le voyageur" }, seeing([{ who: "player", distance: 4 }]), PHYSICAL)).toEqual({ ok: true, verb: { verb: "seize", who: "player" } });
+    expect(validateVerb({ verb: "seize", who: "Sten" }, seeing([{ who: "sten", distance: null }]), PHYSICAL)).toEqual({ ok: true, verb: { verb: "seize", who: "sten" } });
+    expect(reason(seeing([{ who: "sten", distance: 3 }]), { verb: "seize", who: "voyageur" })).toContain("tu ne vois pas le voyageur");
+    expect(reason(makeView("olaf"), { verb: "seize", who: "voyageur" })).toContain("tu ne vois pas le voyageur");
+    expect(reason(seeing([{ who: "player", distance: 45 }]), { verb: "seize", who: "voyageur" })).toContain("trop loin");
+    expect(reason(seeing([{ who: "olaf", distance: 0 }]), { verb: "seize", who: "olaf" })).toContain("toi-meme");
+    expect(reason(makeView("olaf"), { verb: "seize", who: "voyageur" })).not.toBe("");
+    expect(validateVerb({ verb: "seize", who: "voyageur" }, seeing([{ who: "player", distance: 4 }]), permittedVerbs(makeView("olaf"))).ok).toBe(false);
   });
 });
 
