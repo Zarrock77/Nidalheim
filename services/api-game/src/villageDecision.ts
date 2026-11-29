@@ -51,7 +51,7 @@ export interface DecisionMessages {
 
 const MAX_ATTEMPTS = 3;
 const CALL_TIMEOUT_MS = 30_000;
-const JSON_ONLY = "Tu generes UNIQUEMENT du JSON strict conforme au schema demande. Aucun texte hors JSON.";
+export const JSON_ONLY = "Tu generes UNIQUEMENT du JSON strict conforme au schema demande. Aucun texte hors JSON.";
 const GATE_FR: Record<string, string> = { open: "ouverte", closed: "fermee", opening: "en train de s'ouvrir", closing: "en train de se fermer" };
 
 let cachedProviders: { key: string; providers: DecisionProvider[] } | null = null;
@@ -185,8 +185,8 @@ function momentInstruction(req: DecisionRequest): string[] {
     ];
   }
   return [
-    `La nuit tombe sur le jour ${day}. Tu viens de recevoir des comptes rendus ou des messages, personne ne te parle.`,
-    "Lis-les, puis decide de ce que tu fais. C'est toi qui juges : tu peux aussi ne rien changer.",
+    `La nuit tombe sur le jour ${day}. Personne ne te parle : tu fais le point seul avant la nuit.`,
+    "Relis ce que tu sais (comptes rendus et messages recus, consignes, plannings, faits mesures, ton journal) et decide de ce que tu fais maintenant. C'est toi qui juges : tu peux aussi ne rien changer.",
   ];
 }
 
@@ -217,7 +217,7 @@ export function buildDecisionMessages(req: DecisionRequest): DecisionMessages {
   return { system, user, refs, allowed };
 }
 
-async function callProviders(
+export async function callProviders(
   providers: DecisionProvider[],
   convo: Array<{ role: "system" | "user" | "assistant"; content: string }>,
   spend: () => boolean,

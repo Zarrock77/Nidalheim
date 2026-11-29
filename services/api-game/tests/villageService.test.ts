@@ -337,7 +337,7 @@ describe("decision moments", () => {
     service.handleVillageEvent("u", { type: "village_event", kind: "night_started" });
     await settle("u");
 
-    expect(model.calls.map((c) => speaker(c.system))).toEqual(["Gunnar", "Ragnvald"]);
+    expect(model.calls.map((c) => speaker(c.system))).toEqual(["Gunnar", "Ragnvald", "Gunnar"]);
     expect(model.calls[0].user).toContain("C'est l'heure de rendre compte a Ragnvald.");
     expect(model.calls[0].user).not.toContain(`"verb":"assign"`);
     expect(model.calls[1].system).toContain("Compte rendu [nouveau] du jour 1 : « La porte a tenu, Sten a quitte son poste une heure. »");
@@ -347,13 +347,14 @@ describe("decision moments", () => {
     expect(p.messages[0].handledAt).not.toBeNull();
   });
 
-  test("a superior who received nothing does not decide at night", async () => {
+  test("every leader takes stock at nightfall, even without news", async () => {
     const model = llm(() => []);
     service.setVillageDecisionDeps({ providers: [model.provider] });
     await service.onTextConnected("u", socket().ws);
     service.handleVillageEvent("u", { type: "village_event", kind: "night_started" });
     await settle("u");
-    expect(model.calls.map((c) => speaker(c.system))).toEqual(["Gunnar"]);
+    expect(model.calls.map((c) => speaker(c.system))).toEqual(["Gunnar", "Ragnvald", "Gunnar"]);
+    expect(model.calls[2].user).toContain("tu fais le point seul avant la nuit");
   });
 
   test("an order given at night goes down the chain the same night", async () => {
@@ -502,7 +503,7 @@ describe("after a dialogue turn", () => {
     expect(player("u").messages[0].handledAt).toBeNull();
     service.handleVillageEvent("u", { type: "village_event", kind: "night_started" });
     await settle("u");
-    expect(model.calls.map((c) => speaker(c.system)).slice(1)).toEqual(["Gunnar", "Gunnar"]);
+    expect(model.calls.map((c) => speaker(c.system)).slice(1)).toEqual(["Gunnar", "Ragnvald", "Gunnar"]);
     expect(player("u").messages[0].handledAt).not.toBeNull();
   });
 

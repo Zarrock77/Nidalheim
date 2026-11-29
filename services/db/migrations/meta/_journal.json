@@ -92,6 +92,20 @@
       "when": 1795898007826,
       "tag": "0012_village_organisation",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795956804938,
+      "tag": "0013_village_gate_night",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795958600581,
+      "tag": "0014_village_customs",
+      "breakpoints": true
     }
   ]
 }

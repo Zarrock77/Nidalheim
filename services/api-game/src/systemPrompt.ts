@@ -89,6 +89,7 @@ function villagePrompt(
   missions: ClientMission[],
   inventory: ClientInventoryItem[],
   player: ClientPlayerProgress,
+  scene: string[],
 ): string {
   const givesMissions = view.role.givesMissions;
   const lines = [
@@ -103,6 +104,7 @@ function villagePrompt(
     "",
     ...villageSituationLines(view),
   ];
+  if (scene.length) lines.push("", ...scene);
   if (givesMissions) {
     lines.push("", ...missionPreambleLines(view), ...missionLines(missions));
   }
@@ -119,8 +121,9 @@ export function buildSystemPrompt(
   inventory: ClientInventoryItem[] = [],
   player: ClientPlayerProgress = DEFAULT_PLAYER_PROGRESS,
   village: VillageView | null = null,
+  scene: string[] = [],
 ): string {
-  if (village) return villagePrompt(village, missions, inventory, player);
+  if (village) return villagePrompt(village, missions, inventory, player, scene);
 
   return [
     npc.systemPrompt,

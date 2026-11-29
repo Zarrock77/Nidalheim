@@ -12,10 +12,22 @@ class FakeSession {
   onClientAudioConfig = jest.fn(async () => {});
   shutdown = jest.fn();
 }
+const voices: string[] = [];
+class FakeCartesia {
+  onAudio = (_: string) => {};
+  onFinal = () => {};
+  onError = (_: Error) => {};
+  constructor(_key: unknown, opts: { voiceId: string }) { voices.push(opts.voiceId); }
+  start = jest.fn(async () => {});
+  beginUtterance = jest.fn();
+  sendText = jest.fn();
+  flush = jest.fn();
+  close = jest.fn();
+}
 jest.unstable_mockModule("nidalheim-voice-turn-pipeline", () => ({
   VoiceTurnSession: FakeSession,
   DeepgramStreamingSTT: class { constructor() {} },
-  CartesiaStreamingTTS: class { constructor() {} },
+  CartesiaStreamingTTS: FakeCartesia,
   ElevenLabsStreamingTTS: class { constructor() {} },
 }));
 
@@ -41,6 +53,22 @@ jest.unstable_mockModule("../src/systemPrompt.js", () => ({ buildSystemPrompt })
 const loadVillageView = jest.fn(async (_userId: string, _member: unknown): Promise<unknown> => null);
 const afterVillageTurn = jest.fn();
 jest.unstable_mockModule("../src/villageService.js", () => ({ loadVillageView, afterVillageTurn }));
+const STEN = { id: "sten", voiceId: "voix-sten" } as Npc;
+const routing = { to: "sten", hearers: [{ id: "sten", distance: 3 }, { id: "ulf", distance: 6 }], at: 0 };
+const currentRouting = jest.fn((_userId: string): unknown => null);
+const beginRoutedTurn = jest.fn(async (): Promise<unknown> => ({ responder: "sten", epoch: 1, routing }));
+const prepareReply = jest.fn(async (): Promise<unknown> => ({ npc: STEN, member: null, messages: [{ role: "system", content: "sten" }], events: [] }));
+const finishRoutedTurn = jest.fn();
+const releaseStage = jest.fn();
+jest.unstable_mockModule("../src/villageConversation.js", () => ({
+  acquireStage: jest.fn(async () => releaseStage),
+  attachVoiceOutlet: jest.fn(() => () => {}),
+  beginRoutedTurn,
+  currentRouting,
+  finishRoutedTurn,
+  prepareReply,
+  replierFor: () => ({ respond }),
+}));
 
 const { VoicePipeline } = await import("../src/voicePipeline.js");
 
@@ -48,12 +76,14 @@ beforeEach(() => {
   respond.mockClear(); appendTurn.mockClear(); loadRecent.mockClear(); releaseMissionState.mockClear(); capturedConfig = undefined;
   acquireMissionState.mockClear(); applyDeterministicMissionActions.mockClear(); buildSystemPrompt.mockClear();
   loadVillageView.mockReset(); loadVillageView.mockResolvedValue(null); afterVillageTurn.mockClear();
+  currentRouting.mockReset(); currentRouting.mockReturnValue(null); beginRoutedTurn.mockClear(); prepareReply.mockClear();
+  finishRoutedTurn.mockClear(); releaseStage.mockClear(); voices.length = 0;
 });
 
 function makePipeline(villageMember: VillageMembership | null = null) {
   const events: Record<string, unknown>[] = [];
   const ws = { readyState: 1, send: (s: string) => events.push(JSON.parse(s)), close: jest.fn() } as unknown as WebSocket;
-  const pipeline = new VoicePipeline(ws, { id: "u", username: "test" } as AuthenticatedUser, { id: "olaf" } as Npc, { villageMember });
+  const pipeline = new VoicePipeline(ws, { id: "u", username: "test" } as AuthenticatedUser, { id: "olaf", voiceId: "voix-olaf" } as Npc, { villageMember, cartesiaKey: "k" });
   return { pipeline, events, ws };
 }
 
@@ -131,4 +161,40 @@ test("once the turn is stored, it is handed to the village for extraction", asyn
   await capturedConfig.onTurnComplete("Ouvre la porte.", "Ulf ! Ouvre !");
   expect(appendTurn).toHaveBeenCalledWith("u", "olaf", "Ouvre la porte.", "Ulf ! Ouvre !", "audio");
   expect(afterVillageTurn).toHaveBeenCalledWith("u", GUARD, "Ouvre la porte.", "Ulf ! Ouvre !");
+});
+
+test("an addressed villager answers with his own voice, his reply is shown as his, and the turn goes to the village", async () => {
+  currentRouting.mockReturnValue(routing);
+  const { events } = makePipeline();
+  const tts = capturedConfig.ttsRoute.create();
+  const pending = capturedConfig.onUtterance("Sten, je peux entrer ?", () => {});
+  const started = tts.start();
+  const full = await pending;
+  await started;
+  expect(full).toBe("Bonjour.");
+  expect(beginRoutedTurn).toHaveBeenCalledWith("u", routing, "Sten, je peux entrer ?");
+  expect(voices).toEqual(["voix-sten"]);
+  capturedConfig.send({ type: "audio_start", request_id: "r1" });
+  capturedConfig.send({ type: "text", data: "Bonjour." });
+  expect(events).toContainEqual({ type: "audio_start", request_id: "r1", speaker: "sten" });
+  expect(events).toContainEqual({ type: "npc_say", npc: "sten", text: "Bonjour." });
+  expect(events.some((e) => e.type === "text")).toBe(false);
+  await capturedConfig.onTurnComplete("Sten, je peux entrer ?", "Bonjour.");
+  expect(finishRoutedTurn).toHaveBeenCalledTimes(1);
+  expect(appendTurn).not.toHaveBeenCalled();
+  tts.close();
+  expect(releaseStage).toHaveBeenCalledTimes(1);
+});
+
+test("when nobody answers, nothing is said nor stored", async () => {
+  currentRouting.mockReturnValue({ ...routing, to: null });
+  beginRoutedTurn.mockResolvedValueOnce({ responder: null, epoch: 2, routing });
+  const { events } = makePipeline();
+  const full = await capturedConfig.onUtterance("Bonjour ?", () => {});
+  expect(full).toBe("");
+  capturedConfig.send({ type: "text", data: "" });
+  expect(events.some((e) => e.type === "text" || e.type === "npc_say")).toBe(false);
+  await capturedConfig.onTurnComplete("Bonjour ?", "");
+  expect(finishRoutedTurn).not.toHaveBeenCalled();
+  expect(appendTurn).not.toHaveBeenCalled();
 });

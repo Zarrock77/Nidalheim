@@ -25,7 +25,7 @@ interface DirectoryCache {
 
 let directoryCache: DirectoryCache | null = null;
 
-interface VillageRow { id: string; name: string; lore: string | null; }
+interface VillageRow { id: string; name: string; lore: string | null; customs: string | null; }
 interface RoleRow { id: string; village_id: string; label: string; description: string | null; gives_missions: boolean; reports_daily: boolean; }
 interface VillagerRow { id: string; name: string; display_name: string | null; village_id: string; role: string; reports_to: string | null; persona: string | null; home: string | null; }
 interface StateRow { day: number; gate: string | null; revision: number; }
@@ -95,7 +95,7 @@ export async function loadDirectories(now: number = Date.now()): Promise<Directo
 async function queryDirectories(now: number): Promise<DirectoryCache> {
   const pool = getPool();
   const [villages, roles, villagers] = await Promise.all([
-    pool.query<VillageRow>(`SELECT id, name, lore FROM villages ORDER BY id`),
+    pool.query<VillageRow>(`SELECT id, name, lore, customs FROM villages ORDER BY id`),
     pool.query<RoleRow>(`SELECT id, village_id, label, description, gives_missions, reports_daily FROM village_roles ORDER BY id`),
     pool.query<VillagerRow>(
       `SELECT id, name, display_name, village_id, role, reports_to, persona, home
@@ -106,7 +106,7 @@ async function queryDirectories(now: number): Promise<DirectoryCache> {
   ]);
   const byVillage = new Map<string, VillageDirectory>();
   for (const v of villages.rows) {
-    byVillage.set(v.id, { village: { id: v.id, name: v.name, lore: v.lore ?? "" }, roles: [], villagers: [] });
+    byVillage.set(v.id, { village: { id: v.id, name: v.name, lore: v.lore ?? "", customs: v.customs ?? "" }, roles: [], villagers: [] });
   }
   for (const r of roles.rows) {
     const role: VillageRole = {

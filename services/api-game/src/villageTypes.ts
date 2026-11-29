@@ -4,6 +4,7 @@ export interface VillageInfo {
   id: string;
   name: string;
   lore: string;
+  customs: string;
 }
 
 export interface VillageRole {
@@ -212,17 +213,17 @@ export function lowerKeys(value: unknown): unknown {
   return value;
 }
 
-function asDict(value: unknown): Dict | null {
+export function asDict(value: unknown): Dict | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Dict) : null;
 }
 
-function asId(value: unknown): string | null {
+export function asId(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed ? trimmed : null;
 }
 
-function asDistance(value: unknown): number | null {
+export function asDistance(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 

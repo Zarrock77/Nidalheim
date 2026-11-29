@@ -4,6 +4,7 @@ export const villages = pgTable('villages', {
   id: varchar('id', { length: 100 }).primaryKey(),
   name: varchar('name', { length: 100 }).notNull(),
   lore: text('lore').default('').notNull(),
+  customs: text('customs').default('').notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

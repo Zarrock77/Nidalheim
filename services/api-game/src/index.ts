@@ -29,6 +29,7 @@ import {
   resolveMembership,
 } from "./villageService.js";
 import { DEFAULT_VILLAGE_ID, type VillageMembership } from "./villageTypes.js";
+import { clearConversation, handleSay, parseRouting, setRouting } from "./villageConversation.js";
 import type { AuthenticatedUser, ChatMessage, Npc } from "./types.js";
 
 config({ path: "../../infra/.env" });
@@ -187,6 +188,29 @@ function handleTextControlMessage(
     return true;
   }
 
+  if (ctrl.type === "say") {
+    const channel = {
+      userId: user.id,
+      missionState,
+      kind: "text" as const,
+      sendEvent: (event: Record<string, unknown>) => {
+        if (websocket.readyState === WebSocket.OPEN) websocket.send(JSON.stringify(event));
+      },
+    };
+    void handleSay(channel, ctrl)
+      .then((handled) => {
+        if (!handled) console.warn(`[text ${user.username}/${npc.id}] say ignore (forme inconnue)`);
+      })
+      .catch((err) => console.error(`[text ${user.username}/${npc.id}] say failed:`, (err as Error)?.message ?? err));
+    return true;
+  }
+
+  if (ctrl.type === "speech_target") {
+    const routing = parseRouting(ctrl);
+    if (routing) setRouting(user.id, routing);
+    return true;
+  }
+
   if (ctrl.type === "village_event") {
     if (!handleVillageEvent(user.id, ctrl, villageId)) {
       console.warn(`[text ${user.username}/${npc.id}] village_event ignore (forme inconnue)`);
@@ -268,6 +292,7 @@ function handleTextControlMessage(
       .then(() => console.log(`[text ${user.username}/${npc.id}] clear_history -> historique efface`))
       .catch((err) => console.error(`[text ${user.username}/${npc.id}] clear_history failed:`, (err as Error)?.message ?? err));
     resetVillage(user.id, villageId);
+    clearConversation(user.id);
     return true;
   }
 

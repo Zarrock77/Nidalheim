@@ -204,8 +204,15 @@ export function villageRuleLines(view: VillageView): string[] {
   return lines;
 }
 
+export function customsLines(view: VillageView): string[] {
+  const customs = view.snapshot.village.customs.trim();
+  return customs ? ["VALEURS ET USAGES DU VILLAGE (ce que chacun ici tient pour juste, toi compris) :", customs] : [];
+}
+
 export function villageStableLines(view: VillageView): string[] {
   const lines = [...personaLines(view), "", ...organisationLines(view)];
+  const customs = customsLines(view);
+  if (customs.length) lines.push("", ...customs);
   const places = placeLines(view);
   if (places.length) lines.push("", ...places);
   return lines;

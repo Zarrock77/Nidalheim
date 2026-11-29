@@ -12,7 +12,7 @@ import {
   type WorldView,
 } from "../src/villageTypes.js";
 
-export const VILLAGE = { id: "nidalheim", name: "Nidalheim", lore: "Village du fjord." };
+export const VILLAGE = { id: "nidalheim", name: "Nidalheim", lore: "Village du fjord.", customs: "On laisse parler celui a qui l'on s'adresse." };
 
 export const ROLES: VillageRole[] = [
   { id: "chief", villageId: "nidalheim", label: "dirigeant du village", description: "Tu diriges le village.", givesMissions: false, reportsDaily: false },

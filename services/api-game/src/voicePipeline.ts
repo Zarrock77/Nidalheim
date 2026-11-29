@@ -6,7 +6,7 @@ import {
   DeepgramStreamingSTT,
   CartesiaStreamingTTS,
   ElevenLabsStreamingTTS,
-  type TTSRoute,
+  type StreamingTTS,
   type VoiceTurnSessionMessages,
   type AudioConfigMessage,
 } from "nidalheim-voice-turn-pipeline";
@@ -16,6 +16,19 @@ import { ConversationStore } from "./conversationStore.js";
 import { applyDeterministicMissionActions } from "./missionTool.js";
 import { acquireMissionState, releaseMissionState, type MissionState } from "./missionState.js";
 import { afterVillageTurn, loadVillageView } from "./villageService.js";
+import {
+  acquireStage,
+  attachVoiceOutlet,
+  beginRoutedTurn,
+  currentRouting,
+  finishRoutedTurn,
+  prepareReply,
+  replierFor,
+  type PreparedReply,
+  type RoutedTurn,
+  type TurnChannel,
+  type VoiceTts,
+} from "./villageConversation.js";
 import type { VillageMembership } from "./villageTypes.js";
 import type { AuthenticatedUser, ChatMessage, Npc } from "./types.js";
 
@@ -56,25 +69,97 @@ const FRENCH_MESSAGES: VoiceTurnSessionMessages = {
   sttSetupErrorPrefix: "stt",
 };
 
-function makeTTSRoute(config: VoicePipelineConfig): TTSRoute {
-  const provider = (config.ttsProvider || "cartesia").toLowerCase();
-  if (provider === "elevenlabs") {
-    return {
-      persistent: false,
-      create: () => new ElevenLabsStreamingTTS(config.elevenlabsKey, {
-        voiceId: (config.elevenlabsVoiceId ?? config.voiceId) as string,
-        languageCode: config.ttsLanguageCode ?? "fr",
-      }),
-    };
+class VoicePool {
+  private readonly cartesia = new Map<string, CartesiaStreamingTTS>();
+
+  constructor(private readonly config: VoicePipelineConfig, private readonly fallback: Npc) {}
+
+  ttsFor(npc: Npc): VoiceTts {
+    const config = this.config;
+    if ((config.ttsProvider || "cartesia").toLowerCase() === "elevenlabs") {
+      const voiceId = (npc.voiceId || config.elevenlabsVoiceId || config.voiceId) as string;
+      return { tts: new ElevenLabsStreamingTTS(config.elevenlabsKey, { voiceId, languageCode: config.ttsLanguageCode ?? "fr" }), persistent: false };
+    }
+    const voiceId = (npc.voiceId || config.cartesiaVoiceId || config.voiceId) as string;
+    const modelId = (npc.id === this.fallback.id ? config.cartesiaModel : npc.ttsModel || config.cartesiaModel) ?? "sonic-3.6";
+    const key = voiceId + "|" + modelId;
+    let tts = this.cartesia.get(key);
+    if (!tts) {
+      tts = new CartesiaStreamingTTS(config.cartesiaKey, { voiceId, language: config.ttsLanguageCode ?? "fr", modelId });
+      this.cartesia.set(key, tts);
+    }
+    return { tts, persistent: true };
   }
-  return {
-    persistent: true,
-    instance: new CartesiaStreamingTTS(config.cartesiaKey, {
-      voiceId: (config.cartesiaVoiceId ?? config.voiceId) as string,
-      language: config.ttsLanguageCode ?? "fr",
-      modelId: config.cartesiaModel ?? "sonic-3.6",
-    }),
-  };
+
+  close(): void {
+    for (const tts of this.cartesia.values()) tts.close();
+    this.cartesia.clear();
+  }
+}
+
+// Une synthese par replique : elle prend la voix de celui qui parle et attend que la parole soit libre.
+class SpeakerTTS implements StreamingTTS {
+  onAudio: (pcm: string) => void = () => {};
+  onFinal: () => void = () => {};
+  onError: (error: Error) => void = () => {};
+  private inner: VoiceTts | null = null;
+  private release: (() => void) | null = null;
+  private began = false;
+  private ended = false;
+  private closed = false;
+
+  constructor(private readonly userId: string, private readonly speaker: () => Promise<Npc>, private readonly pool: VoicePool) {}
+
+  async start(): Promise<void> {
+    const npc = await this.speaker();
+    const release = await acquireStage(this.userId);
+    if (this.closed) {
+      release();
+      return;
+    }
+    this.release = release;
+    const inner = this.pool.ttsFor(npc);
+    this.inner = inner;
+    inner.tts.onAudio = (pcm) => this.onAudio(pcm);
+    inner.tts.onFinal = () => {
+      this.ended = true;
+      this.onFinal();
+    };
+    inner.tts.onError = (error) => {
+      this.ended = true;
+      this.onError(error);
+    };
+    await inner.tts.start?.();
+  }
+
+  beginUtterance(): void {
+    this.began = true;
+    this.inner?.tts.beginUtterance?.();
+  }
+
+  sendText(text: string): void {
+    if (!this.inner) throw new Error("voix indisponible");
+    this.inner.tts.sendText(text);
+  }
+
+  flush(): unknown {
+    return this.inner?.tts.flush();
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    const inner = this.inner;
+    this.inner = null;
+    if (inner) {
+      inner.tts.onAudio = () => {};
+      inner.tts.onFinal = () => {};
+      inner.tts.onError = () => {};
+      if (!inner.persistent || (this.began && !this.ended)) inner.tts.close();
+    }
+    this.release?.();
+    this.release = null;
+  }
 }
 
 /**
@@ -96,6 +181,12 @@ export class VoicePipeline {
   private _tStt = 0;
   private _tLlm = 0;
   private _turn = 0;
+  private readonly pool: VoicePool;
+  private readonly detachOutlet: () => void;
+  private speaker: Npc;
+  private speakerReady: Promise<Npc>;
+  private routed: { turn: RoutedTurn; prepared: PreparedReply } | null = null;
+  private routedMode = false;
 
   constructor(clientWs: WebSocket, user: AuthenticatedUser, npc: Npc, config: VoicePipelineConfig) {
     this.clientWs = clientWs;
@@ -115,11 +206,29 @@ export class VoicePipeline {
       openaiModel: config.openaiModel,
     });
     const conversationStore = new ConversationStore({ maxHistory: 20 });
+    this.pool = new VoicePool(config, npc);
+    this.speaker = npc;
+    this.speakerReady = Promise.resolve(npc);
+
+    const sendRaw = (event: Record<string, unknown>): void => {
+      if (this.clientWs.readyState !== WebSocket.OPEN) return;
+      this.clientWs.send(JSON.stringify(event));
+    };
+    this.detachOutlet = attachVoiceOutlet(user.id, { send: sendRaw, ttsFor: (who) => this.pool.ttsFor(who) });
+    const channel: TurnChannel = { userId: user.id, missionState: this.missionState, sendEvent: sendRaw, kind: "audio" };
 
     const send = (event: Record<string, unknown>): void => {
       if (event.type === "audio" && this._tCommit > 0) this._recordLatency();
-      if (this.clientWs.readyState !== WebSocket.OPEN) return;
-      this.clientWs.send(JSON.stringify(event));
+      if (event.type === "audio_start") {
+        sendRaw({ ...event, speaker: this.speaker.id });
+        return;
+      }
+      if (event.type === "text" && this.routedMode) {
+        const text = typeof event.data === "string" ? event.data.trim() : "";
+        if (text) sendRaw({ type: "npc_say", npc: this.speaker.id, text });
+        return;
+      }
+      sendRaw(event);
     };
 
     this.session = new VoiceTurnSession({
@@ -127,7 +236,7 @@ export class VoicePipeline {
       send,
       close: (code, reason) => { try { this.clientWs.close(code, reason); } catch { /* ignore */ } },
       stt: new DeepgramStreamingSTT(config.deepgramKey),
-      ttsRoute: makeTTSRoute(config),
+      ttsRoute: { persistent: false, create: () => new SpeakerTTS(user.id, () => this.speakerReady, this.pool) },
       messages: FRENCH_MESSAGES,
       onUtterance: async (userText, onDelta) => {
         this._tStt = Date.now();
@@ -135,6 +244,32 @@ export class VoicePipeline {
           if (this._tLlm === 0) this._tLlm = Date.now();
           onDelta(delta);
         };
+        this.routed = null;
+        const routing = currentRouting(user.id);
+        this.routedMode = routing !== null;
+        if (routing) {
+          let ready!: (who: Npc) => void;
+          this.speakerReady = new Promise<Npc>((resolve) => (ready = resolve));
+          this.speaker = npc;
+          try {
+            const turn = await beginRoutedTurn(user.id, routing, userText);
+            const prepared = turn.responder
+              ? await prepareReply(user.id, turn.responder, userText, routing.hearers, this.missionState, { applyMissions: true })
+              : null;
+            if (!prepared) return "";
+            this.routed = { turn, prepared };
+            this.speaker = prepared.npc;
+            ready(prepared.npc);
+            for (const ev of prepared.events) sendRaw(ev);
+            const full = await replierFor(prepared.npc).respond(prepared.messages, { stream: true, onDelta: timedDelta });
+            console.log(`[voice ${user.username}/${prepared.npc.id}] NPC reply: "${full}"`);
+            return full;
+          } finally {
+            ready(this.speaker);
+          }
+        }
+        this.speaker = npc;
+        this.speakerReady = Promise.resolve(npc);
         // Recharge l'historique partage a CHAQUE tour serialise (sync live vocal<->texte).
         let history: ChatMessage[] = [];
         const villagePromise = loadVillageView(user.id, member);
@@ -161,6 +296,11 @@ export class VoicePipeline {
         return full;
       },
       onTurnComplete: async (userText, full) => {
+        const routed = this.routed;
+        if (this.routedMode) {
+          if (routed && full.trim()) finishRoutedTurn(channel, routed.turn, routed.prepared, userText, full);
+          return;
+        }
         await conversationStore.appendTurn(user.id, npc.id, userText, full, "audio");
         afterVillageTurn(user.id, member, userText, full);
       },
@@ -211,6 +351,8 @@ export class VoicePipeline {
 
   shutdown(): void {
     this.session.shutdown();
+    this.detachOutlet();
+    this.pool.close();
     releaseMissionState(this.user.id, this.missionKey);
     if (this._debugStream) {
       this._debugStream.end();

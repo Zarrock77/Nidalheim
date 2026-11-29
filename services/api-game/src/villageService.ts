@@ -370,20 +370,11 @@ async function runNightMoment(userId: string, villageId: string): Promise<void> 
   const reporters = villagers
     .filter((v) => isAlive(world, v.id) && v.reportsTo !== null && snapshot.roles.find((r) => r.id === v.role)?.reportsDaily === true)
     .sort((a, b) => depthOf(villagers, b) - depthOf(villagers, a));
-  const told = new Set<string>();
-  for (const reporter of reporters) {
-    for (const to of await decideAtMoment(userId, villageId, reporter.id, "night_report")) told.add(to);
-  }
-  const after = await loadSnapshot(userId, villageId);
-  if (!after) return;
-  const waiting = new Set(after.messages.filter((m) => m.handledAt === null).map((m) => m.to));
+  for (const reporter of reporters) await decideAtMoment(userId, villageId, reporter.id, "night_report");
   const leaders = villagers
     .filter((v) => isAlive(world, v.id) && villagers.some((s) => s.reportsTo === v.id))
     .sort((a, b) => depthOf(villagers, a) - depthOf(villagers, b));
-  for (const leader of leaders) {
-    if (!told.has(leader.id) && !waiting.has(leader.id)) continue;
-    for (const to of await decideAtMoment(userId, villageId, leader.id, "night_decision")) told.add(to);
-  }
+  for (const leader of leaders) await decideAtMoment(userId, villageId, leader.id, "night_decision");
 }
 
 async function currentDay(userId: string, villageId: string): Promise<number> {

@@ -40,7 +40,7 @@ afterEach(() => warn.mockRestore());
 
 describe("loadDirectories", () => {
   const rows: Responder = (sql) => {
-    if (sql.includes("FROM villages")) return { rows: [{ id: "nidalheim", name: "Nidalheim", lore: null }] };
+    if (sql.includes("FROM villages")) return { rows: [{ id: "nidalheim", name: "Nidalheim", lore: null, customs: null }] };
     if (sql.includes("FROM village_roles")) {
       return { rows: [
         { id: "guard", village_id: "nidalheim", label: "garde", description: "Tu gardes.", gives_missions: true, reports_daily: false },
@@ -59,7 +59,7 @@ describe("loadDirectories", () => {
     respond = rows;
     const first = await store.loadDirectories(1_000);
     const directory = first.byVillage.get("nidalheim")!;
-    expect(directory.village).toEqual({ id: "nidalheim", name: "Nidalheim", lore: "" });
+    expect(directory.village).toEqual({ id: "nidalheim", name: "Nidalheim", lore: "", customs: "" });
     expect(directory.roles.map((r) => [r.id, r.givesMissions, r.reportsDaily, r.description])).toEqual([["guard", true, false, "Tu gardes."], ["second", false, true, ""]]);
     expect(directory.villagers).toEqual([
       { id: "gunnar", villageId: "nidalheim", name: "Gunnar", role: "second", reportsTo: null, persona: "Nerveux.", home: "home_gunnar" },
