@@ -531,13 +531,13 @@ describe("after a dialogue turn", () => {
 });
 
 describe("scenes the villagers witness", () => {
-  const HEARD_BY = (...ids: string[]) => ({ ...SYNC, player: { zone: "exterieur", hears: ids.map((npc) => ({ npc, distance: 3 })) } });
+  const HEARD_BY = (...ids: string[]) => ({ ...SYNC, player: { zone: "exterieur", hears: ids.map((id) => ({ id, distance: 3 })) } });
   const gateEvent = (kind: string, npc: string, side: string, witnesses: Array<[string, number]>) => ({
     type: "village_event",
     kind,
     npc,
     params: { side },
-    witnesses: witnesses.map(([w, distance]) => ({ npc: w, distance })),
+    witnesses: witnesses.map(([id, distance]) => ({ id, distance })),
   });
 
   test("someone against the closed gate: the witnesses decide in turn from the closest, each seeing what the others did", async () => {
@@ -599,7 +599,7 @@ describe("scenes the villagers witness", () => {
     const { ws, sent } = socket();
     await service.onTextConnected("u", ws);
     service.handleWorldSync("u", "olaf", HEARD_BY());
-    service.handleVillageEvent("u", { type: "village_event", kind: "encounter", npc: "olaf", witnesses: [{ npc: "sten", distance: 4 }] });
+    service.handleVillageEvent("u", { type: "village_event", kind: "encounter", npc: "olaf", witnesses: [{ id: "sten", distance: 4 }] });
     await settle("u");
     expect(model.calls).toHaveLength(3);
     expect(model.calls[0].user).toMatch(/tu es pres de (Sten|Olaf) \(a 4 m\)\. Personne ne dit rien pour l'instant\./);
@@ -613,7 +613,7 @@ describe("scenes the villagers witness", () => {
     await service.onTextConnected("u", socket().ws);
     service.handleWorldSync("u", "olaf", SYNC);
     conversation.setRouting("u", { to: "olaf", hearers: [{ id: "olaf", distance: 2 }], at: Date.now() });
-    service.handleVillageEvent("u", { type: "village_event", kind: "encounter", npc: "sten", witnesses: [{ npc: "olaf", distance: 4 }] });
+    service.handleVillageEvent("u", { type: "village_event", kind: "encounter", npc: "sten", witnesses: [{ id: "olaf", distance: 4 }] });
     await settle("u");
     expect(model.calls).toHaveLength(0);
   });

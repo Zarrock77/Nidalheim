@@ -330,7 +330,7 @@ function parseWitnesses(raw: unknown): Witness[] | null {
   if (!Array.isArray(raw)) return null;
   const out: Witness[] = [];
   for (const entry of raw.slice(0, MAX_WITNESSES * 2)) {
-    const id = asId(asDict(entry)?.npc);
+    const id = asId(asDict(entry)?.id);
     if (id && !out.some((w) => w.id === id)) out.push({ id, distance: asDistance(asDict(entry)?.distance) });
   }
   return out;

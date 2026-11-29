@@ -8,7 +8,7 @@ const FULL = {
   gate: "open",
   places: [{ id: "gate_front_right", name: "le poste de droite devant la grande porte", kind: "post", zone: "exterieur", tags: [] }],
   npcs: [{ id: "olaf", place: "gate_front_right", zone: "exterieur", activity: "work", alive: true }],
-  player: { place: null, zone: "exterieur", hears: [{ npc: "olaf", distance: 3 }, { npc: "olaf", distance: 4 }, { npc: 7 }] },
+  player: { place: null, zone: "exterieur", hears: [{ id: "olaf", distance: 3 }, { id: "olaf", distance: 4 }, { id: 7 }] },
   perception: {
     npc: "olaf",
     sees: [{ who: "player", distance: 3 }, { who: "sten", distance: 6 }],
@@ -113,6 +113,19 @@ describe("parseVillageEvent", () => {
     expect(parseVillageEvent({ type: "village_event", kind: "night_started" })).toEqual({ kind: "night_started", npc: null, params: {} });
     expect(parseVillageEvent({ type: "village_event", kind: "villager_attacked", npc: "sten", params: { damage: 25 } })).toEqual({ kind: "villager_attacked", npc: "sten", params: { damage: 25 } });
     expect(parseVillageEvent({ type: "village_event", kind: "npc_killed", npc: "sten" })).toEqual({ kind: "npc_killed", npc: "sten", params: {} });
+  });
+
+  test("a scene names who saw it, once each, closest first as sent", () => {
+    expect(
+      parseVillageEvent({
+        type: "village_event",
+        kind: "gate_contact",
+        npc: "player",
+        params: { side: "exterieur" },
+        witnesses: [{ id: "olaf", distance: 2.5 }, { id: "ulf" }, { id: "olaf", distance: 9 }, { distance: 3 }],
+      }),
+    ).toEqual({ kind: "gate_contact", npc: "player", params: { side: "exterieur" }, witnesses: [{ id: "olaf", distance: 2.5 }, { id: "ulf", distance: null }] });
+    expect(parseVillageEvent({ type: "village_event", kind: "encounter", npc: "sten", witnesses: [] })).toEqual({ kind: "encounter", npc: "sten", params: {} });
   });
 
   test("rejects unknown kinds and keeps only plain params", () => {
