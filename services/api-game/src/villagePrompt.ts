@@ -236,11 +236,17 @@ function whereLines(view: VillageView): string[] {
   const perception = world.perception;
   if (perception) {
     const seen: string[] = [];
+    let located = false;
     for (const s of perception.sees) {
-      if (s.who === "player") seen.push(`le voyageur${formatDistance(s.distance)}`);
-      else if (villagerOf(view, s.who)) seen.push(`${nameOf(view, s.who)}${formatDistance(s.distance)}`);
+      if (s.who === "player") {
+        seen.push(`le voyageur${formatDistance(s.distance)}`);
+      } else if (villagerOf(view, s.who)) {
+        const at = placeName(view, world.npcs.find((n) => n.id === s.who)?.place ?? null);
+        located ||= at !== null;
+        seen.push(`${nameOf(view, s.who)}${formatDistance(s.distance)}${at ? `, qui se tient ici : ${at}` : ""}`);
+      }
     }
-    lines.push(seen.length ? `- Tu vois : ${seen.join(", ")}.` : "- Tu ne vois personne autour de toi.");
+    lines.push(seen.length ? `- Tu vois : ${seen.join(located ? " ; " : ", ")}.` : "- Tu ne vois personne autour de toi.");
     const near: string[] = [];
     for (const n of perception.nearby) {
       const name = placeName(view, n.place);
@@ -290,8 +296,26 @@ function planningLines(view: VillageView): string[] {
         ? `- En ce moment (${formatHour(hour)}), ton planning te veut a ce travail : ${now.label || "travail"}${placeName(view, now.place) ? ` (${placeName(view, now.place)})` : ""}.`
         : `- En ce moment (${formatHour(hour)}), tu n'as pas de creneau : ton planning te veut chez toi, a dormir.`,
     );
+    const ended = now ? null : lastEndedSlot(mine, hour);
+    if (ended) lines.push(handoverLine(view, ended));
   }
   return lines;
+}
+
+const HANDOVER_WINDOW_HOURS = 2;
+
+function lastEndedSlot(mine: Assignment[], hour: number): Assignment | null {
+  const ended = mine.filter((a) => a.to <= hour && hour - a.to < HANDOVER_WINDOW_HOURS);
+  return ended.sort((a, b) => b.to - a.to)[0] ?? null;
+}
+
+function handoverLine(view: VillageView, ended: Assignment): string {
+  const place = placeName(view, ended.place);
+  const line = `- Ton creneau precedent (${ended.label || "travail"}${place ? `, ${place}` : ""}) a fini a ${formatHour(ended.to)}`;
+  const next = view.snapshot.assignments.find((a) => a.place === ended.place && a.from === ended.to && a.npc !== view.self.id);
+  if (!next) return `${line}.`;
+  const there = view.world.npcs.find((n) => n.id === next.npc)?.place === ended.place;
+  return `${line} ; ${nameOf(view, next.npc)} prend la suite a ce lieu${there ? " et y est deja" : " et n'y est pas encore"}.`;
 }
 
 function orderLines(view: VillageView): string[] {

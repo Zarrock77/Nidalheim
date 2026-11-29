@@ -79,7 +79,7 @@ describe("a guard of the village", () => {
     expect(text).toContain("- Nous sommes au jour 3. Il est environ 10 h 15. Il fait jour.");
     expect(text).toContain("- Tu te trouves ici : le poste de droite devant la grande porte, a l'exterieur du village.");
     expect(text).toContain("- La grande porte est fermee.");
-    expect(text).toContain("- Tu vois : le voyageur (a 3 m), Sten (a 6 m).");
+    expect(text).toContain("- Tu vois : le voyageur (a 3 m) ; Sten (a 6 m), qui se tient ici : le poste de gauche devant la grande porte.");
     expect(text).toContain("- Tout pres de toi : le treuil de la grande porte (a 9 m).");
     expect(text).toContain("- Tu peux te rendre : le poste de gauche devant la grande porte ; chez toi.");
     expect(text).toContain("- Hors d'atteinte pour l'instant : la cour du village (la grande porte est fermee) ; la grande salle (aucun chemin n'y mene).");
@@ -93,6 +93,9 @@ describe("a guard of the village", () => {
     const night = buildSystemPrompt(OLAF, [], [], undefined, makeView("olaf", { world: makeWorld({ hour: 2, isNight: true }) }));
     expect(night).toContain("- En ce moment (2 h), tu n'as pas de creneau : ton planning te veut chez toi, a dormir.");
     expect(night).toContain("Il fait nuit.");
+    expect(night).not.toContain("creneau precedent");
+    const handover = buildSystemPrompt(OLAF, [], [], undefined, makeView("olaf", { world: makeWorld({ hour: 12.5 }) }));
+    expect(handover).toContain("- Ton creneau precedent (garde devant la grande porte, le poste de droite devant la grande porte) a fini a 12 h ; Leif prend la suite a ce lieu et n'y est pas encore.");
   });
 
   test("lists the instructions of his superior that apply to him, and only those", () => {

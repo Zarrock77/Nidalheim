@@ -540,8 +540,14 @@ function dutyOf(snapshot: VillageSnapshot, world: WorldView, id: string, self: s
   if (!slot) return you ? "Tu n'es de service nulle part en ce moment." : `${name} n'est de service nulle part en ce moment.`;
   const place = world.places.find((p) => p.id === slot.place);
   const across = side !== null && place?.zone ? (place.zone === "exterieur") !== (side === "exterieur") : false;
-  const work = `a ce travail : ${slot.label} (${place?.name || slot.place}${across ? ", de l'autre cote de la grande porte" : ""}).`;
-  return you ? `Ton planning t'appelle en ce moment ${work}` : `Le planning de ${name} l'appelle en ce moment ${work}`;
+  const work = `a ce travail : ${slot.label} (${place?.name || slot.place}).`;
+  const duty = you ? `Ton planning t'appelle en ce moment ${work}` : `Le planning de ${name} l'appelle en ce moment ${work}`;
+  if (!across) return duty;
+  const beyond = `Ce lieu est ${place?.zone === "exterieur" ? "dehors" : "dans le village"}, de l'autre cote de la grande porte`;
+  if (world.gate === "open") return `${duty} ${beyond}.`;
+  return you
+    ? `${duty} ${beyond}, qui est fermee : tu n'y es pas, et tu ne pourras l'atteindre qu'une fois la porte ouverte.`
+    : `${duty} ${beyond}, qui est fermee : ${name} n'y est pas, et ne pourra l'atteindre qu'une fois la porte ouverte.`;
 }
 
 function joinNames(names: string[]): string {
