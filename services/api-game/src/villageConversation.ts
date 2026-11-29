@@ -400,7 +400,7 @@ export function buildFloorMessages(
     ...views.flatMap((v) => candidateLines(v.view, v.distance)),
     "",
     ...question,
-    `Reponds avec ce JSON strict : {"speaker": null} si personne ne parle, sinon {"speaker": "<identifiant>", "to": "<identifiant de celui a qui il s'adresse, ou ${VOYAGEUR}>", "reason": "<sa raison, en une phrase>"}.`,
+    `Reponds avec ce JSON strict : {"speaker": null} si personne ne parle, sinon {"speaker": "<identifiant>", "to": "<identifiant de celui a qui il s'adresse, ou ${VOYAGEUR}>", "reason": "<sa raison de parler, et ce qu'il apporte que personne n'a encore dit, en une phrase>"}.`,
   ].join("\n");
   return { system: JSON_ONLY, user };
 }
