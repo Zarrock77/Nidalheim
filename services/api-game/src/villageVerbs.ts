@@ -3,7 +3,7 @@ import { GATE_CONTROL_TAG, type Assignment, type GateDecision, type Instruction,
 export const VERB_NAMES = ["say_to", "assign", "unassign", "set_role", "instruct", "revoke_instruction", "set_gate", "note"] as const;
 export type VerbName = (typeof VERB_NAMES)[number];
 
-export const MAX_VERBS_PER_DECISION = 4;
+export const MAX_VERBS_PER_DECISION = 8;
 const MAX_MESSAGE_CHARS = 600;
 const MAX_INSTRUCTION_CHARS = 400;
 const MAX_NOTE_CHARS = 600;

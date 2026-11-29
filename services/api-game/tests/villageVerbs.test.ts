@@ -31,7 +31,7 @@ describe("permittedVerbs", () => {
   test("every verb of the contract has a catalog entry", () => {
     expect([...VERB_NAMES].sort()).toEqual(Object.keys(VERB_CATALOG).sort());
     expect(VERB_NAMES).toHaveLength(8);
-    expect(MAX_VERBS_PER_DECISION).toBe(4);
+    expect(MAX_VERBS_PER_DECISION).toBe(8);
   });
 });
 
@@ -218,10 +218,10 @@ describe("validateDecision", () => {
     ]);
   });
 
-  test("refuses more than four verbs and malformed answers", () => {
+  test("refuses more verbs than the limit and malformed answers", () => {
     const view = guard();
-    const five = Array.from({ length: 5 }, () => ({ verb: "note", text: "x" }));
-    expect(validateDecision({ actions: five }, view, permittedVerbs(view))).toEqual({ verbs: [], errors: [expect.stringContaining("au plus 4 actions")] });
+    const tooMany = Array.from({ length: MAX_VERBS_PER_DECISION + 1 }, () => ({ verb: "note", text: "x" }));
+    expect(validateDecision({ actions: tooMany }, view, permittedVerbs(view))).toEqual({ verbs: [], errors: [expect.stringContaining(`au plus ${MAX_VERBS_PER_DECISION} actions`)] });
     expect(validateDecision({ actions: "rien" }, view, permittedVerbs(view)).errors).toEqual(["actions doit etre une liste"]);
     expect(validateDecision([], view, permittedVerbs(view)).errors).toHaveLength(1);
     expect(validateDecision(null, view, permittedVerbs(view)).errors).toHaveLength(1);
