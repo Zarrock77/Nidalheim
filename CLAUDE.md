@@ -154,6 +154,7 @@ Source de vérité : `infra/.env` (copié depuis `infra/.env.example`, gitignore
 | `DUNGEON_LLM_MODEL` | api-game | Modèle Groq de secours pour l'extension de donjon |
 | `VILLAGE_DECISIONS` | api-game | `0` coupe tous les appels LLM du village (default : activé) |
 | `VILLAGE_DECISIONS_PER_DAY` | api-game | Plafond d'appels LLM du village par jour de jeu et par joueur (default `60`) |
+| `VILLAGE_FLOOR_CALLS_PER_DAY` | api-game | Plafond des appels de l'arbitre de parole (qui répond, qui intervient) par jour de jeu et par joueur (default `80`) |
 | `VILLAGE_LLM_MODEL` | api-game | Modèle OpenAI des décisions du village (default : celui de `resolveChatModels`) |
 | `TTS_PROVIDER` | api-game | `cartesia` (default) ou `elevenlabs` |
 | `CARTESIA_API_KEY` / `CARTESIA_VOICE_ID` / `CARTESIA_MODEL` | api-game | Provider TTS principal |
@@ -264,6 +265,11 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
     perception du PNJ adressé) et `village_event` (`day_started`, `night_started`, `villager_attacked`, `npc_killed`) ; le serveur
     envoie `village_state` (révision, jour, PNJ, créneaux, décision sur la porte) à chaque connexion texte, même pour `default`, et
     à chaque changement. Toute modification de ces formes se coordonne avec le client.
+  - **Conversation de groupe** (2026-11-29, `villageConversation.ts`) : pas de PNJ central, une seule connexion par joueur. Le client
+    envoie `say` (message tapé) ou `speech_target` (début du micro) avec `to` (celui qu'il regarde, ou `null`) et `hearers` ; le serveur
+    fait répondre l'interlocuteur, ou laisse un arbitre LLM choisir, puis le même arbitre décide si un auditeur intervient (vraie
+    raison seulement, valeurs du village dans `villages.customs`, migration `0014`). Chaque réplique revient en `npc_say` et est
+    toujours dite à voix haute avec la voix de celui qui parle (`audio_start.speaker`), même pour un message tapé.
   - **Un villageois** = une ligne de `npcs` avec `village_id` ET `role`. Son prompt est généré (`villagePrompt.ts`) à partir des
     données ; `npcs.system_prompt` ne sert plus que de secours. Un PNJ hors village (`default`, `sigrid`) garde exactement le prompt
     d'avant : `tests/systemPrompt.test.ts` le compare à des sorties figées (`tests/fixtures/legacyPrompts.json`).

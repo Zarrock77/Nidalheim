@@ -93,8 +93,7 @@ Tout champ absent ou mal formé est ignoré ; un message inexploitable ne ferme 
    "blocked":[{"place":"yard","reason":"gate_closed"}]}}
 ```
 
-- Le monde est gardé **en mémoire, par joueur**, et survit aux reconnexions (le client rouvre ses WebSockets
-  à chaque changement de PNJ). Un champ absent ne remplace rien : le registre `places` reste celui du dernier
+- Le monde est gardé **en mémoire, par joueur**, et survit aux reconnexions. Un champ absent ne remplace rien : le registre `places` reste celui du dernier
   envoi. Un monde sans nouvelle depuis douze heures est oublié.
 - `perception` appartient au villageois nommé (à défaut, celui de `?npc=`) et n'est utilisée que pendant
   trente secondes.
@@ -111,7 +110,29 @@ Tout champ absent ou mal formé est ignoré ; un message inexploitable ne ferme 
   `village_state`, puis lance le moment de décision de l'aube.
 - `night_started` lance le moment de décision du soir.
 - `villager_attacked` et `npc_killed` deviennent des faits `attacked` et `killed` sur le villageois nommé.
-- `clear_history` (message existant) remet aussi le village du joueur à l'état du gabarit.
+- `clear_history` (message existant) remet aussi le village du joueur à l'état du gabarit, et oublie ce qui
+  s'est dit autour du joueur.
+
+```json
+{"type":"say","to":"sten","text":"Je peux entrer ?","hearers":[{"id":"sten","distance":2.5},{"id":"olaf","distance":4}]}
+{"type":"speech_target","to":null,"hearers":[{"id":"olaf","distance":3},{"id":"sten","distance":5}]}
+```
+
+- **Il n'y a pas de PNJ central.** Le client garde une seule connexion, quel que soit `?npc=`, et dit à chaque
+  prise de parole à qui le joueur s'adresse (`to` : celui qu'il regarde, `null` s'il ne regarde personne) et qui
+  l'entend (`hearers`, distance en mètres). `say` est un message tapé ; `speech_target`, envoyé au début du micro,
+  vaut pour la prochaine phrase dite au micro (deux minutes au plus).
+- Celui à qui l'on s'adresse répond, s'il est en état de le faire (ni endormi, ni mort). Sinon, ou si le joueur ne
+  regarde personne, un arbitre (appel LLM, JSON strict) choisit parmi ceux qui entendent qui répond, ou personne.
+- Après chaque réplique, le même arbitre décide si l'un de ceux qui entendent prend la parole de lui-même. Par
+  défaut personne ne parle : il faut une vraie raison, jugée par le LLM selon le caractère, les consignes et les
+  valeurs du village (`villages.customs`). Deux interventions au plus ; une nouvelle parole du joueur annule celles
+  qui n'ont pas encore commencé. Budget séparé, `VILLAGE_FLOOR_CALLS_PER_DAY`. Sans LLM : celui qu'on regarde
+  répond, sinon le plus proche, et personne n'intervient.
+- Chacun garde en mémoire ce qu'il a entendu autour de lui (quinze minutes, dix lignes dans le prompt, section
+  « CE QUI SE DIT AUTOUR DE TOI »). Seul celui qui répond au joueur l'inscrit dans son historique.
+- Le code ne choisit jamais qui parle pour une raison de gestion : il fournit ceux qui entendent, leur état, leur
+  rôle, leurs consignes et ce qui vient de se dire ; la décision est celle du LLM.
 
 ### Serveur vers client
 
@@ -130,7 +151,19 @@ Tout champ absent ou mal formé est ignoré ; un message inexploitable ne ferme 
 - `reportsTo` vaut `null` pour qui n'a pas de supérieur.
 - `gate` vaut `open`, `closed` ou `null`. `null` : le serveur n'a rien décidé, le client garde son état.
   Une fois décidée, la valeur est renvoyée à chaque connexion jusqu'à la décision suivante ou la remise à zéro.
-- Les répliques des PNJ restent des chaînes brutes.
+- Sans message `say` ni `speech_target`, les répliques restent des chaînes brutes, comme avant.
+
+```json
+{"type":"npc_say","npc":"sten","text":"Dis-moi ton nom et ce qui t'amène."}
+{"type":"audio_start","request_id":"<uuid>","speaker":"sten","sample_rate":24000,"channels":1,"encoding":"pcm_s16le"}
+```
+
+- Chaque réplique d'une conversation de groupe arrive en `npc_say` : sur `/text` pour un message tapé et pour les
+  interventions, sur `/audio` pour la réponse à une phrase dite au micro.
+- **Toute réplique est aussi dite à voix haute**, même en réponse à un message tapé, avec la voix de celui qui
+  parle (`npcs.voice_id`), sur la connexion `/audio` du joueur. `audio_start.speaker` dit qui parle. Les répliques
+  ne se chevauchent jamais : une file par joueur les joue l'une après l'autre (le lecteur du client ne garde que
+  la dernière réplique annoncée).
 
 ## Le prompt d'un villageois
 
@@ -263,6 +296,7 @@ donne deux mesures partielles, une par jour.
 |---|---|---|
 | `VILLAGE_DECISIONS` | activé | `0` coupe tous les appels LLM du village |
 | `VILLAGE_DECISIONS_PER_DAY` | `60` | plafond d'appels par jour de jeu et par joueur |
+| `VILLAGE_FLOOR_CALLS_PER_DAY` | `80` | plafond des appels de l'arbitre de parole par jour de jeu et par joueur |
 | `VILLAGE_LLM_MODEL` | celui de `resolveChatModels` | modèle OpenAI des décisions et de l'extraction |
 
 Les clés (`OPENAI_API_KEY`, `LLM_API_KEY`) et le modèle Groq de secours (`CHAT_LLM_MODEL`) sont ceux du chat.
@@ -315,5 +349,7 @@ droit lit les comptes rendus et les faits, et décide.
 - Le monde et les mesures de présence en cours sont en mémoire du processus, comme le plafond d'appels.
 - Les villageois autres qu'Olaf n'ont pas de fiche de glossaire.
 - Plusieurs gardes partagent une voix.
+- Ce qui s'est dit autour du joueur est en mémoire du processus et perdu à son redémarrage.
+- Le client ne lit pas encore `audio_start.speaker` : la voix sort du corps du PNJ de la connexion, pas de celui qui parle.
 - Le serveur ne remet pas `gate` à `null` quand le client change l'état de la porte par un autre moyen.
 - Un joueur déjà initialisé ne reçoit pas les lignes ajoutées plus tard au gabarit, sauf par `clear_history`.

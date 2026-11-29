@@ -385,6 +385,7 @@ export function buildFloorMessages(
       : [
           "Personne ne s'est adresse a ceux qui sont listes ci-dessus : ils ne font qu'entendre.",
           "Decide si l'un d'eux prend la parole maintenant, de lui-meme. Chacun agit selon son caractere, ses consignes et les valeurs du village. Par defaut personne ne parle : on laisse repondre celui a qui l'on s'adresse. Il faut une vraie raison de parler maintenant ; l'envie d'ajouter un commentaire n'en est pas une.",
+          "Ce qui vient d'etre dit ou demande n'est jamais une raison de le redire : une consigne que quelqu'un vient d'appliquer est deja appliquee. Quand une question vient d'etre posee au voyageur, on le laisse repondre. Dans le doute, personne ne parle.",
         ];
   const user = [
     `Tu observes ce qui se dit au village de ${snapshot.village.name}. Tu ne parles pas toi-meme : tu decides seulement qui prend la parole.`,
@@ -546,7 +547,7 @@ function interjectionNote(snapshot: VillageSnapshot | null, decision: FloorDecis
   return [
     "NOTE : personne ne t'a adresse la parole. Tu prends la parole de toi-meme dans ce qui se dit autour de toi (voir CE QUI SE DIT AUTOUR DE TOI)",
     decision.reason ? `, parce que : ${decision.reason}` : "",
-    `. Tu t'adresses ${audience}. Une ou deux phrases courtes, sans repeter ce qui vient d'etre dit.`,
+    `. Tu t'adresses ${audience}. Une ou deux phrases courtes, avec tes propres mots : ne reprends jamais ce que quelqu'un vient de dire.`,
   ].join("");
 }
 
