@@ -47,7 +47,7 @@ import {
   type Witness,
   type WorldView,
 } from "./villageTypes.js";
-import { personName, type VillageVerb } from "./villageVerbs.js";
+import { gateOperators, personName, type VillageVerb } from "./villageVerbs.js";
 import { applyWorldSync, clearAttendance, closeAttendance, trackAttendance, worldView, type AttendanceMeasure } from "./villageWorld.js";
 
 const HISTORY_DAYS = 2;
@@ -444,6 +444,7 @@ async function executeVerbs(
       } else if (v.verb === "set_gate") {
         gate = v.state;
         changed = true;
+        if (gateOperators(view).some((o) => o.id === self)) pushToUser(userId, { type: "village_act", act: "gate", npc: self, state: v.state });
       } else if (v.verb === "say_aloud") {
         await sayAloud(userId, view, v.to, v.text, scene);
       } else if (v.verb === "seize") {

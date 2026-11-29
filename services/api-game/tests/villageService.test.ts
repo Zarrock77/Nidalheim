@@ -569,12 +569,13 @@ ${model.calls[0].user}`).toContain("- Tu vois : le voyageur (a 2 m) ; Ulf, qui s
       return [];
     });
     service.setVillageDecisionDeps({ providers: [model.provider] });
-    const { ws } = socket();
+    const { ws, sent } = socket();
     await service.onTextConnected("u", ws);
     service.handleWorldSync("u", "olaf", HEARD_BY());
     service.handleVillageEvent("u", gateEvent("gate_contact", "sten", "village", [["olaf", 3], ["ulf", 8]]));
     await settle("u");
     expect(model.calls.map((c) => speaker(c.system))).toEqual(["Sten", "Olaf", "Ulf"]);
+    expect(sent).toContainEqual({ type: "village_act", act: "gate", npc: "ulf", state: "open" });
     expect(model.calls[0].user).toContain("EN CE MOMENT : Tu te tiens contre la grande porte fermee, du cote du village. Ton planning t'appelle en ce moment a ce travail : garde devant la grande porte (le poste de gauche devant la grande porte). Ce lieu est dehors, de l'autre cote de la grande porte, qui est fermee : tu n'y es pas, et tu ne pourras l'atteindre qu'une fois la porte ouverte.");
     expect(model.calls[1].user).toContain("EN CE MOMENT : Sten se tient contre la grande porte fermee, du cote du village. Le planning de Sten l'appelle en ce moment a ce travail : garde devant la grande porte (le poste de gauche devant la grande porte). Ce lieu est dehors, de l'autre cote de la grande porte, qui est fermee : Sten n'y est pas, et ne pourra l'atteindre qu'une fois la porte ouverte.");
     expect(model.calls[1].user).not.toContain("voyageur se trouve");
