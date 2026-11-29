@@ -345,5 +345,9 @@ export function validateDecision(parsed: unknown, view: VillageView, allowed: re
     if (check.ok) verbs.push(check.verb);
     else errors.push(check.reason);
   }
+  if (verbs.filter((v) => v.verb === "set_gate").length > 1) {
+    errors.push("set_gate : une seule manoeuvre de la grande porte par decision, tes actions s'executent toutes en meme temps");
+    return { verbs: verbs.filter((v) => v.verb !== "set_gate"), errors };
+  }
   return { verbs, errors };
 }

@@ -55,7 +55,7 @@ const JOURNAL_NOTES = 12;
 const MAX_PENDING_JOBS = 24;
 const DEFAULT_DAILY_CAP = 240;
 const MAX_SCENE_DECIDERS = 4;
-const MAX_SCENE_DEPTH = 4;
+const MAX_SCENE_TURNS = 8;
 const DEFAULT_SCENE_GATHER_MS = 2500;
 const DEFAULT_SPEECH_MS_PER_CHAR = 65;
 const MAX_SPEECH_PAUSE_MS = 12_000;
@@ -63,10 +63,14 @@ const MAX_SPEECH_PAUSE_MS = 12_000;
 interface SceneContext {
   present: string[];
   sight: Map<string, Witness[]>;
-  depth: number;
   spoken: { lines: number };
-  awaiting: Set<string>;
+  turns: SceneTurn[];
   epoch: number;
+}
+
+interface SceneTurn {
+  id: string;
+  spokenBy: string[];
 }
 
 interface GatheredScene {
@@ -386,10 +390,13 @@ async function sayAloud(userId: string, view: VillageView, to: string | null, te
   if (voiced) await speechPause(said);
   if (!scene) return;
   scene.spoken.lines++;
-  if (!to || to === PLAYER_ID || scene.depth >= MAX_SCENE_DEPTH || !hearers.includes(to) || scene.awaiting.has(to)) return;
-  const next: SceneContext = { ...scene, depth: scene.depth + 1 };
-  const villageId = view.snapshot.village.id;
-  enqueue(userId, () => decideInScene(userId, villageId, to, [`${view.self.name} vient de te parler a voix haute.`], next));
+  if (!to || to === PLAYER_ID || !hearers.includes(to)) return;
+  const turn = scene.turns.find((t) => t.id === to);
+  if (turn) {
+    if (!turn.spokenBy.includes(view.self.name)) turn.spokenBy.push(view.self.name);
+  } else {
+    scene.turns.push({ id: to, spokenBy: [view.self.name] });
+  }
 }
 
 function seize(userId: string, view: VillageView, who: string, scene: SceneContext | null): void {
@@ -602,7 +609,7 @@ function gateFact(snapshot: VillageSnapshot, world: WorldView, scene: GatheredSc
 function encounterFact(snapshot: VillageSnapshot, npcId: string, scene: SceneContext): string {
   const sees = scene.sight.get(npcId) ?? [];
   const around = sees.filter((s) => s.id !== PLAYER_ID).map((s) => `${nameIn(snapshot, s.id)}${formatDistance(s.distance)}`);
-  const lines = [`EN CE MOMENT : tu es pres de ${joinNames(around)}. Personne ne dit rien pour l'instant.`];
+  const lines = [`EN CE MOMENT : tu es pres de ${joinNames(around)}.${scene.spoken.lines === 0 ? " Personne ne dit rien pour l'instant." : ""}`];
   if (sees.some((s) => s.id === PLAYER_ID)) lines.push("Le voyageur est assez pres pour entendre ce qui se dit.");
   return lines.join(" ");
 }
@@ -666,25 +673,18 @@ async function runScene(userId: string, villageId: string, gathered: GatheredSce
     sight.set(id, sees);
   }
 
+  const encounter = gathered.kind === "encounter";
   const deciders = present.filter((id) => id !== PLAYER_ID).slice(0, MAX_SCENE_DECIDERS);
-  const scene: SceneContext = {
-    present,
-    sight,
-    depth: 0,
-    spoken: { lines: 0 },
-    awaiting: new Set(gathered.kind === "encounter" ? [] : deciders),
-    epoch: gathered.epoch,
-  };
-  if (gathered.kind === "encounter") {
-    for (const id of deciders.sort(() => Math.random() - 0.5)) {
-      await decideInScene(userId, villageId, id, [encounterFact(snapshot, id, scene)], scene);
-      if (scene.spoken.lines > 0) return;
-    }
-    return;
-  }
-  for (const id of deciders) {
-    scene.awaiting.delete(id);
-    await decideInScene(userId, villageId, id, [gateFact(snapshot, world, gathered, id)], scene);
+  if (encounter) deciders.sort(() => Math.random() - 0.5);
+  const scene: SceneContext = { present, sight, spoken: { lines: 0 }, turns: deciders.map((id) => ({ id, spokenBy: [] })), epoch: gathered.epoch };
+  for (let count = 0; count < MAX_SCENE_TURNS && scene.turns.length > 0; count++) {
+    const turn = scene.turns.shift()!;
+    if (encounter && scene.spoken.lines > 0 && turn.spokenBy.length === 0) continue;
+    const fact = encounter ? encounterFact(snapshot, turn.id, scene) : gateFact(snapshot, world, gathered, turn.id);
+    const lines = turn.spokenBy.length ? [fact, `${joinNames(turn.spokenBy)} ${turn.spokenBy.length > 1 ? "viennent" : "vient"} de te parler a voix haute.`] : [fact];
+    const unanswered = scene.turns.filter((t) => t.spokenBy.length > 0).map((t) => `${nameIn(snapshot, t.id)} n'a pas encore repondu a ${joinNames(t.spokenBy)}.`);
+    lines.push(...unanswered);
+    await decideInScene(userId, villageId, turn.id, lines, scene);
   }
 }
 

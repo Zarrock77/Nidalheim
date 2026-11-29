@@ -227,6 +227,12 @@ describe("note", () => {
 });
 
 describe("validateDecision", () => {
+  test("moves the gate at most once: every action of a decision happens at the same moment", () => {
+    const check = validateDecision({ actions: [{ verb: "set_gate", state: "open" }, { verb: "note", text: "ouvert" }, { verb: "set_gate", state: "closed" }] }, guard(), permittedVerbs(guard()));
+    expect(check.verbs).toEqual([{ verb: "note", text: "ouvert" }]);
+    expect(check.errors).toEqual(["set_gate : une seule manoeuvre de la grande porte par decision, tes actions s'executent toutes en meme temps"]);
+  });
+
   test("an empty or missing list is a valid decision to do nothing", () => {
     expect(validateDecision({ actions: [] }, guard(), permittedVerbs(guard()))).toEqual({ verbs: [], errors: [] });
     expect(validateDecision({}, guard(), permittedVerbs(guard()))).toEqual({ verbs: [], errors: [] });

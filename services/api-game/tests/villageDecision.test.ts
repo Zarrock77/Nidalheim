@@ -152,7 +152,8 @@ describe("runDecision", () => {
 describe("scene and memory moments", () => {
   test("a witness may speak aloud or seize, a memory only takes notes", () => {
     const view = makeView("olaf");
-    expect(allowedVerbsFor("scene", view)).toEqual(["say_to", "set_gate", "note", "say_aloud", "seize"]);
+    expect(allowedVerbsFor("scene", view)).toEqual(["say_to", "note", "say_aloud", "seize"]);
+    expect(allowedVerbsFor("scene", makeView("ulf"))).toEqual(["say_to", "set_gate", "note", "say_aloud", "seize"]);
     expect(allowedVerbsFor("memory", view)).toEqual(["note"]);
     const scene = buildDecisionMessages({ kind: "scene", view, scene: ["CE QUE TU VOIS EN CE MOMENT : Le voyageur se tient contre la grande porte fermee."] });
     expect(scene.user).toContain("CE QUE TU VOIS EN CE MOMENT : Le voyageur se tient contre la grande porte fermee.");
@@ -168,19 +169,22 @@ describe("scene and memory moments", () => {
 describe("decision prompts", () => {
   test("the turn prompt lists only what this character can do", () => {
     const guard = buildDecisionMessages({ kind: "turn", view: makeView("olaf"), userText: "u", npcReply: "r" });
-    expect(guard.allowed).toEqual(["say_to", "set_gate", "seize"]);
-    expect(guard.user).toContain(`{"verb":"set_gate","state":"open"}`);
+    expect(guard.allowed).toEqual(["say_to", "seize"]);
+    expect(guard.user).not.toContain(`"verb":"set_gate"`);
     expect(guard.user).not.toContain(`"verb":"assign"`);
     expect(guard.user).not.toContain("Lieux :");
     expect(guard.user).toContain("- gunnar : Gunnar, bras droit du dirigeant (ton superieur direct)");
     expect(guard.user).toContain("- ragnvald : Ragnvald, dirigeant du village (hors de ton autorite)");
-    expect(guard.user).toContain("A un poste d'ou l'on manoeuvre la grande porte en ce moment : Ulf.");
     expect(guard.system).toContain("UNIQUEMENT du JSON");
   });
 
-  test("the turn prompt says when nobody can operate the gate", () => {
-    const view = makeView("olaf", { world: makeWorld({ npcs: [worldNpc("olaf", "gate_front_right")] }) });
-    expect(buildDecisionMessages({ kind: "turn", view, userText: "u", npcReply: "r" }).user).toContain("en ce moment : personne.");
+  test("only the one standing where the gate is worked may move it during a conversation", () => {
+    const winch = buildDecisionMessages({ kind: "turn", view: makeView("ulf"), userText: "u", npcReply: "r" });
+    expect(winch.allowed).toEqual(["say_to", "set_gate", "seize"]);
+    expect(winch.user).toContain(`{"verb":"set_gate","state":"open"}`);
+    expect(winch.user).toContain("A un poste d'ou l'on manoeuvre la grande porte en ce moment : Ulf.");
+    const away = makeView("ulf", { world: makeWorld({ npcs: [worldNpc("ulf", "yard")] }) });
+    expect(buildDecisionMessages({ kind: "turn", view: away, userText: "u", npcReply: "r" }).allowed).toEqual(["say_to", "seize"]);
   });
 
   test("a leader gets places, roles, the slots of his subordinates and his own instructions as references", () => {

@@ -581,6 +581,24 @@ ${model.calls[0].user}`).toContain("- Tu vois : le voyageur (a 2 m) ; Ulf, qui s
     expect(player("u").state.gate).toBe("open");
   });
 
+  test("someone spoken to by several people answers once, having heard them all", async () => {
+    const model = llm((system) => {
+      if (speaker(system) === "Sten") return [{ verb: "say_aloud", to: "ulf", text: "Ulf, ouvre-moi." }];
+      if (speaker(system) === "Olaf") return [{ verb: "say_aloud", to: "ulf", text: "Ulf, ouvre-lui." }];
+      return [];
+    });
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", HEARD_BY());
+    service.handleVillageEvent("u", gateEvent("gate_contact", "sten", "village", [["olaf", 2], ["ulf", 9]]));
+    await settle("u");
+    expect(model.calls.map((c) => speaker(c.system))).toEqual(["Sten", "Olaf", "Ulf"]);
+    expect(model.calls[1].user).toContain("Ulf n'a pas encore repondu a Sten.");
+    expect(model.calls[2].user).toContain("Sten et Olaf viennent de te parler a voix haute.");
+    expect(model.calls[2].user).toContain("« Ulf, ouvre-moi. »");
+    expect(model.calls[2].user).toContain("« Ulf, ouvre-lui. »");
+  });
+
   test("people waiting together make one scene, not one per person", async () => {
     const model = llm(() => []);
     service.setVillageDecisionDeps({ providers: [model.provider] });

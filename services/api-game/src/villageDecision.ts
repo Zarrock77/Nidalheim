@@ -76,8 +76,10 @@ export function allowedVerbsFor(kind: DecisionKind, view: VillageView): VerbName
   const permitted = permittedVerbs(view);
   if (kind === "night_report") return permitted.filter((v) => v === "say_to" || v === "note");
   if (kind === "memory") return ["note"];
-  if (kind === "turn") return [...permitted.filter((v) => v !== "note"), "seize"];
-  if (kind === "scene") return [...permitted, "say_aloud", "seize"];
+  const atWinch = gateOperators(view).some((v) => v.id === view.self.id);
+  const present = (verbs: VerbName[]): VerbName[] => (atWinch ? verbs : verbs.filter((v) => v !== "set_gate"));
+  if (kind === "turn") return present([...permitted.filter((v) => v !== "note"), "seize"]);
+  if (kind === "scene") return present([...permitted, "say_aloud", "seize"]);
   return permitted;
 }
 
@@ -188,7 +190,7 @@ function momentInstruction(req: DecisionRequest): string[] {
       "",
       "Personne ne te demande rien : decide toi-meme de ce que tu fais maintenant, selon ton caractere, tes consignes, les usages du village et ce que tu sais. Tu peux aussi ne rien faire.",
       "Si tu parles, c'est a voix haute avec say_aloud, en une ou deux phrases, comme tu parlerais vraiment. Reste coherent avec ce qui vient de se dire et de se faire autour de toi.",
-      "Ce que tu dis faire maintenant, fais-le aussi par l'action correspondante dans la meme reponse : des paroles seules ne font rien.",
+      "Une parole ne fait rien d'elle-meme : ce que tu fais, c'est l'action correspondante qui le fait. Tes actions s'executent toutes maintenant, en meme temps ; ce qui ne doit arriver que plus tard, tu le decideras le moment venu.",
     ];
   }
   if (kind === "memory") {
