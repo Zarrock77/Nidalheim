@@ -1,6 +1,6 @@
 import OpenAI from "openai";
 import { resolveChatModels } from "./chatModels.js";
-import { de, formatHour, placeName, villageSituationLines, villageStableLines } from "./villagePrompt.js";
+import { de, formatHour, placeName, villageDecisionContextLines } from "./villagePrompt.js";
 import type { VillageView } from "./villageTypes.js";
 import {
   MAX_VERBS_PER_DECISION,
@@ -29,7 +29,10 @@ export interface DecisionProvider {
   client: { chat: { completions: { create: (args: any, options?: any) => Promise<any> } } };
   model: string;
   label: string;
+  sampling?: Record<string, unknown>;
 }
+
+const FIXED_SAMPLING = { temperature: 0, seed: 7 };
 
 export interface DecisionDeps {
   providers?: DecisionProvider[];
@@ -63,10 +66,12 @@ export function defaultProviders(): DecisionProvider[] {
   const groqKey = process.env.LLM_API_KEY || process.env.GROQ_API_KEY || "";
   const groqBase = process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1";
   const openaiModel = process.env.VILLAGE_LLM_MODEL || models.openaiModel;
-  const key = [openaiKey, groqKey, groqBase, openaiModel, models.groqModel].join("|");
+  const reasoning = process.env.VILLAGE_LLM_REASONING?.trim() || "";
+  const key = [openaiKey, groqKey, groqBase, openaiModel, reasoning, models.groqModel].join("|");
   if (cachedProviders && cachedProviders.key === key) return cachedProviders.providers;
   const providers: DecisionProvider[] = [];
-  if (openaiKey) providers.push({ client: new OpenAI({ apiKey: openaiKey }), model: openaiModel, label: "openai" });
+  const sampling = reasoning ? { reasoning_effort: reasoning } : FIXED_SAMPLING;
+  if (openaiKey) providers.push({ client: new OpenAI({ apiKey: openaiKey }), model: openaiModel, label: "openai", sampling });
   if (groqKey) providers.push({ client: new OpenAI({ apiKey: groqKey, baseURL: groqBase }), model: models.groqModel, label: "groq" });
   cachedProviders = { key, providers };
   return providers;
@@ -221,9 +226,7 @@ export function buildDecisionMessages(req: DecisionRequest): DecisionMessages {
     return { system: JSON_ONLY, user: turnPrompt(req, allowed, references), refs, allowed };
   }
   const system = [
-    ...villageStableLines(view),
-    "",
-    ...villageSituationLines(view),
+    ...villageDecisionContextLines(view),
     "",
     "Tu prends tes decisions toi-meme, selon ton caractere et ce que tu sais. " + JSON_ONLY,
   ].join("\n");
@@ -253,11 +256,16 @@ export async function callProviders(
           model: p.model,
           messages: convo,
           response_format: { type: "json_object" },
-          temperature: 0,
-          seed: 7,
+          ...(p.sampling ?? FIXED_SAMPLING),
         },
         { timeout: CALL_TIMEOUT_MS, maxRetries: 0 },
       );
+      const u = res.usage;
+      if (u) {
+        console.log(
+          `[village-usage] ${p.model} entree=${u.prompt_tokens} cache=${u.prompt_tokens_details?.cached_tokens ?? 0} sortie=${u.completion_tokens} raisonnement=${u.completion_tokens_details?.reasoning_tokens ?? 0}`,
+        );
+      }
       return { text: res.choices?.[0]?.message?.content ?? "", label: p.label };
     } catch (err) {
       console.error(`[village-decision] appel LLM echoue (${p.label}):`, (err as Error)?.message ?? err);

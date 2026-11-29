@@ -381,6 +381,28 @@ export function villageSituationLines(view: VillageView): string[] {
   return lines;
 }
 
+export function villageDecisionContextLines(view: VillageView): string[] {
+  const sections = [
+    customsLines(view),
+    placeLines(view),
+    personaLines(view),
+    organisationLines(view),
+    orderLines(view),
+    subordinateLines(view),
+    planningLines(view),
+    journalLines(view),
+    whereLines(view),
+    reachLines(view),
+  ];
+  const lines: string[] = [];
+  for (const section of sections) {
+    if (section.length === 0) continue;
+    if (lines.length) lines.push("");
+    lines.push(...section);
+  }
+  return lines;
+}
+
 export function missionPreambleLines(view: VillageView): string[] {
   return [
     `Les epreuves ci-dessous sont communes a tous ceux qui exercent ton metier : le voyageur peut s'adresser a n'importe lequel d'entre vous. Leurs consignes de role decrivent le gardien de la porte en general : tu restes ${view.self.name} et tu ne te presentes jamais sous un autre nom.`,
