@@ -622,6 +622,33 @@ ${model.calls[0].user}`).toContain("- Tu vois : le voyageur (a 2 m) ; Ulf, qui s
     expect(model.calls[0].user).toContain("EN CE MOMENT : Le voyageur tourne le treuil de la grande porte, et elle s'ouvre.");
   });
 
+  test("a villager too far to make out is still heard, without subtitles", async () => {
+    const model = llm((system) => (speaker(system) === "Olaf" ? [{ verb: "say_aloud", to: "ulf", text: "Ulf, ouvre." }] : []));
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    const audio: Array<Record<string, unknown>> = [];
+    conversation.attachVoiceOutlet("u", {
+      send: (event) => audio.push(event),
+      ttsFor: () => {
+        const tts = {
+          onAudio: (_: string) => {},
+          onFinal: () => {},
+          onError: (_: Error) => {},
+          sendText: () => tts.onAudio("AAAA"),
+          flush: () => setImmediate(() => tts.onFinal()),
+          close: () => {},
+        };
+        return { tts, persistent: true };
+      },
+    });
+    service.handleWorldSync("u", "olaf", { ...SYNC, player: { zone: "village", hears: [], audible: [{ id: "olaf", distance: 35 }] } });
+    service.handleVillageEvent("u", gateEvent("gate_contact", "olaf", "exterieur", [["ulf", 9]]));
+    await settle("u");
+    expect(audio[0]).toMatchObject({ type: "audio_start", speaker: "olaf" });
+    expect(sent.filter((m) => m.type === "npc_say")).toEqual([]);
+  });
+
   test("scenes stop when the game closes", async () => {
     const model = llm((system) => (speaker(system) === "Sten" ? [{ verb: "say_aloud", to: "ulf", text: "Ulf, ouvre-moi." }] : []));
     service.setVillageDecisionDeps({ providers: [model.provider] });

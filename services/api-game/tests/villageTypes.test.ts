@@ -8,7 +8,12 @@ const FULL = {
   gate: "open",
   places: [{ id: "gate_front_right", name: "le poste de droite devant la grande porte", kind: "post", zone: "exterieur", tags: [] }],
   npcs: [{ id: "olaf", place: "gate_front_right", zone: "exterieur", activity: "work", alive: true }],
-  player: { place: null, zone: "exterieur", hears: [{ id: "olaf", distance: 3 }, { id: "olaf", distance: 4 }, { id: 7 }] },
+  player: {
+    place: null,
+    zone: "exterieur",
+    hears: [{ id: "olaf", distance: 3 }, { id: "olaf", distance: 4 }, { id: 7 }],
+    audible: [{ id: "olaf", distance: 3 }, { id: "sten", distance: 31 }],
+  },
   perception: {
     npc: "olaf",
     sees: [{ who: "player", distance: 3 }, { who: "sten", distance: 6 }],
@@ -26,7 +31,7 @@ describe("parseWorldSync", () => {
       gate: "open",
       places: [{ id: "gate_front_right", name: "le poste de droite devant la grande porte", kind: "post", zone: "exterieur", tags: [] }],
       npcs: [{ id: "olaf", place: "gate_front_right", zone: "exterieur", activity: "work", alive: true }],
-      player: { place: null, zone: "exterieur", hears: [{ id: "olaf", distance: 3 }] },
+      player: { place: null, zone: "exterieur", hears: [{ id: "olaf", distance: 3 }], audible: [{ id: "olaf", distance: 3 }, { id: "sten", distance: 31 }] },
       perception: {
         npc: "olaf",
         sees: [{ who: "player", distance: 3 }, { who: "sten", distance: 6 }],
@@ -91,7 +96,7 @@ describe("parseWorldSync", () => {
     expect(sync?.isNight).toBe(true);
     expect(sync?.places).toEqual([{ id: "yard", name: "la cour", kind: "post", zone: "village", tags: ["gate_control"] }]);
     expect(sync?.npcs).toEqual([{ id: "olaf", place: "yard", zone: "village", activity: "sleep", alive: false }]);
-    expect(sync?.player).toEqual({ place: "yard", zone: "village", hears: null });
+    expect(sync?.player).toEqual({ place: "yard", zone: "village", hears: null, audible: null });
     expect(sync?.perception?.sees).toEqual([{ who: "player", distance: 2 }]);
   });
 

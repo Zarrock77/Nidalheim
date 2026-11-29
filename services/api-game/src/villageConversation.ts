@@ -316,7 +316,12 @@ export function acquireStage(userId: string): Promise<() => void> {
   });
 }
 
-export async function speak(userId: string, npc: Npc, produce: (write: (delta: string) => void) => Promise<string>): Promise<string> {
+export async function speak(
+  userId: string,
+  npc: Npc,
+  produce: (write: (delta: string) => void) => Promise<string>,
+  subtitled = true,
+): Promise<string> {
   const release = await acquireStage(userId);
   let turn: SpeechTurn | null = null;
   try {
@@ -330,7 +335,7 @@ export async function speak(userId: string, npc: Npc, produce: (write: (delta: s
       }
     }
     const full = (await produce((delta) => turn?.write(delta))).trim();
-    if (full) pushToUser(userId, { type: "npc_say", npc: npc.id, text: full });
+    if (full && subtitled) pushToUser(userId, { type: "npc_say", npc: npc.id, text: full });
     await turn?.finishText();
     return full;
   } catch (err) {

@@ -61,6 +61,7 @@ export interface WorldPlayer {
   place: string | null;
   zone: string | null;
   hears: Witness[] | null;
+  audible: Witness[] | null;
 }
 
 export interface Perception {
@@ -321,7 +322,9 @@ export function parseWorldSync(raw: unknown, addressedNpc: string | null = null)
     gate: isOneOf(GATE_STATES, r.gate) ? r.gate : null,
     places: parsePlaces(r.places),
     npcs: parseNpcs(r.npcs),
-    player: player ? { place: asId(player.place), zone: asId(player.zone), hears: parseWitnesses(player.hears) } : null,
+    player: player
+      ? { place: asId(player.place), zone: asId(player.zone), hears: parseWitnesses(player.hears), audible: parseWitnesses(player.audible) }
+      : null,
     perception: parsePerception(r.perception, addressedNpc),
   };
 }

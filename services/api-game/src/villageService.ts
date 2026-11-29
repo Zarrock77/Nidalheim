@@ -357,6 +357,12 @@ function playerHears(userId: string, npcId: string): boolean {
   return !hears || hears.some((h) => h.id === npcId);
 }
 
+function playerHearsVoice(userId: string, npcId: string): boolean {
+  const player = worldView(userId, null).player;
+  const audible = player?.audible ?? player?.hears;
+  return !audible || audible.some((h) => h.id === npcId);
+}
+
 function sceneRef(id: string): string {
   return id === PLAYER_ID ? VOYAGEUR : id;
 }
@@ -381,12 +387,17 @@ async function sayAloud(userId: string, view: VillageView, to: string | null, te
   if (scene && scene.epoch !== sceneEpoch(userId)) return;
   const self = view.self.id;
   const hearers = presentVillagers(userId, self, scene);
-  const voiced = playerHears(userId, self);
+  const voiced = playerHearsVoice(userId, self);
   const said = voiced
-    ? await speak(userId, await getNpc(self), async (write) => {
-        write(text);
-        return text;
-      })
+    ? await speak(
+        userId,
+        await getNpc(self),
+        async (write) => {
+          write(text);
+          return text;
+        },
+        playerHears(userId, self),
+      )
     : text;
   if (!said) return;
   addLine(userId, { speaker: self, to: to ? sceneRef(to) : null, text: said, hearers, storedFor: null });

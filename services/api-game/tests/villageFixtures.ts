@@ -108,7 +108,7 @@ export function makeWorld(overrides: Partial<WorldView> = {}): WorldView {
       worldNpc("gunnar", "yard"),
       worldNpc("ragnvald", "hall"),
     ],
-    player: { place: null, zone: "exterieur", hears: null },
+    player: { place: null, zone: "exterieur", hears: null, audible: null },
     perception: null,
     ...overrides,
   };

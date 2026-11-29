@@ -85,7 +85,7 @@ Tout champ absent ou mal formé est ignoré ; un message inexploitable ne ferme 
 {"type":"world_sync","hour":14.25,"isNight":false,"gate":"open",
  "places":[{"id":"gate_front_right","name":"le poste de droite devant la grande porte","kind":"post","zone":"exterieur","tags":[]}],
  "npcs":[{"id":"olaf","place":"gate_front_right","zone":"exterieur","activity":"work","alive":true}],
- "player":{"place":null,"zone":"exterieur"},
+ "player":{"place":null,"zone":"exterieur","hears":[{"id":"olaf","distance":3}],"audible":[{"id":"olaf","distance":3},{"id":"sten","distance":31}]},
  "perception":{"npc":"olaf",
    "sees":[{"who":"player","distance":3},{"who":"sten","distance":6}],
    "nearby":[{"place":"gate_winch","distance":9}],
@@ -98,6 +98,10 @@ Tout champ absent ou mal formé est ignoré ; un message inexploitable ne ferme 
 - `perception` appartient au villageois nommé (à défaut, celui de `?npc=`) et n'est utilisée que pendant
   trente secondes.
 - Le monde n'est pas en base : après un redémarrage du service, il revient avec le premier `world_sync`.
+- `player.hears` : les villageois à portée de conversation du joueur (ils l'entendent, il les comprend) ;
+  `player.audible` : ceux dont il entend encore la voix, même faiblement. Une réplique d'un villageois de `audible`
+  est dite à voix haute ; elle n'a de sous-titre (`npc_say`) que s'il est aussi dans `hears`. Sans `audible`, `hears`
+  sert aux deux.
 
 ```json
 {"type":"village_event","kind":"day_started"}
