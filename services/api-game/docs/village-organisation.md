@@ -350,6 +350,5 @@ droit lit les comptes rendus et les faits, et décide.
 - Les villageois autres qu'Olaf n'ont pas de fiche de glossaire.
 - Plusieurs gardes partagent une voix.
 - Ce qui s'est dit autour du joueur est en mémoire du processus et perdu à son redémarrage.
-- Le client ne lit pas encore `audio_start.speaker` : la voix sort du corps du PNJ de la connexion, pas de celui qui parle.
 - Le serveur ne remet pas `gate` à `null` quand le client change l'état de la porte par un autre moyen.
 - Un joueur déjà initialisé ne reçoit pas les lignes ajoutées plus tard au gabarit, sauf par `clear_history`.
