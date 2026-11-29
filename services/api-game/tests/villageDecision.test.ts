@@ -248,6 +248,17 @@ describe("defaultProviders", () => {
     expect(defaultProviders().map((p) => [p.label, p.model])).toEqual([["openai", "decision-model"], ["groq", "fallback-from-env"]]);
   });
 
+  test("asks OpenAI for the reasoning effort and the service tier it was given", () => {
+    process.env.OPENAI_API_KEY = "sk-test";
+    process.env.LLM_API_KEY = "gsk-test";
+    delete process.env.VILLAGE_LLM_REASONING;
+    delete process.env.VILLAGE_LLM_SERVICE_TIER;
+    expect(defaultProviders().map((p) => p.params)).toEqual([{ temperature: 0, seed: 7 }, undefined]);
+    process.env.VILLAGE_LLM_REASONING = "medium";
+    process.env.VILLAGE_LLM_SERVICE_TIER = "priority";
+    expect(defaultProviders().map((p) => p.params)).toEqual([{ reasoning_effort: "medium", service_tier: "priority" }, undefined]);
+  });
+
   test("has no provider without any key", () => {
     delete process.env.OPENAI_API_KEY;
     delete process.env.LLM_API_KEY;

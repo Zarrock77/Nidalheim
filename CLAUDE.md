@@ -156,6 +156,8 @@ Source de vérité : `infra/.env` (copié depuis `infra/.env.example`, gitignore
 | `VILLAGE_DECISIONS_PER_DAY` | api-game | Plafond d'appels LLM du village par jour de jeu et par joueur (default `60`) |
 | `VILLAGE_FLOOR_CALLS_PER_DAY` | api-game | Plafond des appels de l'arbitre de parole (qui répond, qui intervient) par jour de jeu et par joueur (default `80`) |
 | `VILLAGE_LLM_MODEL` | api-game | Modèle OpenAI des décisions du village (default : celui de `resolveChatModels`) |
+| `VILLAGE_LLM_REASONING` | api-game | Effort de raisonnement du modèle des décisions (`low`, `medium`, `high`) ; vide : température 0 et graine fixe |
+| `VILLAGE_LLM_SERVICE_TIER` | api-game | `priority` : mode rapide d'OpenAI pour les décisions, environ deux fois plus vite pour deux fois le prix |
 | `TTS_PROVIDER` | api-game | `cartesia` (default) ou `elevenlabs` |
 | `CARTESIA_API_KEY` / `CARTESIA_VOICE_ID` / `CARTESIA_MODEL` | api-game | Provider TTS principal |
 | `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` | api-game | Provider TTS fallback (optionnel) |

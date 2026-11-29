@@ -110,8 +110,12 @@ interface UserQueue {
   pending: number;
 }
 
+type Lane = "live" | "notes";
+
 const lastStates = new Map<string, VillageStatePayload>();
-const queues = new Map<string, UserQueue>();
+const queues: Record<Lane, Map<string, UserQueue>> = { live: new Map(), notes: new Map() };
+const noteEpochs = new Map<string, number>();
+const floors = new Map<string, Promise<void>>();
 const stateChains = new Map<string, Promise<void>>();
 const budgets = new Map<string, { day: number; calls: number; warned: boolean }>();
 let decisionDeps: DecisionDeps = {};
@@ -128,7 +132,10 @@ export function resetVillageService(): void {
   gathering.clear();
   sceneEpochs.clear();
   lastStates.clear();
-  queues.clear();
+  queues.live.clear();
+  queues.notes.clear();
+  noteEpochs.clear();
+  floors.clear();
   stateChains.clear();
   budgets.clear();
   decisionDeps = {};
@@ -179,13 +186,14 @@ function spendBudget(userId: string, day: number): boolean {
   return true;
 }
 
-function enqueue(userId: string, job: () => Promise<void>, force = false): boolean {
-  let queue = queues.get(userId);
+function enqueue(userId: string, job: () => Promise<void>, options: { force?: boolean; lane?: Lane } = {}): boolean {
+  const lane = queues[options.lane ?? "live"];
+  let queue = lane.get(userId);
   if (!queue) {
     queue = { tail: Promise.resolve(), pending: 0 };
-    queues.set(userId, queue);
+    lane.set(userId, queue);
   }
-  if (!force && queue.pending >= MAX_PENDING_JOBS) {
+  if (!options.force && queue.pending >= MAX_PENDING_JOBS) {
     console.warn(`[village ${userId}] file d'attente pleine, travail ignore`);
     return false;
   }
@@ -196,7 +204,7 @@ function enqueue(userId: string, job: () => Promise<void>, force = false): boole
     .catch((err) => fail(`travail en file (${userId})`, err))
     .finally(() => {
       current.pending--;
-      if (current.pending === 0 && queues.get(userId) === current) queues.delete(userId);
+      if (current.pending === 0 && lane.get(userId) === current) lane.delete(userId);
     });
   return true;
 }
@@ -204,7 +212,13 @@ function enqueue(userId: string, job: () => Promise<void>, force = false): boole
 export async function whenVillageIdle(userId: string): Promise<void> {
   const prefix = `${userId}|`;
   await Promise.all([...gathering.entries()].filter(([key]) => key.startsWith(prefix)).map(([, entry]) => entry.flushed));
-  await (queues.get(userId)?.tail ?? Promise.resolve());
+  await laneIdle(userId, "live");
+  await laneIdle(userId, "notes");
+  await floorOf(userId);
+}
+
+function laneIdle(userId: string, lane: Lane): Promise<void> {
+  return queues[lane].get(userId)?.tail ?? Promise.resolve();
 }
 
 function effectiveVillagers(directory: VillageDirectory, overrides: Map<string, string>): Villager[] {
@@ -378,10 +392,25 @@ function envNumber(name: string, fallback: number): number {
   return Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
-function speechPause(text: string): Promise<void> {
+// Le temps qu'une replique met a etre dite. La decision suivante se prepare pendant qu'on l'entend ;
+// rien d'audible ni de visible ne commence avant qu'elle soit finie.
+function holdFloor(userId: string, text: string): void {
   const ms = Math.min(MAX_SPEECH_PAUSE_MS, text.length * envNumber("VILLAGE_SPEECH_MS_PER_CHAR", DEFAULT_SPEECH_MS_PER_CHAR));
-  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+  if (ms <= 0) return;
+  const held = new Promise<void>((resolve) => {
+    setTimeout(resolve, ms).unref?.();
+  });
+  floors.set(userId, held);
+  void held.then(() => {
+    if (floors.get(userId) === held) floors.delete(userId);
+  });
 }
+
+function floorOf(userId: string): Promise<void> {
+  return floors.get(userId) ?? Promise.resolve();
+}
+
+const PERCEIVED_VERBS: ReadonlySet<string> = new Set(["say_aloud", "set_gate", "seize"]);
 
 async function sayAloud(userId: string, view: VillageView, to: string | null, text: string, scene: SceneContext | null): Promise<void> {
   if (scene && scene.epoch !== sceneEpoch(userId)) return;
@@ -401,7 +430,7 @@ async function sayAloud(userId: string, view: VillageView, to: string | null, te
     : text;
   if (!said) return;
   addLine(userId, { speaker: self, to: to ? sceneRef(to) : null, text: said, hearers, storedFor: null });
-  if (voiced) await speechPause(said);
+  if (voiced) holdFloor(userId, said);
   if (!scene) return;
   scene.spoken.lines++;
   if (!to || to === PLAYER_ID || !hearers.includes(to)) return;
@@ -440,6 +469,7 @@ async function executeVerbs(
   let gate: GateDecision | undefined;
   for (const v of verbs) {
     try {
+      if (PERCEIVED_VERBS.has(v.verb)) await floorOf(userId);
       if (v.verb === "say_to") {
         await insertMessage(userId, villageId, self, v.to, v.text, day);
         told.push(v.to);
@@ -738,15 +768,21 @@ async function runScene(userId: string, villageId: string, gathered: GatheredSce
 
 export function rememberScene(userId: string, npcId: string, heard: SceneLine[]): void {
   if (!decisionsEnabled() || heard.length === 0) return;
-  enqueue(userId, async () => {
-    const member = await resolveMembership(userId, npcId);
-    if (!member) return;
-    try {
-      await decide(userId, member.villageId, npcId, "memory", {}, { lines: [], context: null, heard });
-    } catch (err) {
-      fail(`memoire de ${npcId}`, err);
-    }
-  });
+  const epoch = noteEpochs.get(userId) ?? 0;
+  enqueue(
+    userId,
+    async () => {
+      if ((noteEpochs.get(userId) ?? 0) !== epoch) return;
+      const member = await resolveMembership(userId, npcId);
+      if (!member) return;
+      try {
+        await decide(userId, member.villageId, npcId, "memory", {}, { lines: [], context: null, heard });
+      } catch (err) {
+        fail(`memoire de ${npcId}`, err);
+      }
+    },
+    { lane: "notes" },
+  );
 }
 
 async function currentDay(userId: string, villageId: string): Promise<number> {
@@ -796,9 +832,11 @@ export function afterVillageTurn(userId: string, member: VillageMembership | nul
 
 export function resetVillage(userId: string, villageId: string = DEFAULT_VILLAGE_ID): void {
   dropScenes(userId);
+  noteEpochs.set(userId, (noteEpochs.get(userId) ?? 0) + 1);
   enqueue(
     userId,
     async () => {
+      await laneIdle(userId, "notes");
       if (!(await loadDirectories()).byVillage.has(villageId)) return;
       await inStateOrder(userId, async () => {
         await resetForUser(userId, villageId);
@@ -809,6 +847,6 @@ export function resetVillage(userId: string, villageId: string = DEFAULT_VILLAGE
         if (payload) pushToUser(userId, payload);
       });
     },
-    true,
+    { force: true },
   );
 }

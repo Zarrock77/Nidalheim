@@ -29,7 +29,7 @@ export interface DecisionProvider {
   client: { chat: { completions: { create: (args: any, options?: any) => Promise<any> } } };
   model: string;
   label: string;
-  sampling?: Record<string, unknown>;
+  params?: Record<string, unknown>;
 }
 
 const FIXED_SAMPLING = { temperature: 0, seed: 7 };
@@ -67,11 +67,12 @@ export function defaultProviders(): DecisionProvider[] {
   const groqBase = process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1";
   const openaiModel = process.env.VILLAGE_LLM_MODEL || models.openaiModel;
   const reasoning = process.env.VILLAGE_LLM_REASONING?.trim() || "";
-  const key = [openaiKey, groqKey, groqBase, openaiModel, reasoning, models.groqModel].join("|");
+  const tier = process.env.VILLAGE_LLM_SERVICE_TIER?.trim() || "";
+  const key = [openaiKey, groqKey, groqBase, openaiModel, reasoning, tier, models.groqModel].join("|");
   if (cachedProviders && cachedProviders.key === key) return cachedProviders.providers;
   const providers: DecisionProvider[] = [];
-  const sampling = reasoning ? { reasoning_effort: reasoning } : FIXED_SAMPLING;
-  if (openaiKey) providers.push({ client: new OpenAI({ apiKey: openaiKey }), model: openaiModel, label: "openai", sampling });
+  const params = { ...(reasoning ? { reasoning_effort: reasoning } : FIXED_SAMPLING), ...(tier ? { service_tier: tier } : {}) };
+  if (openaiKey) providers.push({ client: new OpenAI({ apiKey: openaiKey }), model: openaiModel, label: "openai", params });
   if (groqKey) providers.push({ client: new OpenAI({ apiKey: groqKey, baseURL: groqBase }), model: models.groqModel, label: "groq" });
   cachedProviders = { key, providers };
   return providers;
@@ -251,21 +252,21 @@ export async function callProviders(
   for (const p of providers) {
     if (!spend()) return null;
     try {
+      const started = Date.now();
       const res = await p.client.chat.completions.create(
         {
           model: p.model,
           messages: convo,
           response_format: { type: "json_object" },
-          ...(p.sampling ?? FIXED_SAMPLING),
+          ...(p.params ?? FIXED_SAMPLING),
         },
         { timeout: CALL_TIMEOUT_MS, maxRetries: 0 },
       );
       const u = res.usage;
-      if (u) {
-        console.log(
-          `[village-usage] ${p.model} entree=${u.prompt_tokens} cache=${u.prompt_tokens_details?.cached_tokens ?? 0} sortie=${u.completion_tokens} raisonnement=${u.completion_tokens_details?.reasoning_tokens ?? 0}`,
-        );
-      }
+      const tokens = u
+        ? ` entree=${u.prompt_tokens} cache=${u.prompt_tokens_details?.cached_tokens ?? 0} sortie=${u.completion_tokens} raisonnement=${u.completion_tokens_details?.reasoning_tokens ?? 0}`
+        : "";
+      console.log(`[village-usage] ${p.model} duree=${Date.now() - started}ms${tokens}`);
       return { text: res.choices?.[0]?.message?.content ?? "", label: p.label };
     } catch (err) {
       console.error(`[village-decision] appel LLM echoue (${p.label}):`, (err as Error)?.message ?? err);

@@ -771,6 +771,41 @@ ${model.calls[0].user}`).toContain("- Tu vois : le voyageur (a 2 m) ; Ulf, qui s
     await settle("u");
     expect(model.calls).toHaveLength(2);
   });
+
+  test("writing memories down never holds up what is happening now", async () => {
+    const model = llm((_system, user) => (user.includes("Ecris avec note") ? [{ verb: "note", text: "Le voyageur s'appelle Melvyn." }] : []), 40);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", HEARD_BY("olaf", "ulf"));
+    conversation.addLine("u", { speaker: "voyageur", to: "olaf", text: "Je m'appelle Melvyn.", hearers: ["olaf", "ulf"], storedFor: "olaf" });
+    conversation.flushMemories("u");
+    service.handleVillageEvent("u", gateEvent("gate_contact", "sten", "village", [["olaf", 2], ["ulf", 9]]));
+    await settle("u");
+    expect(model.running.max).toBe(2);
+    expect(player("u").journal).toHaveLength(2);
+  });
+
+  test("the next villager prepares his answer while a line is being said, and nothing is seen before it ends", async () => {
+    process.env.VILLAGE_SPEECH_MS_PER_CHAR = "10";
+    const line = "Ulf, ouvre la grande porte, que je rentre chez moi.";
+    const asked: Record<string, number> = {};
+    const model = llm((system) => {
+      asked[speaker(system)] ??= Date.now();
+      if (speaker(system) === "Olaf") return [{ verb: "say_aloud", to: "ulf", text: line }];
+      return speaker(system) === "Ulf" ? [{ verb: "set_gate", state: "open" }] : [];
+    });
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const seen: Array<{ type: string; at: number }> = [];
+    const ws = { readyState: 1, send: (s: string) => seen.push({ type: JSON.parse(s).type, at: Date.now() }) } as unknown as WebSocket;
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "olaf", HEARD_BY("olaf", "ulf"));
+    service.handleVillageEvent("u", gateEvent("gate_contact", "olaf", "exterieur", [["ulf", 9]]));
+    await settle("u");
+    const said = seen.find((m) => m.type === "npc_say")!.at;
+    const opened = seen.find((m) => m.type === "village_act")!.at;
+    expect(asked.Ulf - said).toBeLessThan(line.length * 10 - 200);
+    expect(opened - said).toBeGreaterThanOrEqual(line.length * 10 - 20);
+  });
 });
 
 describe("clear_history", () => {
@@ -807,5 +842,18 @@ describe("clear_history", () => {
     await settle("u");
     expect(model.calls).toEqual([]);
     expect(sent.filter((m) => m.type === "npc_say")).toEqual([]);
+  });
+
+  test("drops the memories still waiting to be written", async () => {
+    const model = llm((_system, user) => (user.includes("Ecris avec note") ? [{ verb: "note", text: "Le voyageur s'appelle Melvyn." }] : []));
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", SYNC);
+    conversation.addLine("u", { speaker: "voyageur", to: "olaf", text: "Je m'appelle Melvyn.", hearers: ["olaf", "ulf"], storedFor: "olaf" });
+    conversation.flushMemories("u");
+    service.resetVillage("u");
+    await settle("u");
+    expect(model.calls).toEqual([]);
+    expect(player("u").journal).toEqual([]);
   });
 });

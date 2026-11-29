@@ -252,13 +252,22 @@ ne commande personne (il n'a pas d'autre moment). Rédiger son compte rendu ne t
 
 Entre deux décisions, rien ne tourne côté serveur.
 
+### Le temps de la parole
+
+Une réplique dite à voix haute dans une scène met un temps à être entendue (`VILLAGE_SPEECH_MS_PER_CHAR` par
+caractère, 12 s au plus). Le villageois suivant décide pendant ce temps, avec cette réplique déjà en tête, mais
+rien d'audible ni de visible (parole, porte, saisie) ne commence avant qu'elle soit finie. Les répliques
+s'enchaînent donc sans blanc tant qu'une décision prend moins de temps qu'une phrase.
+
 ### Garde-fous de coût
 
 - `VILLAGE_DECISIONS=0` coupe tous les appels LLM du village. L'état, les prompts, le jour et les faits
   continuent de fonctionner.
 - `VILLAGE_DECISIONS_PER_DAY` plafonne les appels par jour de jeu et par joueur (60 par défaut). Le compteur
   vit dans le processus et compte chaque appel, y compris les essais de correction.
-- Une file par joueur : un seul appel en vol à la fois, douze travaux en attente au plus.
+- Deux files par joueur, vingt-quatre travaux en attente au plus dans chacune : celle de ce qui se passe (scènes,
+  suites d'un tour de parole, aube et soir) et celle des notes de mémoire, qui ne retarde donc jamais la première.
+  Un appel en vol au plus par file. Une remise à zéro abandonne les notes encore en attente.
 - Le modèle vient de `resolveChatModels` (OpenAI en premier, Groq en secours) ; `VILLAGE_LLM_MODEL` surcharge
   le modèle OpenAI des décisions.
 
@@ -302,6 +311,9 @@ donne deux mesures partielles, une par jour.
 | `VILLAGE_DECISIONS_PER_DAY` | `60` | plafond d'appels par jour de jeu et par joueur |
 | `VILLAGE_FLOOR_CALLS_PER_DAY` | `80` | plafond des appels de l'arbitre de parole par jour de jeu et par joueur |
 | `VILLAGE_LLM_MODEL` | celui de `resolveChatModels` | modèle OpenAI des décisions et de l'extraction |
+| `VILLAGE_LLM_REASONING` | vide | effort de raisonnement d'un modèle qui raisonne (`low`, `medium`, `high`) |
+| `VILLAGE_LLM_SERVICE_TIER` | vide | `priority` : mode rapide d'OpenAI, environ deux fois plus vite pour deux fois le prix |
+| `VILLAGE_SPEECH_MS_PER_CHAR` | `50` | temps compté pour dire une réplique, par caractère (12 s au plus) |
 
 Les clés (`OPENAI_API_KEY`, `LLM_API_KEY`) et le modèle Groq de secours (`CHAT_LLM_MODEL`) sont ceux du chat.
 
