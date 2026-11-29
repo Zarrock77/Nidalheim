@@ -260,3 +260,15 @@ test("speaking to a sleeping villager lets another hearer answer, if one has a r
   expect(calls[0]).not.toContain("- bjorn :");
   expect(said(sent)[0]).toBe("olaf: Reponse de Olaf.");
 });
+
+test("what was said elsewhere, out of earshot, is neither shown to the arbiter nor to those who did not hear it", async () => {
+  const { calls } = setup(() => ({ speaker: null }));
+  await conversation.handleSay(channel(), { type: "say", to: "ragnvald", text: "Knut dort pendant sa garde.", hearers: [{ id: "ragnvald", distance: 3 }] });
+  await settle();
+  await conversation.handleSay(channel(), { type: "say", to: "sten", text: "Je peux entrer ?", hearers: [{ id: "sten", distance: 2 }, { id: "olaf", distance: 4 }] });
+  await settle();
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toContain("Je peux entrer ?");
+  expect(calls[0]).not.toContain("Knut dort");
+  expect(prompts.sten.join(" ")).not.toContain("Knut dort");
+});

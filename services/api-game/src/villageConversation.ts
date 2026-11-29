@@ -203,15 +203,15 @@ function addLine(userId: string, line: Omit<SceneLine, "at">, now: number = Date
   if (conversation.scene.length > SCENE_MAX_LINES) conversation.scene.splice(0, conversation.scene.length - SCENE_MAX_LINES);
 }
 
-export function sceneFor(userId: string, npcId: string, now: number = Date.now()): SceneLine[] {
+function heardBy(userId: string, ids: string[], keep: (line: SceneLine) => boolean = () => true, now: number = Date.now()): SceneLine[] {
   return (conversations.get(userId)?.scene ?? [])
-    .filter((l) => now - l.at <= SCENE_TTL_MS && l.storedFor !== npcId)
-    .filter((l) => l.speaker === npcId || l.to === npcId || l.hearers.includes(npcId))
+    .filter((l) => now - l.at <= SCENE_TTL_MS && keep(l))
+    .filter((l) => ids.some((id) => l.speaker === id || l.to === id || l.hearers.includes(id)))
     .slice(-SCENE_PROMPT_LINES);
 }
 
-function recentScene(userId: string, now: number = Date.now()): SceneLine[] {
-  return (conversations.get(userId)?.scene ?? []).filter((l) => now - l.at <= SCENE_TTL_MS).slice(-SCENE_PROMPT_LINES);
+export function sceneFor(userId: string, npcId: string, now: number = Date.now()): SceneLine[] {
+  return heardBy(userId, [npcId], (l) => l.storedFor !== npcId, now);
 }
 
 function nameIn(snapshot: VillageSnapshot, id: string): string {
@@ -447,7 +447,8 @@ export async function decideFloor(userId: string, mode: "answer" | "interject", 
   const fallback = mode === "answer" ? nearest(views) : null;
   const providers = deps.providers ?? defaultProviders();
   if (!decisionsEnabled() || providers.length === 0) return fallback;
-  const { system, user } = buildFloorMessages(mode, views, recentScene(userId), mode === "answer" ? exclude : null);
+  const heard = heardBy(userId, views.map((v) => v.view.self.id));
+  const { system, user } = buildFloorMessages(mode, views, heard, mode === "answer" ? exclude : null);
   const answer = await callProviders(
     providers,
     [
@@ -510,7 +511,7 @@ export async function beginRoutedTurn(userId: string, routing: Routing, text: st
   }
   addLine(userId, { speaker: VOYAGEUR, to: routing.to, text, hearers: routing.hearers.map((h) => h.id), storedFor: responder });
   console.log(
-    `[village-conversation ${userId}] le voyageur parle ${routing.to ? `a ${routing.to}` : "a la cantonade"} (${routing.hearers.length} a portee) -> ${responder ?? "personne ne repond"}`,
+    `[village-conversation ${userId}] le voyageur parle ${routing.to ? `a ${routing.to}` : "a la cantonade"} (entendent : ${routing.hearers.map((h) => h.id).join(", ") || "personne"}) -> ${responder ?? "personne ne repond"}`,
   );
   return { responder, epoch, routing };
 }
@@ -577,7 +578,7 @@ async function runInterjections(channel: TurnChannel, turn: RoutedTurn, firstSpe
       applyMissions: false,
     });
     if (!prepared) return;
-    const heard = recentScene(userId).at(-1);
+    const heard = heardBy(userId, [decision.speaker]).at(-1);
     const replier = replierFor(prepared.npc);
     const line = await speak(userId, prepared.npc, (write) => replier.respond(prepared.messages, { stream: true, onDelta: write }));
     if (!line) return;
