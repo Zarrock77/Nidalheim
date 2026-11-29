@@ -47,7 +47,7 @@ import {
   type Witness,
   type WorldView,
 } from "./villageTypes.js";
-import { gateOperators, personName, type VillageVerb } from "./villageVerbs.js";
+import { personName, type VillageVerb } from "./villageVerbs.js";
 import { applyWorldSync, clearAttendance, closeAttendance, trackAttendance, worldView, type AttendanceMeasure } from "./villageWorld.js";
 
 const HISTORY_DAYS = 2;
@@ -77,6 +77,7 @@ interface GatheredScene {
   epoch: number;
   kind: SceneEventKind;
   side: string | null;
+  state: string | null;
   subjects: string[];
   witnesses: Map<string, number | null>;
 }
@@ -446,7 +447,7 @@ async function executeVerbs(
       } else if (v.verb === "set_gate") {
         gate = v.state;
         changed = true;
-        if (gateOperators(view).some((o) => o.id === self)) pushToUser(userId, { type: "village_act", act: "gate", npc: self, state: v.state });
+        pushToUser(userId, { type: "village_act", act: "gate", npc: self, state: v.state });
       } else if (v.verb === "say_aloud") {
         await sayAloud(userId, view, v.to, v.text, scene);
       } else if (v.verb === "seize") {
@@ -606,6 +607,12 @@ const GATE_FORMS: Record<Exclude<SceneEventKind, "encounter">, { s2: string; p2:
     s3: "vient de franchir la grande porte",
     p3: "viennent de franchir la grande porte",
   },
+  gate_operated: {
+    s2: "tournes le treuil de la grande porte",
+    p2: "tournez le treuil de la grande porte",
+    s3: "tourne le treuil de la grande porte",
+    p3: "tournent le treuil de la grande porte",
+  },
 };
 
 function formatDistance(distance: number | null): string {
@@ -627,7 +634,9 @@ function gateFact(snapshot: VillageSnapshot, world: WorldView, scene: GatheredSc
       ? `, du cote ${outside ? "de l'exterieur" : "du village"}`
       : scene.kind === "gate_crossed"
         ? `, ${outside ? "du village vers l'exterieur" : "de l'exterieur vers le village"}`
-        : "";
+        : scene.kind === "gate_operated" && scene.state
+          ? `, et elle ${scene.state === "open" ? "s'ouvre" : "se ferme"}`
+          : "";
   const duties = scene.subjects.map((id) => homewardOf(snapshot, world, id, self, scene.side) ?? dutyOf(snapshot, world, id, self, scene.side));
   const crossings = [...scene.witnesses.keys()].filter((id) => !scene.subjects.includes(id)).map((id) => crossingOf(snapshot, world, id, self));
   return [`EN CE MOMENT : ${capitalized(sentence)}${where}.`, ...[...duties, ...crossings].filter((d): d is string => d !== null)].join(" ");
@@ -650,10 +659,11 @@ function inPlayerConversation(userId: string, ids: string[]): boolean {
 function gatherScene(userId: string, villageId: string, event: VillageEvent & { kind: SceneEventKind }, epoch: number): void {
   if (!event.npc || epoch !== sceneEpoch(userId)) return;
   const side = typeof event.params.side === "string" ? event.params.side : null;
-  const key = `${userId}|${event.kind}|${side ?? ""}`;
+  const state = typeof event.params.state === "string" ? event.params.state : null;
+  const key = `${userId}|${event.kind}|${side ?? ""}|${state ?? ""}`;
   let entry = gathering.get(key);
   if (!entry) {
-    const scene: GatheredScene = { epoch, kind: event.kind, side, subjects: [], witnesses: new Map() };
+    const scene: GatheredScene = { epoch, kind: event.kind, side, state, subjects: [], witnesses: new Map() };
     let flush: () => void = () => {};
     const flushed = new Promise<void>((resolve) => (flush = resolve));
     const timer = setTimeout(() => {

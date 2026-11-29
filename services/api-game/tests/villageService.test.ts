@@ -605,6 +605,23 @@ ${model.calls[0].user}`).toContain("- Tu vois : le voyageur (a 2 m) ; Ulf, qui s
     expect(olaf.user).toContain("Tu as fini ton service, et ta maison est dans le village, de l'autre cote de la grande porte.");
   });
 
+  test("the traveller turning the winch is seen by those present, who decide what to make of it", async () => {
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", HEARD_BY("ulf"));
+    service.handleVillageEvent("u", {
+      type: "village_event",
+      kind: "gate_operated",
+      npc: "player",
+      params: { side: "remparts", state: "open" },
+      witnesses: [{ id: "ulf", distance: 1 }],
+    });
+    await settle("u");
+    expect(model.calls.map((c) => speaker(c.system))).toEqual(["Ulf"]);
+    expect(model.calls[0].user).toContain("EN CE MOMENT : Le voyageur tourne le treuil de la grande porte, et elle s'ouvre.");
+  });
+
   test("scenes stop when the game closes", async () => {
     const model = llm((system) => (speaker(system) === "Sten" ? [{ verb: "say_aloud", to: "ulf", text: "Ulf, ouvre-moi." }] : []));
     service.setVillageDecisionDeps({ providers: [model.provider] });
