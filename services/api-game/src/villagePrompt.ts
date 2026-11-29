@@ -249,7 +249,8 @@ function whereLines(view: VillageView): string[] {
     if (near.length) lines.push(`- Tout pres de toi : ${near.join(", ")}.`);
     const playerZone = zoneName(world.player?.zone ?? null);
     const playerPlace = placeName(view, world.player?.place ?? null);
-    if (playerPlace || playerZone) lines.push(`- Le voyageur se trouve ${[playerPlace ? `ici : ${playerPlace}` : null, playerZone].filter(Boolean).join(", ")}.`);
+    const seesPlayer = perception.sees.some((s) => s.who === "player");
+    if (seesPlayer && (playerPlace || playerZone)) lines.push(`- Le voyageur se trouve ${[playerPlace ? `ici : ${playerPlace}` : null, playerZone].filter(Boolean).join(", ")}.`);
   }
   const mine = factsAbout(view, self.id);
   if (mine.length) lines.push(`- Ce qui a ete mesure sur toi : ${mine.join(" ; ")}.`);

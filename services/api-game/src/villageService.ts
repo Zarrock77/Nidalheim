@@ -42,6 +42,7 @@ import {
   type VillageSnapshot,
   type VillageStatePayload,
   type VillageView,
+  type SceneEventKind,
   type Villager,
   type Witness,
   type WorldView,
@@ -53,15 +54,28 @@ const HISTORY_DAYS = 2;
 const JOURNAL_NOTES = 12;
 const MAX_PENDING_JOBS = 24;
 const DEFAULT_DAILY_CAP = 240;
-const MAX_SCENE_WITNESSES = 3;
+const MAX_SCENE_DECIDERS = 4;
 const MAX_SCENE_DEPTH = 4;
+const DEFAULT_SCENE_GATHER_MS = 2500;
+const DEFAULT_SPEECH_MS_PER_CHAR = 65;
+const MAX_SPEECH_PAUSE_MS = 12_000;
 
 interface SceneContext {
   present: string[];
   sight: Map<string, Witness[]>;
   depth: number;
   spoken: { lines: number };
+  awaiting: Set<string>;
 }
+
+interface GatheredScene {
+  kind: SceneEventKind;
+  side: string | null;
+  subjects: string[];
+  witnesses: Map<string, number | null>;
+}
+
+const gathering = new Map<string, { scene: GatheredScene; timer: ReturnType<typeof setTimeout>; flushed: Promise<void>; flush: () => void }>();
 
 interface ScenePrompt {
   lines: string[];
@@ -85,6 +99,11 @@ export function setVillageDecisionDeps(deps: DecisionDeps | null): void {
 }
 
 export function resetVillageService(): void {
+  for (const { timer, flush } of gathering.values()) {
+    clearTimeout(timer);
+    flush();
+  }
+  gathering.clear();
   lastStates.clear();
   queues.clear();
   stateChains.clear();
@@ -159,8 +178,10 @@ function enqueue(userId: string, job: () => Promise<void>, force = false): boole
   return true;
 }
 
-export function whenVillageIdle(userId: string): Promise<void> {
-  return queues.get(userId)?.tail ?? Promise.resolve();
+export async function whenVillageIdle(userId: string): Promise<void> {
+  const prefix = `${userId}|`;
+  await Promise.all([...gathering.entries()].filter(([key]) => key.startsWith(prefix)).map(([, entry]) => entry.flushed));
+  await (queues.get(userId)?.tail ?? Promise.resolve());
 }
 
 function effectiveVillagers(directory: VillageDirectory, overrides: Map<string, string>): Villager[] {
@@ -320,10 +341,22 @@ function presentVillagers(userId: string, self: string, scene: SceneContext | nu
   return [...new Set(ids.filter((id) => id !== PLAYER_ID))];
 }
 
+function envNumber(name: string, fallback: number): number {
+  const raw = process.env[name];
+  const value = raw === undefined || raw.trim() === "" ? NaN : Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+function speechPause(text: string): Promise<void> {
+  const ms = Math.min(MAX_SPEECH_PAUSE_MS, text.length * envNumber("VILLAGE_SPEECH_MS_PER_CHAR", DEFAULT_SPEECH_MS_PER_CHAR));
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
 async function sayAloud(userId: string, view: VillageView, to: string | null, text: string, scene: SceneContext | null): Promise<void> {
   const self = view.self.id;
   const hearers = presentVillagers(userId, self, scene);
-  const said = playerHears(userId, self)
+  const voiced = playerHears(userId, self);
+  const said = voiced
     ? await speak(userId, await getNpc(self), async (write) => {
         write(text);
         return text;
@@ -331,9 +364,10 @@ async function sayAloud(userId: string, view: VillageView, to: string | null, te
     : text;
   if (!said) return;
   addLine(userId, { speaker: self, to: to ? sceneRef(to) : null, text: said, hearers, storedFor: null });
+  if (voiced) await speechPause(said);
   if (!scene) return;
   scene.spoken.lines++;
-  if (!to || to === PLAYER_ID || scene.depth >= MAX_SCENE_DEPTH || !hearers.includes(to)) return;
+  if (!to || to === PLAYER_ID || scene.depth >= MAX_SCENE_DEPTH || !hearers.includes(to) || scene.awaiting.has(to)) return;
   const next: SceneContext = { ...scene, depth: scene.depth + 1 };
   const villageId = view.snapshot.village.id;
   enqueue(userId, () => decideInScene(userId, villageId, to, [`${view.self.name} vient de te parler a voix haute.`], next));
@@ -456,10 +490,7 @@ async function runNightMoment(userId: string, villageId: string): Promise<void> 
 }
 
 function withSight(view: VillageView, sees: Witness[]): VillageView {
-  const own = view.world.perception?.npc === view.self.id ? view.world.perception : null;
-  const merged = sees.map((s) => ({ who: s.id, distance: s.distance }));
-  for (const s of own?.sees ?? []) if (!merged.some((m) => m.who === s.who)) merged.push(s);
-  const perception = { npc: view.self.id, sees: merged, nearby: own?.nearby ?? [], reachable: own?.reachable ?? [], blocked: own?.blocked ?? [] };
+  const perception = { npc: view.self.id, sees: sees.map((s) => ({ who: s.id, distance: s.distance })), nearby: [], reachable: [], blocked: [] };
   return { ...view, world: { ...view.world, perception } };
 }
 
@@ -479,35 +510,72 @@ function nameIn(snapshot: VillageSnapshot, id: string): string {
   return id === PLAYER_ID ? "le voyageur" : snapshot.villagers.find((v) => v.id === id)?.name ?? id;
 }
 
-function dutyOf(snapshot: VillageSnapshot, world: WorldView, id: string): string | null {
+function dutyOf(snapshot: VillageSnapshot, world: WorldView, id: string, self: string): string | null {
   if (id === PLAYER_ID || world.hour === null) return null;
   const hour = world.hour;
+  const you = id === self;
+  const name = nameIn(snapshot, id);
   const slot = snapshot.assignments.find((a) => a.npc === id && a.from <= hour && hour < a.to);
-  if (!slot) return "Il n'est de service nulle part en ce moment.";
+  if (!slot) return you ? "Tu n'es de service nulle part en ce moment." : `${name} n'est de service nulle part en ce moment.`;
   const place = world.places.find((p) => p.id === slot.place)?.name || slot.place;
-  return `Son planning l'appelle en ce moment a ce travail : ${slot.label} (${place}).`;
+  const work = `a ce travail : ${slot.label} (${place}).`;
+  return you ? `Ton planning t'appelle en ce moment ${work}` : `Le planning de ${name} l'appelle en ce moment ${work}`;
 }
+
+function joinNames(names: string[]): string {
+  return names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} et ${names[names.length - 1]}`;
+}
+
+const GATE_FORMS: Record<Exclude<SceneEventKind, "encounter">, { s2: string; p2: string; s3: string; p3: string }> = {
+  gate_approach: {
+    s2: "arrives de l'exterieur et t'approches de la grande porte",
+    p2: "arrivez de l'exterieur et vous approchez de la grande porte",
+    s3: "arrive de l'exterieur et s'approche de la grande porte",
+    p3: "arrivent de l'exterieur et s'approchent de la grande porte",
+  },
+  gate_contact: {
+    s2: "te tiens contre la grande porte fermee",
+    p2: "vous tenez contre la grande porte fermee",
+    s3: "se tient contre la grande porte fermee",
+    p3: "se tiennent contre la grande porte fermee",
+  },
+  gate_crossed: {
+    s2: "viens de franchir la grande porte",
+    p2: "venez de franchir la grande porte",
+    s3: "vient de franchir la grande porte",
+    p3: "viennent de franchir la grande porte",
+  },
+};
 
 function formatDistance(distance: number | null): string {
   return distance === null ? "" : ` (a ${Math.round(distance)} m)`;
 }
 
-function gateFact(snapshot: VillageSnapshot, world: WorldView, event: VillageEvent, subject: string): string {
-  const who = capitalized(nameIn(snapshot, subject));
-  const outside = event.params.side === "exterieur";
-  const fact =
-    event.kind === "gate_approach"
-      ? `${who} arrive de l'exterieur et s'approche de la grande porte.`
-      : event.kind === "gate_contact"
-        ? `${who} se tient contre la grande porte fermee, du cote ${outside ? "de l'exterieur" : "du village"}.`
-        : `${who} vient de franchir la grande porte, ${outside ? "du village vers l'exterieur" : "de l'exterieur vers le village"}.`;
-  return [`CE QUE TU VOIS EN CE MOMENT : ${fact}`, dutyOf(snapshot, world, subject)].filter(Boolean).join(" ");
+function gateFact(snapshot: VillageSnapshot, world: WorldView, scene: GatheredScene, self: string): string {
+  const forms = GATE_FORMS[scene.kind as Exclude<SceneEventKind, "encounter">];
+  const outside = scene.side === "exterieur";
+  const others = scene.subjects.filter((id) => id !== self).map((id) => nameIn(snapshot, id));
+  const you = scene.subjects.includes(self);
+  const sentence = you
+    ? others.length
+      ? `${joinNames(others)} et toi, vous ${forms.p2}`
+      : `Tu ${forms.s2}`
+    : `${joinNames(others)} ${others.length > 1 ? forms.p3 : forms.s3}`;
+  const where =
+    scene.kind === "gate_contact"
+      ? `, du cote ${outside ? "de l'exterieur" : "du village"}`
+      : scene.kind === "gate_crossed"
+        ? `, ${outside ? "du village vers l'exterieur" : "de l'exterieur vers le village"}`
+        : "";
+  const duties = scene.subjects.map((id) => dutyOf(snapshot, world, id, self)).filter((d): d is string => d !== null);
+  return [`EN CE MOMENT : ${capitalized(sentence)}${where}.`, ...duties].join(" ");
 }
 
-function encounterFact(userId: string, snapshot: VillageSnapshot, npcId: string, scene: SceneContext): string {
-  const around = (scene.sight.get(npcId) ?? []).filter((s) => s.id !== PLAYER_ID).map((s) => `${nameIn(snapshot, s.id)}${formatDistance(s.distance)}`);
-  const lines = [`CE QUE TU VOIS EN CE MOMENT : tu es pres de ${around.join(", ")}. Personne ne dit rien pour l'instant.`];
-  if (playerHears(userId, npcId)) lines.push("Le voyageur est assez pres pour entendre ce qui se dit.");
+function encounterFact(snapshot: VillageSnapshot, npcId: string, scene: SceneContext): string {
+  const sees = scene.sight.get(npcId) ?? [];
+  const around = sees.filter((s) => s.id !== PLAYER_ID).map((s) => `${nameIn(snapshot, s.id)}${formatDistance(s.distance)}`);
+  const lines = [`EN CE MOMENT : tu es pres de ${joinNames(around)}. Personne ne dit rien pour l'instant.`];
+  if (sees.some((s) => s.id === PLAYER_ID)) lines.push("Le voyageur est assez pres pour entendre ce qui se dit.");
   return lines.join(" ");
 }
 
@@ -517,32 +585,71 @@ function inPlayerConversation(userId: string, ids: string[]): boolean {
   return ids.some((id) => routing.to === id || routing.hearers.some((h) => h.id === id));
 }
 
-async function runScene(userId: string, villageId: string, event: VillageEvent): Promise<void> {
-  const subject = event.npc;
+function gatherScene(userId: string, villageId: string, event: VillageEvent & { kind: SceneEventKind }): void {
+  if (!event.npc) return;
+  const side = typeof event.params.side === "string" ? event.params.side : null;
+  const key = `${userId}|${event.kind}|${side ?? ""}`;
+  let entry = gathering.get(key);
+  if (!entry) {
+    const scene: GatheredScene = { kind: event.kind, side, subjects: [], witnesses: new Map() };
+    let flush: () => void = () => {};
+    const flushed = new Promise<void>((resolve) => (flush = resolve));
+    const timer = setTimeout(() => {
+      gathering.delete(key);
+      enqueue(userId, () => runScene(userId, villageId, scene));
+      flush();
+    }, envNumber("VILLAGE_SCENE_GATHER_MS", DEFAULT_SCENE_GATHER_MS));
+    timer.unref?.();
+    entry = { scene, timer, flushed, flush };
+    gathering.set(key, entry);
+  }
+  const { scene } = entry;
+  if (!scene.subjects.includes(event.npc)) scene.subjects.push(event.npc);
+  for (const w of event.witnesses ?? []) {
+    const known = scene.witnesses.get(w.id);
+    if (!scene.witnesses.has(w.id) || (w.distance !== null && (known === null || known === undefined || w.distance < known))) {
+      scene.witnesses.set(w.id, w.distance);
+    }
+  }
+}
+
+async function runScene(userId: string, villageId: string, gathered: GatheredScene): Promise<void> {
   const snapshot = await loadSnapshot(userId, villageId);
-  if (!subject || !snapshot) return;
+  if (!snapshot) return;
   const world = worldView(userId, null);
   const isVillager = (id: string): boolean => snapshot.villagers.some((v) => v.id === id) && isAlive(world, id);
-  if (subject !== PLAYER_ID && !isVillager(subject)) return;
-  const witnesses = (event.witnesses ?? [])
-    .filter((w) => w.id !== subject && isVillager(w.id))
-    .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
-  if (!witnesses.length) return;
+  const subjects = gathered.subjects.filter((id) => id === PLAYER_ID || isVillager(id));
+  const witnesses = [...gathered.witnesses.entries()]
+    .filter(([id]) => !subjects.includes(id) && isVillager(id))
+    .sort((a, b) => (a[1] ?? Infinity) - (b[1] ?? Infinity));
+  if (!subjects.length || !witnesses.length) return;
+  const present = [...subjects, ...witnesses.map(([id]) => id)];
+  if (gathered.kind === "encounter" && inPlayerConversation(userId, present)) return;
+
+  const distanceTo = (a: string, b: string): number | null =>
+    subjects.includes(a) ? (gathered.witnesses.get(b) ?? null) : subjects.includes(b) ? (gathered.witnesses.get(a) ?? null) : null;
+  const playerNear = new Map((world.player?.hears ?? []).map((h) => [h.id, h.distance]));
   const sight = new Map<string, Witness[]>();
-  for (const w of witnesses) sight.set(w.id, [{ id: subject, distance: w.distance }]);
-  if (subject !== PLAYER_ID) sight.set(subject, witnesses);
-  const scene: SceneContext = { present: [subject, ...witnesses.map((w) => w.id)], sight, depth: 0, spoken: { lines: 0 } };
-  if (event.kind === "encounter") {
-    const people = [subject, ...witnesses.map((w) => w.id)];
-    if (inPlayerConversation(userId, people)) return;
-    for (const id of people.sort(() => Math.random() - 0.5)) {
-      await decideInScene(userId, villageId, id, [encounterFact(userId, snapshot, id, scene)], scene);
+  for (const id of present) {
+    if (id === PLAYER_ID) continue;
+    const sees: Witness[] = present.filter((other) => other !== id).map((other) => ({ id: other, distance: distanceTo(id, other) }));
+    if (!present.includes(PLAYER_ID) && playerNear.has(id)) sees.push({ id: PLAYER_ID, distance: playerNear.get(id) ?? null });
+    sight.set(id, sees);
+  }
+
+  const deciders = present.filter((id) => id !== PLAYER_ID).slice(0, MAX_SCENE_DECIDERS);
+  const scene: SceneContext = { present, sight, depth: 0, spoken: { lines: 0 }, awaiting: new Set(gathered.kind === "encounter" ? [] : deciders) };
+  if (gathered.kind === "encounter") {
+    for (const id of deciders.sort(() => Math.random() - 0.5)) {
+      await decideInScene(userId, villageId, id, [encounterFact(snapshot, id, scene)], scene);
       if (scene.spoken.lines > 0) return;
     }
     return;
   }
-  const fact = gateFact(snapshot, world, event, subject);
-  for (const w of witnesses.slice(0, MAX_SCENE_WITNESSES)) await decideInScene(userId, villageId, w.id, [fact], scene);
+  for (const id of deciders) {
+    scene.awaiting.delete(id);
+    await decideInScene(userId, villageId, id, [gateFact(snapshot, world, gathered, id)], scene);
+  }
 }
 
 export function rememberScene(userId: string, npcId: string, heard: SceneLine[]): void {
@@ -568,7 +675,7 @@ async function processEvent(userId: string, villageId: string, event: VillageEve
   const directory = (await loadDirectories()).byVillage.get(villageId);
   if (!directory) return;
   if (isSceneEvent(event.kind)) {
-    if (decisionsEnabled()) enqueue(userId, () => runScene(userId, villageId, event));
+    if (decisionsEnabled()) gatherScene(userId, villageId, { ...event, kind: event.kind });
     return;
   }
   if (event.kind === "day_started") {
