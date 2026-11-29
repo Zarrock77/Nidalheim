@@ -697,4 +697,17 @@ describe("clear_history", () => {
     expect(sent.at(-1)).toMatchObject({ type: "village_state", day: 1, gate: null, revision: before + 1 });
     expect(sent.at(-1)?.assignments).toHaveLength(14);
   });
+
+  test("drops the scenes still waiting to be played", async () => {
+    const model = llm(() => [{ verb: "say_aloud", to: null, text: "Ouvrez !" }]);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "olaf", SYNC);
+    service.handleVillageEvent("u", { type: "village_event", kind: "gate_contact", npc: "sten", params: { side: "village" }, witnesses: [{ id: "olaf", distance: 2 }] });
+    service.resetVillage("u");
+    await settle("u");
+    expect(model.calls).toEqual([]);
+    expect(sent.filter((m) => m.type === "npc_say")).toEqual([]);
+  });
 });

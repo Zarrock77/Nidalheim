@@ -66,9 +66,11 @@ interface SceneContext {
   depth: number;
   spoken: { lines: number };
   awaiting: Set<string>;
+  epoch: number;
 }
 
 interface GatheredScene {
+  epoch: number;
   kind: SceneEventKind;
   side: string | null;
   subjects: string[];
@@ -76,6 +78,21 @@ interface GatheredScene {
 }
 
 const gathering = new Map<string, { scene: GatheredScene; timer: ReturnType<typeof setTimeout>; flushed: Promise<void>; flush: () => void }>();
+const sceneEpochs = new Map<string, number>();
+
+function sceneEpoch(userId: string): number {
+  return sceneEpochs.get(userId) ?? 0;
+}
+
+function dropScenes(userId: string): void {
+  sceneEpochs.set(userId, sceneEpoch(userId) + 1);
+  for (const [key, entry] of gathering) {
+    if (!key.startsWith(`${userId}|`)) continue;
+    clearTimeout(entry.timer);
+    entry.flush();
+    gathering.delete(key);
+  }
+}
 
 interface ScenePrompt {
   lines: string[];
@@ -104,6 +121,7 @@ export function resetVillageService(): void {
     flush();
   }
   gathering.clear();
+  sceneEpochs.clear();
   lastStates.clear();
   queues.clear();
   stateChains.clear();
@@ -353,6 +371,7 @@ function speechPause(text: string): Promise<void> {
 }
 
 async function sayAloud(userId: string, view: VillageView, to: string | null, text: string, scene: SceneContext | null): Promise<void> {
+  if (scene && scene.epoch !== sceneEpoch(userId)) return;
   const self = view.self.id;
   const hearers = presentVillagers(userId, self, scene);
   const voiced = playerHears(userId, self);
@@ -496,6 +515,7 @@ function withSight(view: VillageView, sees: Witness[]): VillageView {
 }
 
 async function decideInScene(userId: string, villageId: string, npcId: string, lines: string[], scene: SceneContext): Promise<void> {
+  if (scene.epoch !== sceneEpoch(userId)) return;
   try {
     await decide(userId, villageId, npcId, "scene", {}, { lines, context: scene });
   } catch (err) {
@@ -587,13 +607,13 @@ function inPlayerConversation(userId: string, ids: string[]): boolean {
   return ids.some((id) => routing.to === id || routing.hearers.some((h) => h.id === id));
 }
 
-function gatherScene(userId: string, villageId: string, event: VillageEvent & { kind: SceneEventKind }): void {
-  if (!event.npc) return;
+function gatherScene(userId: string, villageId: string, event: VillageEvent & { kind: SceneEventKind }, epoch: number): void {
+  if (!event.npc || epoch !== sceneEpoch(userId)) return;
   const side = typeof event.params.side === "string" ? event.params.side : null;
   const key = `${userId}|${event.kind}|${side ?? ""}`;
   let entry = gathering.get(key);
   if (!entry) {
-    const scene: GatheredScene = { kind: event.kind, side, subjects: [], witnesses: new Map() };
+    const scene: GatheredScene = { epoch, kind: event.kind, side, subjects: [], witnesses: new Map() };
     let flush: () => void = () => {};
     const flushed = new Promise<void>((resolve) => (flush = resolve));
     const timer = setTimeout(() => {
@@ -616,6 +636,7 @@ function gatherScene(userId: string, villageId: string, event: VillageEvent & { 
 }
 
 async function runScene(userId: string, villageId: string, gathered: GatheredScene): Promise<void> {
+  if (gathered.epoch !== sceneEpoch(userId)) return;
   const snapshot = await loadSnapshot(userId, villageId);
   if (!snapshot) return;
   const world = worldView(userId, null);
@@ -640,7 +661,14 @@ async function runScene(userId: string, villageId: string, gathered: GatheredSce
   }
 
   const deciders = present.filter((id) => id !== PLAYER_ID).slice(0, MAX_SCENE_DECIDERS);
-  const scene: SceneContext = { present, sight, depth: 0, spoken: { lines: 0 }, awaiting: new Set(gathered.kind === "encounter" ? [] : deciders) };
+  const scene: SceneContext = {
+    present,
+    sight,
+    depth: 0,
+    spoken: { lines: 0 },
+    awaiting: new Set(gathered.kind === "encounter" ? [] : deciders),
+    epoch: gathered.epoch,
+  };
   if (gathered.kind === "encounter") {
     for (const id of deciders.sort(() => Math.random() - 0.5)) {
       await decideInScene(userId, villageId, id, [encounterFact(snapshot, id, scene)], scene);
@@ -674,10 +702,11 @@ async function currentDay(userId: string, villageId: string): Promise<number> {
 }
 
 async function processEvent(userId: string, villageId: string, event: VillageEvent): Promise<void> {
+  const epoch = sceneEpoch(userId);
   const directory = (await loadDirectories()).byVillage.get(villageId);
   if (!directory) return;
   if (isSceneEvent(event.kind)) {
-    if (decisionsEnabled()) gatherScene(userId, villageId, { ...event, kind: event.kind });
+    if (decisionsEnabled()) gatherScene(userId, villageId, { ...event, kind: event.kind }, epoch);
     return;
   }
   if (event.kind === "day_started") {
@@ -712,6 +741,7 @@ export function afterVillageTurn(userId: string, member: VillageMembership | nul
 }
 
 export function resetVillage(userId: string, villageId: string = DEFAULT_VILLAGE_ID): void {
+  dropScenes(userId);
   enqueue(
     userId,
     async () => {
