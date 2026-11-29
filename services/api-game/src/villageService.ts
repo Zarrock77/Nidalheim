@@ -57,7 +57,7 @@ const DEFAULT_DAILY_CAP = 240;
 const MAX_SCENE_DECIDERS = 6;
 const MAX_SCENE_TURNS = 8;
 const DEFAULT_SCENE_GATHER_MS = 2500;
-const DEFAULT_SPEECH_MS_PER_CHAR = 65;
+const DEFAULT_SPEECH_MS_PER_CHAR = 50;
 const MAX_SPEECH_PAUSE_MS = 12_000;
 
 interface SceneContext {
@@ -318,7 +318,9 @@ export async function onTextConnected(userId: string, ws: WebSocket, villageId: 
 
 export function onTextClosed(userId: string, ws: WebSocket): void {
   unregisterVillageSocket(userId, ws);
-  if (villageSocketCount(userId) === 0) lastStates.delete(userId);
+  if (villageSocketCount(userId) > 0) return;
+  lastStates.delete(userId);
+  dropScenes(userId);
 }
 
 async function recordAttendance(userId: string, villageId: string, measures: AttendanceMeasure[], day: number): Promise<void> {
@@ -547,7 +549,7 @@ function dutyOf(snapshot: VillageSnapshot, world: WorldView, id: string, self: s
   const slot = snapshot.assignments.find((a) => a.npc === id && a.from <= hour && hour < a.to);
   if (!slot) return you ? "Tu n'es de service nulle part en ce moment." : `${name} n'est de service nulle part en ce moment.`;
   const place = world.places.find((p) => p.id === slot.place);
-  const across = side !== null && place?.zone ? (place.zone === "exterieur") !== (side === "exterieur") : false;
+  const across = acrossGate(place, side);
   const work = `a ce travail : ${slot.label} (${place?.name || slot.place}).`;
   const duty = you ? `Ton planning t'appelle en ce moment ${work}` : `Le planning de ${name} l'appelle en ce moment ${work}`;
   if (!across) return duty;
@@ -556,6 +558,29 @@ function dutyOf(snapshot: VillageSnapshot, world: WorldView, id: string, self: s
   return you
     ? `${duty} ${beyond}, qui est fermee : tu n'y es pas, et tu ne pourras l'atteindre qu'une fois la porte ouverte.`
     : `${duty} ${beyond}, qui est fermee : ${name} n'y est pas, et ne pourra l'atteindre qu'une fois la porte ouverte.`;
+}
+
+function acrossGate(place: WorldView["places"][number] | undefined, side: string | null): boolean {
+  return side !== null && !!place?.zone && (place.zone === "exterieur") !== (side === "exterieur");
+}
+
+function homewardOf(snapshot: VillageSnapshot, world: WorldView, id: string, self: string, side: string | null): string | null {
+  const hour = world.hour;
+  if (id === PLAYER_ID || hour === null || snapshot.assignments.some((a) => a.npc === id && a.from <= hour && hour < a.to)) return null;
+  const homeId = snapshot.villagers.find((v) => v.id === id)?.home;
+  const home = world.places.find((p) => p.id === homeId);
+  if (!home || !acrossGate(home, side)) return null;
+  const where = `${home.zone === "exterieur" ? "dehors" : "dans le village"}, de l'autre cote de la grande porte${world.gate === "open" ? "" : ", qui est fermee"}`;
+  return id === self ? `Tu as fini ton service, et ta maison est ${where}.` : `${nameIn(snapshot, id)} a fini son service, et sa maison est ${where}.`;
+}
+
+function crossingOf(snapshot: VillageSnapshot, world: WorldView, id: string, self: string): string | null {
+  const hour = world.hour;
+  if (id === PLAYER_ID || hour === null) return null;
+  const side = world.npcs.find((n) => n.id === id)?.zone ?? null;
+  const slot = snapshot.assignments.find((a) => a.npc === id && a.from <= hour && hour < a.to);
+  if (!slot) return homewardOf(snapshot, world, id, self, side);
+  return acrossGate(world.places.find((p) => p.id === slot.place), side) ? dutyOf(snapshot, world, id, self, side) : null;
 }
 
 function joinNames(names: string[]): string {
@@ -603,8 +628,9 @@ function gateFact(snapshot: VillageSnapshot, world: WorldView, scene: GatheredSc
       : scene.kind === "gate_crossed"
         ? `, ${outside ? "du village vers l'exterieur" : "de l'exterieur vers le village"}`
         : "";
-  const duties = scene.subjects.map((id) => dutyOf(snapshot, world, id, self, scene.side)).filter((d): d is string => d !== null);
-  return [`EN CE MOMENT : ${capitalized(sentence)}${where}.`, ...duties].join(" ");
+  const duties = scene.subjects.map((id) => homewardOf(snapshot, world, id, self, scene.side) ?? dutyOf(snapshot, world, id, self, scene.side));
+  const crossings = [...scene.witnesses.keys()].filter((id) => !scene.subjects.includes(id)).map((id) => crossingOf(snapshot, world, id, self));
+  return [`EN CE MOMENT : ${capitalized(sentence)}${where}.`, ...[...duties, ...crossings].filter((d): d is string => d !== null)].join(" ");
 }
 
 function encounterFact(snapshot: VillageSnapshot, npcId: string, scene: SceneContext): string {

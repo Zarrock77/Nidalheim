@@ -582,6 +582,41 @@ ${model.calls[0].user}`).toContain("- Tu vois : le voyageur (a 2 m) ; Ulf, qui s
     expect(player("u").state.gate).toBe("open");
   });
 
+  test("those present who must cross the gate are known to all, the off-duty going home included", async () => {
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", {
+      ...SYNC,
+      hour: 12.5,
+      gate: "open",
+      npcs: [
+        { id: "ulf", place: "gate_winch", zone: "village", alive: true },
+        { id: "olaf", place: "gate_front_right", zone: "exterieur", alive: true },
+        { id: "leif", place: null, zone: "exterieur", alive: true },
+      ],
+      player: { zone: "exterieur", hears: [] },
+    });
+    service.handleVillageEvent("u", gateEvent("gate_crossed", "leif", "exterieur", [["olaf", 2], ["ulf", 7]]));
+    await settle("u");
+    const ulf = model.calls.find((c) => speaker(c.system) === "Ulf")!;
+    expect(ulf.user).toContain("EN CE MOMENT : Leif vient de franchir la grande porte, du village vers l'exterieur. Le planning de Leif l'appelle en ce moment a ce travail : garde devant la grande porte (le poste de droite devant la grande porte). Olaf a fini son service, et sa maison est dans le village, de l'autre cote de la grande porte.");
+    const olaf = model.calls.find((c) => speaker(c.system) === "Olaf")!;
+    expect(olaf.user).toContain("Tu as fini ton service, et ta maison est dans le village, de l'autre cote de la grande porte.");
+  });
+
+  test("scenes stop when the game closes", async () => {
+    const model = llm((system) => (speaker(system) === "Sten" ? [{ verb: "say_aloud", to: "ulf", text: "Ulf, ouvre-moi." }] : []));
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "olaf", HEARD_BY());
+    service.handleVillageEvent("u", gateEvent("gate_contact", "sten", "village", [["olaf", 2], ["ulf", 9]]));
+    service.onTextClosed("u", ws);
+    await settle("u");
+    expect(model.calls).toHaveLength(0);
+  });
+
   test("someone spoken to by several people answers once, having heard them all", async () => {
     const model = llm((system) => {
       if (speaker(system) === "Sten") return [{ verb: "say_aloud", to: "ulf", text: "Ulf, ouvre-moi." }];

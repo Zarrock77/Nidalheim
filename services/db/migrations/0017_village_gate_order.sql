@@ -1,0 +1,2 @@
+UPDATE "village_instructions" SET "text" = $$La grande porte reste fermée : on ne l'ouvre que pour laisser passer ceux qui ont à entrer ou à sortir, comme un garde qui va prendre son poste ou qui en revient, ou quelqu'un qu'on a reconnu, et on la referme derrière eux.$$, "updated_at" = now()
+WHERE "village_id" = 'nidalheim' AND "issued_by" = 'gunnar' AND "text" = $$La grande porte reste fermée : on ne l'ouvre que pour laisser passer quelqu'un qu'on a autorisé à entrer ou à sortir, et on la referme derrière lui.$$;

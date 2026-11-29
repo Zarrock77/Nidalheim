@@ -62,7 +62,7 @@ export const VERB_CATALOG: Record<VerbName, VerbCatalogEntry> = {
   },
   set_gate: {
     shape: `{"verb":"set_gate","state":"open"} ou {"verb":"set_gate","state":"closed"}`,
-    describe: "ouvrir ou fermer la grande porte ; possible seulement si quelqu'un de vivant se tient a un poste d'ou on la manoeuvre",
+    describe: "ouvrir ou fermer la grande porte, une seule manoeuvre par decision ; possible seulement si quelqu'un de vivant se tient a un poste d'ou on la manoeuvre",
   },
   say_aloud: {
     shape: `{"verb":"say_aloud","to":"<personne, voyageur, ou null>","text":"..."}`,
