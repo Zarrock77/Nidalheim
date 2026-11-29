@@ -164,8 +164,21 @@ function findAssignment(view: VillageView, raw: Record<string, unknown>, refs: V
   );
 }
 
+function gateControls(view: VillageView): Set<string> {
+  return new Set(view.world.places.filter((p) => p.tags.includes(GATE_CONTROL_TAG)).map((p) => p.id));
+}
+
+function gateCrewOnDuty(view: VillageView): boolean {
+  const controls = gateControls(view);
+  const hour = view.world.hour;
+  if (hour === null || controls.size === 0) return false;
+  return view.snapshot.assignments.some(
+    (a) => controls.has(a.place) && a.from <= hour && hour < a.to && view.world.npcs.some((n) => n.id === a.npc && n.alive),
+  );
+}
+
 export function gateOperators(view: VillageView): Villager[] {
-  const controls = new Set(view.world.places.filter((p) => p.tags.includes(GATE_CONTROL_TAG)).map((p) => p.id));
+  const controls = gateControls(view);
   if (controls.size === 0) return [];
   const out: Villager[] = [];
   for (const npc of view.world.npcs) {
@@ -257,8 +270,8 @@ export function validateVerb(raw: unknown, view: VillageView, allowed: readonly 
   if (verb === "set_gate") {
     if (r.state !== "open" && r.state !== "closed") return { ok: false, reason: `set_gate : state doit valoir "open" ou "closed"` };
     if (view.world.gate === "none") return { ok: false, reason: "set_gate : il n'y a pas de grande porte ici" };
-    if (gateOperators(view).length === 0) {
-      return { ok: false, reason: "set_gate : personne de vivant ne se tient a un poste d'ou l'on manoeuvre la grande porte ; elle ne peut pas bouger" };
+    if (gateOperators(view).length === 0 && !gateCrewOnDuty(view)) {
+      return { ok: false, reason: "set_gate : personne de vivant ne se tient ni n'est de service a un poste d'ou l'on manoeuvre la grande porte ; elle ne peut pas bouger" };
     }
     return { ok: true, verb: { verb, state: r.state } };
   }

@@ -164,8 +164,14 @@ describe("set_gate", () => {
     expect(check(second(), { verb: "set_gate", state: "closed" }).ok).toBe(true);
   });
 
+  test("works when the guard on duty at a control post is still on his way", () => {
+    const onTheWay = makeWorld({ npcs: [worldNpc("olaf", "gate_front_right"), worldNpc("ulf", "yard")] });
+    expect(gateOperators(makeView("olaf", { world: onTheWay }))).toEqual([]);
+    expect(check(makeView("olaf", { world: onTheWay }), { verb: "set_gate", state: "closed" }).ok).toBe(true);
+  });
+
   test("is refused when nobody alive is there", () => {
-    const nobody = makeWorld({ npcs: [worldNpc("olaf", "gate_front_right"), worldNpc("ulf", "yard")] });
+    const nobody = makeWorld({ hour: 14, npcs: [worldNpc("olaf", "gate_front_right"), worldNpc("ulf", "yard")] });
     refused(makeView("olaf", { world: nobody }), { verb: "set_gate", state: "open" }, "personne de vivant ne se tient");
     const dead = makeWorld({ npcs: [worldNpc("ulf", "gate_winch", { alive: false })] });
     refused(makeView("olaf", { world: dead }), { verb: "set_gate", state: "open" }, "personne de vivant ne se tient");
