@@ -309,7 +309,7 @@ export function validateVerb(raw: unknown, view: VillageView, allowed: readonly 
   if (verb === "say_aloud") {
     const text = checkText(verb, "text", r.text, MAX_MESSAGE_CHARS);
     if (!text.ok) return text;
-    if (!ref(r.to)) return { ok: true, verb: { verb, to: null, text: text.text } };
+    if (!ref(r.to) || same(ref(r.to), "null")) return { ok: true, verb: { verb, to: null, text: text.text } };
     const to = resolvePerson(view, r.to);
     if (!to) return { ok: false, reason: `say_aloud : "${ref(r.to)}" n'est ni le voyageur ni un membre du village` };
     if (to === view.self.id) return { ok: false, reason: "say_aloud : tu ne peux pas te parler a toi-meme" };

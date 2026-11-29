@@ -188,6 +188,7 @@ function momentInstruction(req: DecisionRequest): string[] {
       "",
       "Personne ne te demande rien : decide toi-meme de ce que tu fais maintenant, selon ton caractere, tes consignes, les usages du village et ce que tu sais. Tu peux aussi ne rien faire.",
       "Si tu parles, c'est a voix haute avec say_aloud, en une ou deux phrases, comme tu parlerais vraiment. Reste coherent avec ce qui vient de se dire et de se faire autour de toi.",
+      "Ce que tu dis faire maintenant, fais-le aussi par l'action correspondante dans la meme reponse : des paroles seules ne font rien.",
     ];
   }
   if (kind === "memory") {

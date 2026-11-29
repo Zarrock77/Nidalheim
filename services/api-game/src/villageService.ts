@@ -425,7 +425,8 @@ async function executeVerbs(
       } else {
         await insertJournal(userId, villageId, self, day, v.text);
       }
-      console.log(`[village ${userId}] ${self} -> ${v.verb}`);
+      const detail = v.verb === "say_aloud" ? ` (a ${v.to ?? "tous"}) : ${v.text}` : v.verb === "seize" ? ` ${v.who}` : v.verb === "set_gate" ? ` ${v.state}` : "";
+      console.log(`[village ${userId}] ${self} -> ${v.verb}${detail}`);
     } catch (err) {
       fail(`execution de ${v.verb} pour ${self}`, err);
     }
@@ -510,15 +511,16 @@ function nameIn(snapshot: VillageSnapshot, id: string): string {
   return id === PLAYER_ID ? "le voyageur" : snapshot.villagers.find((v) => v.id === id)?.name ?? id;
 }
 
-function dutyOf(snapshot: VillageSnapshot, world: WorldView, id: string, self: string): string | null {
+function dutyOf(snapshot: VillageSnapshot, world: WorldView, id: string, self: string, side: string | null): string | null {
   if (id === PLAYER_ID || world.hour === null) return null;
   const hour = world.hour;
   const you = id === self;
   const name = nameIn(snapshot, id);
   const slot = snapshot.assignments.find((a) => a.npc === id && a.from <= hour && hour < a.to);
   if (!slot) return you ? "Tu n'es de service nulle part en ce moment." : `${name} n'est de service nulle part en ce moment.`;
-  const place = world.places.find((p) => p.id === slot.place)?.name || slot.place;
-  const work = `a ce travail : ${slot.label} (${place}).`;
+  const place = world.places.find((p) => p.id === slot.place);
+  const across = side !== null && place?.zone ? (place.zone === "exterieur") !== (side === "exterieur") : false;
+  const work = `a ce travail : ${slot.label} (${place?.name || slot.place}${across ? ", de l'autre cote de la grande porte" : ""}).`;
   return you ? `Ton planning t'appelle en ce moment ${work}` : `Le planning de ${name} l'appelle en ce moment ${work}`;
 }
 
@@ -567,7 +569,7 @@ function gateFact(snapshot: VillageSnapshot, world: WorldView, scene: GatheredSc
       : scene.kind === "gate_crossed"
         ? `, ${outside ? "du village vers l'exterieur" : "de l'exterieur vers le village"}`
         : "";
-  const duties = scene.subjects.map((id) => dutyOf(snapshot, world, id, self)).filter((d): d is string => d !== null);
+  const duties = scene.subjects.map((id) => dutyOf(snapshot, world, id, self, scene.side)).filter((d): d is string => d !== null);
   return [`EN CE MOMENT : ${capitalized(sentence)}${where}.`, ...duties].join(" ");
 }
 

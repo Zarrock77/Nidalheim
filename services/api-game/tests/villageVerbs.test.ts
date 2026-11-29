@@ -171,6 +171,7 @@ describe("say_aloud and seize", () => {
     expect(validateVerb({ verb: "say_aloud", to: "voyageur", text: "Halte !" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "say_aloud", to: "player", text: "Halte !" } });
     expect(validateVerb({ verb: "say_aloud", to: "Ulf", text: "Ouvre !" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "say_aloud", to: "ulf", text: "Ouvre !" } });
     expect(validateVerb({ verb: "say_aloud", to: null, text: "Fermez !" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "say_aloud", to: null, text: "Fermez !" } });
+    expect(validateVerb({ verb: "say_aloud", to: "null", text: "Fermez !" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "say_aloud", to: null, text: "Fermez !" } });
     expect(reason(view, { verb: "say_aloud", to: "olaf", text: "Moi." })).toContain("toi-meme");
     expect(reason(view, { verb: "say_aloud", to: "bandit", text: "Toi." })).toContain("ni le voyageur ni un membre du village");
     expect(reason(view, { verb: "say_aloud", to: "ulf", text: " " })).toContain("text est vide");
