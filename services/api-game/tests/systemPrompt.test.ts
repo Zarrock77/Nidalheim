@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ClientInventoryItem, ClientMission, ClientPlayerProgress } from "../src/missionState.js";
 import { buildSystemPrompt } from "../src/systemPrompt.js";
+import { JOURNAL_HEADER, journalLines } from "../src/villagePrompt.js";
 import type { Npc } from "../src/types.js";
 import type { VillageFact, VillageMessage } from "../src/villageTypes.js";
 import { EMPTY_WORLD, PLACES, makeSnapshot, makeView, makeWorld, seedAssignments, worldNpc } from "./villageFixtures.js";
@@ -121,8 +122,24 @@ describe("a guard of the village", () => {
 
   test("carries his own journal", () => {
     const journal = [{ npc: "olaf", day: 2, text: "Un voyageur nomme Erik est passe.", createdAt: new Date() }];
-    expect(buildSystemPrompt(OLAF, [], [], undefined, makeView("olaf", { journal }))).toContain("TON JOURNAL (tes propres notes) :\n- Jour 2 : Un voyageur nomme Erik est passe.");
-    expect(prompt()).toContain("TON JOURNAL (tes propres notes) :\n- (rien pour l'instant)");
+    expect(buildSystemPrompt(OLAF, [], [], undefined, makeView("olaf", { journal }))).toContain(`${JOURNAL_HEADER}\n- Jour 2 : Un voyageur nomme Erik est passe.`);
+    expect(prompt()).toContain(`${JOURNAL_HEADER}\n- (rien pour l'instant)`);
+    expect(JOURNAL_HEADER).toContain("cela a pu changer depuis");
+  });
+
+  test("a note of today says how long ago it was written, so that an old fact is not taken for the present", () => {
+    const now = Date.UTC(2026, 10, 30, 14, 0, 0);
+    const today = makeView("olaf").snapshot.state.day;
+    const ago = (minutes: number, text: string) => ({ npc: "olaf", day: today, text, createdAt: new Date(now - minutes * 60_000) });
+    const journal = [ago(70, "Le voyageur etait contre la porte."), ago(12, "Sten l'a ecarte."), ago(3, "Il est reparti."), ago(0.2, "Il revient."), { ...ago(0, "Hier."), day: today - 1 }];
+    const view = makeView("olaf", { journal });
+    expect(journalLines(view, now).slice(1)).toEqual([
+      "- Bien plus tot aujourd'hui : Le voyageur etait contre la porte.",
+      "- Plus tot aujourd'hui : Sten l'a ecarte.",
+      "- Il y a quelques instants : Il est reparti.",
+      "- A l'instant : Il revient.",
+      `- Jour ${today - 1} : Hier.`,
+    ]);
   });
 
   test("gets the dungeon trials because his role gives missions, with his own identity kept", () => {

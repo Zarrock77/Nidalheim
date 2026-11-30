@@ -1,5 +1,5 @@
 import { aroundOf } from "./villageSenses.js";
-import { GATE_CONTROL_TAG, PLAYER_ID, type Assignment, type Instruction, type VillageFact, type VillageMessage, type VillageView, type Villager } from "./villageTypes.js";
+import { GATE_CONTROL_TAG, PLAYER_ID, type Assignment, type Instruction, type JournalNote, type VillageFact, type VillageMessage, type VillageView, type Villager } from "./villageTypes.js";
 
 const MAX_MESSAGES = 6;
 const MAX_FACTS_PER_VILLAGER = 4;
@@ -439,9 +439,22 @@ function subordinateLines(view: VillageView): string[] {
   return lines;
 }
 
-function journalLines(view: VillageView): string[] {
-  const lines = ["TON JOURNAL (tes propres notes) :"];
-  if (view.journal.length) for (const n of view.journal) lines.push(`- Jour ${n.day} : ${n.text}`);
+export const JOURNAL_HEADER =
+  "TON JOURNAL (tes propres notes sur ce qui s'est passe avant : cela a pu changer depuis ; ce qui est vrai maintenant, c'est ce que tu vois et entends) :";
+
+function noteWhen(note: JournalNote, today: number, now: number): string {
+  if (note.day !== today) return `Jour ${note.day}`;
+  const minutes = (now - note.createdAt.getTime()) / 60_000;
+  if (minutes < 1) return "A l'instant";
+  if (minutes < 5) return "Il y a quelques instants";
+  if (minutes < 30) return "Plus tot aujourd'hui";
+  return "Bien plus tot aujourd'hui";
+}
+
+export function journalLines(view: VillageView, now: number = Date.now()): string[] {
+  const lines = [JOURNAL_HEADER];
+  const today = view.snapshot.state.day;
+  if (view.journal.length) for (const n of view.journal) lines.push(`- ${noteWhen(n, today, now)} : ${n.text}`);
   else lines.push("- (rien pour l'instant)");
   return lines;
 }
