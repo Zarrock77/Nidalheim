@@ -562,6 +562,27 @@ ${model.calls[0].user}`).toContain("- Tu vois : le voyageur (a 2 m) ; Ulf, qui s
     expect(model.calls[1].user).toContain("- Olaf (geste) : saisit le voyageur et l'eloigne de la grande porte.");
   });
 
+  test("against a gate that is opening, the witnesses are told it is ajar", async () => {
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", HEARD_BY("olaf"));
+    service.handleVillageEvent("u", { ...gateEvent("gate_contact", "player", "exterieur", [["olaf", 2]]), params: { side: "exterieur", state: "opening" } });
+    await settle("u");
+    expect(model.calls[0].user).toContain("EN CE MOMENT : Le voyageur se tient contre la grande porte entrouverte, qui s'ouvre, du cote de l'exterieur.");
+  });
+
+  test("seeing the traveller somewhere new tells where he was last seen", async () => {
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", HEARD_BY("olaf"));
+    service.handleVillageEvent("u", { ...gateEvent("sighted", "player", "village", [["olaf", 12]]), params: { side: "village", from: "exterieur" } });
+    await settle("u");
+    expect(model.calls.map((c) => speaker(c.system))).toEqual(["Olaf"]);
+    expect(model.calls[0].user).toContain("EN CE MOMENT : tu apercois le voyageur, dans le village. Aux dernieres nouvelles, il etait a l'exterieur du village.");
+  });
+
   test("the one waiting speaks first, the others decide after him, each once, knowing what was said", async () => {
     const model = llm((system, user) => {
       if (speaker(system) === "Sten") return [{ verb: "say_aloud", to: "ulf", text: "Ulf, ouvre-moi, je prends mon poste." }];
@@ -886,6 +907,24 @@ describe("speech reaches only those within earshot", () => {
     service.handleVillageEvent("u", reached("gunnar", { place: "hall", failed: true, reason: "no_path" }));
     await settle("u");
     expect(model.calls.filter((c) => c.user.includes("tu n'as pas pu aller a la grande salle"))).toHaveLength(1);
+  });
+
+  test("a seize that failed is told to the one who tried, twice at most", async () => {
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", world(npc("olaf", "gate_front_right", [])));
+    const ended = (result: string) => ({ type: "village_event", kind: "seize_ended", npc: "olaf", params: { who: "player", result } });
+    service.handleVillageEvent("u", ended("done"));
+    await settle("u");
+    expect(model.calls).toHaveLength(0);
+    service.handleVillageEvent("u", ended("escaped"));
+    await settle("u");
+    expect(model.calls).toHaveLength(1);
+    expect(model.calls[0].user).toContain("EN CE MOMENT : tu n'as pas pu rattraper le voyageur pour le saisir.");
+    service.handleVillageEvent("u", ended("gate_closed"));
+    await settle("u");
+    expect(model.calls).toHaveLength(1);
   });
 
   test("the village knows whether the traveller has passed its trial", async () => {

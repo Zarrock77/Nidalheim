@@ -176,6 +176,20 @@ describe("say_aloud and seize", () => {
     expect(reason(view, { verb: "say_aloud", to: "ulf", text: " " })).toContain("text est vide");
   });
 
+  test("seize cannot reach through the gate unless it is open", () => {
+    const across = (gate: string): VillageView =>
+      makeView("olaf", {
+        world: makeWorld({
+          gate: gate as never,
+          npcs: [worldNpc("olaf", "gate_deck_left", { zone: "remparts", around: [{ id: "player", distance: 6, view: true, voice: true }] })],
+          player: { place: null, zone: "exterieur", hears: null, audible: null },
+        }),
+      });
+    expect(reason(across("closed"), { verb: "seize", who: "voyageur" })).toContain("la grande porte, qui n'est pas ouverte, vous separe, toi et le voyageur");
+    expect(reason(across("opening"), { verb: "seize", who: "voyageur" })).toContain("vous separe, toi et le voyageur");
+    expect(validateVerb({ verb: "seize", who: "voyageur" }, across("open"), PHYSICAL)).toEqual({ ok: true, verb: { verb: "seize", who: "player" } });
+  });
+
   test("seize may take someone to the other side of the gate", () => {
     const view = seeing([{ who: "player", distance: 4 }]);
     expect(validateVerb({ verb: "seize", who: "voyageur", side: "exterieur" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "seize", who: "player", side: "exterieur" } });

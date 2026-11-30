@@ -152,8 +152,8 @@ export interface VillageStateRow {
   revision: number;
 }
 
-export const SCENE_EVENT_KINDS = ["gate_approach", "gate_contact", "gate_crossed", "gate_operated", "encounter"] as const;
-export const VILLAGE_EVENT_KINDS = ["day_started", "night_started", "villager_attacked", "npc_killed", "reached", ...SCENE_EVENT_KINDS] as const;
+export const SCENE_EVENT_KINDS = ["gate_approach", "gate_contact", "gate_crossed", "gate_operated", "sighted", "encounter"] as const;
+export const VILLAGE_EVENT_KINDS = ["day_started", "night_started", "villager_attacked", "npc_killed", "reached", "seize_ended", ...SCENE_EVENT_KINDS] as const;
 export type VillageEventKind = (typeof VILLAGE_EVENT_KINDS)[number];
 export type SceneEventKind = (typeof SCENE_EVENT_KINDS)[number];
 export const PLAYER_ID = "player";

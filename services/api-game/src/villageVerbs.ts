@@ -9,7 +9,7 @@ const MAX_MESSAGE_CHARS = 600;
 const MAX_INSTRUCTION_CHARS = 400;
 const MAX_NOTE_CHARS = 600;
 const MAX_LABEL_CHARS = 120;
-export const SEIZE_REACH_M = 30;
+export const SEIZE_REACH_M = 40;
 export const SEIZE_SIDES = ["exterieur", "village"] as const;
 export type SeizeSide = (typeof SEIZE_SIDES)[number];
 const TRAVELER = "voyageur";
@@ -83,7 +83,7 @@ export const VERB_CATALOG: Record<VerbName, VerbCatalogEntry> = {
   },
   seize: {
     shape: `{"verb":"seize","who":"<personne ou voyageur>","side":"<exterieur, village ou null>"}`,
-    describe: `saisir de force quelqu'un que tu vois, a moins de ${SEIZE_REACH_M} m (tu vas jusqu'a lui), et l'emmener a une dizaine de pas de la grande porte : du cote ou il se trouve, ou de l'autre cote si side le demande ("exterieur" : le mettre hors du village, "village" : le faire entrer). Pour le faire passer de l'autre cote, il faut que la grande porte s'ouvre : tu l'y retiens en attendant`,
+    describe: `saisir de force quelqu'un que tu vois, a moins de ${SEIZE_REACH_M} m (tu cours jusqu'a lui, impossible si la grande porte fermee vous separe), et l'emmener a une dizaine de pas de la grande porte : du cote ou il se trouve, ou de l'autre cote si side le demande ("exterieur" : le mettre hors du village, "village" : le faire entrer). Pour le faire passer de l'autre cote, il faut que la grande porte s'ouvre : tu l'y retiens en attendant`,
   },
   note: {
     shape: `{"verb":"note","text":"..."}`,
@@ -162,6 +162,16 @@ function seenDistance(view: VillageView, who: string): number | null | undefined
   if (!perception || perception.npc !== view.self.id) return undefined;
   const seen = perception.sees.find((s) => s.who === who);
   return seen ? seen.distance : undefined;
+}
+
+function zoneOf(view: VillageView, id: string): string | null {
+  return (id === PLAYER_ID ? view.world.player?.zone : view.world.npcs.find((n) => n.id === id)?.zone) ?? null;
+}
+
+function gateBetween(view: VillageView, who: string): boolean {
+  const mine = zoneOf(view, view.self.id);
+  const theirs = zoneOf(view, who);
+  return mine !== null && theirs !== null && (mine === "exterieur") !== (theirs === "exterieur") && view.world.gate !== "open";
 }
 
 function isSubordinate(view: VillageView, villager: Villager): boolean {
@@ -386,6 +396,7 @@ export function validateVerb(raw: unknown, view: VillageView, allowed: readonly 
     if (distance !== null && distance > SEIZE_REACH_M) {
       return { ok: false, reason: `seize : ${personName(view, who)} est a ${Math.round(distance)} m, trop loin pour que tu le saisisses` };
     }
+    if (gateBetween(view, who)) return { ok: false, reason: `seize : la grande porte, qui n'est pas ouverte, vous separe, toi et ${personName(view, who)}` };
     const side = ref(r.side);
     if (!side || side === "null") return { ok: true, verb: { verb, who } };
     const known = SEIZE_SIDES.find((s) => same(side, s));

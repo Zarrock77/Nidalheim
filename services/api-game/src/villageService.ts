@@ -3,7 +3,7 @@ import { peekMissionState } from "./missionState.js";
 import { getNpc } from "./npcStore.js";
 import { addLine, currentRouting, sceneFor, sceneSection, speak, VOYAGEUR, type SceneLine } from "./villageConversation.js";
 import { runDecision, type DecisionDeps, type DecisionKind } from "./villageDecision.js";
-import { pendingMessages } from "./villagePrompt.js";
+import { pendingMessages, zoneName } from "./villagePrompt.js";
 import { pushToUser, registerVillageSocket, sendToSocket, unregisterVillageSocket, villageSocketCount } from "./villagePush.js";
 import { hearersOf, listens, reaches, sensed } from "./villageSenses.js";
 import {
@@ -82,6 +82,7 @@ interface GatheredScene {
   kind: SceneEventKind;
   side: string | null;
   state: string | null;
+  from: string | null;
   subjects: string[];
   witnesses: Map<string, number | null>;
 }
@@ -784,7 +785,17 @@ function joinNames(names: string[]): string {
   return names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} et ${names[names.length - 1]}`;
 }
 
-const GATE_FORMS: Record<Exclude<SceneEventKind, "encounter">, { s2: string; p2: string; s3: string; p3: string }> = {
+const CONTACT_GATE: Record<string, string> = {
+  opening: " entrouverte, qui s'ouvre",
+  closing: " entrouverte, qui se referme",
+};
+
+const SEIZE_ENDINGS: Record<string, (who: string) => string> = {
+  escaped: (who) => `tu n'as pas pu rattraper ${who} pour le saisir`,
+  gate_closed: (who) => `tu as retenu ${who} devant la grande porte, mais elle ne s'est pas ouverte, et tu as du le lacher`,
+};
+
+const GATE_FORMS: Record<Exclude<SceneEventKind, "encounter" | "sighted">, { s2: string; p2: string; s3: string; p3: string }> = {
   gate_approach: {
     s2: "arrives de l'exterieur et t'approches de la grande porte",
     p2: "arrivez de l'exterieur et vous approchez de la grande porte",
@@ -792,10 +803,10 @@ const GATE_FORMS: Record<Exclude<SceneEventKind, "encounter">, { s2: string; p2:
     p3: "arrivent de l'exterieur et s'approchent de la grande porte",
   },
   gate_contact: {
-    s2: "te tiens contre la grande porte fermee",
-    p2: "vous tenez contre la grande porte fermee",
-    s3: "se tient contre la grande porte fermee",
-    p3: "se tiennent contre la grande porte fermee",
+    s2: "te tiens contre la grande porte",
+    p2: "vous tenez contre la grande porte",
+    s3: "se tient contre la grande porte",
+    p3: "se tiennent contre la grande porte",
   },
   gate_crossed: {
     s2: "viens de franchir la grande porte",
@@ -816,7 +827,7 @@ function formatDistance(distance: number | null): string {
 }
 
 function gateFact(snapshot: VillageSnapshot, world: WorldView, scene: GatheredScene, self: string): string {
-  const forms = GATE_FORMS[scene.kind as Exclude<SceneEventKind, "encounter">];
+  const forms = GATE_FORMS[scene.kind as Exclude<SceneEventKind, "encounter" | "sighted">];
   const outside = scene.side === "exterieur";
   const others = scene.subjects.filter((id) => id !== self).map((id) => nameIn(snapshot, id));
   const you = scene.subjects.includes(self);
@@ -827,7 +838,7 @@ function gateFact(snapshot: VillageSnapshot, world: WorldView, scene: GatheredSc
     : `${joinNames(others)} ${others.length > 1 ? forms.p3 : forms.s3}`;
   const where =
     scene.kind === "gate_contact"
-      ? `, du cote ${outside ? "de l'exterieur" : "du village"}`
+      ? `${CONTACT_GATE[scene.state ?? ""] ?? " fermee"}, du cote ${outside ? "de l'exterieur" : "du village"}`
       : scene.kind === "gate_crossed"
         ? `, ${outside ? "du village vers l'exterieur" : "de l'exterieur vers le village"}`
         : scene.kind === "gate_operated" && scene.state
@@ -836,6 +847,15 @@ function gateFact(snapshot: VillageSnapshot, world: WorldView, scene: GatheredSc
   const duties = scene.subjects.map((id) => homewardOf(snapshot, world, id, self, scene.side) ?? dutyOf(snapshot, world, id, self, scene.side));
   const crossings = [...scene.witnesses.keys()].filter((id) => !scene.subjects.includes(id)).map((id) => crossingOf(snapshot, world, id, self));
   return [`EN CE MOMENT : ${capitalized(sentence)}${where}.`, ...[...duties, ...crossings].filter((d): d is string => d !== null)].join(" ");
+}
+
+function sightedFact(snapshot: VillageSnapshot, scene: GatheredScene, self: string): string {
+  const seen = scene.subjects.filter((id) => id !== self).map((id) => nameIn(snapshot, id));
+  const where = zoneName(scene.side);
+  const before = zoneName(scene.from);
+  const lines = [`EN CE MOMENT : tu apercois ${joinNames(seen)}${where ? `, ${where}` : ""}.`];
+  if (before) lines.push(`Aux dernieres nouvelles, ${seen.length > 1 ? "ils etaient" : "il etait"} ${before}.`);
+  return lines.join(" ");
 }
 
 function encounterFact(snapshot: VillageSnapshot, npcId: string, scene: SceneContext): string {
@@ -856,10 +876,11 @@ function gatherScene(userId: string, villageId: string, event: VillageEvent & { 
   if (!event.npc || epoch !== sceneEpoch(userId)) return;
   const side = typeof event.params.side === "string" ? event.params.side : null;
   const state = typeof event.params.state === "string" ? event.params.state : null;
-  const key = `${userId}|${event.kind}|${side ?? ""}|${state ?? ""}`;
+  const from = typeof event.params.from === "string" ? event.params.from : null;
+  const key = `${userId}|${event.kind}|${side ?? ""}|${state ?? ""}|${from ?? ""}`;
   let entry = gathering.get(key);
   if (!entry) {
-    const scene: GatheredScene = { epoch, kind: event.kind, side, state, subjects: [], witnesses: new Map() };
+    const scene: GatheredScene = { epoch, kind: event.kind, side, state, from, subjects: [], witnesses: new Map() };
     let flush: () => void = () => {};
     const flushed = new Promise<void>((resolve) => (flush = resolve));
     const timer = setTimeout(() => {
@@ -910,7 +931,9 @@ async function runScene(userId: string, villageId: string, gathered: GatheredSce
   const deciders = present.filter((id) => id !== PLAYER_ID).slice(0, MAX_SCENE_DECIDERS);
   if (encounter) deciders.sort(() => Math.random() - 0.5);
   const scene: SceneContext = { present, sight, spoken: { lines: 0 }, turns: deciders.map((id) => ({ id, spokenBy: [] })), epoch: gathered.epoch };
-  await playTurns(userId, villageId, snapshot, scene, encounter, (id) => (encounter ? encounterFact(snapshot, id, scene) : gateFact(snapshot, world, gathered, id)));
+  const factFor = (id: string): string =>
+    encounter ? encounterFact(snapshot, id, scene) : gathered.kind === "sighted" ? sightedFact(snapshot, gathered, id) : gateFact(snapshot, world, gathered, id);
+  await playTurns(userId, villageId, snapshot, scene, encounter, factFor);
 }
 
 function startTalk(userId: string, villageId: string, speaker: string, to: string, hearers: string[]): void {
@@ -1000,6 +1023,11 @@ async function processEvent(userId: string, villageId: string, event: VillageEve
     if (decisionsEnabled()) enqueue(userId, () => onReached(userId, villageId, npcId, event.params));
     return;
   }
+  if (event.kind === "seize_ended") {
+    const npcId = event.npc;
+    if (decisionsEnabled()) enqueue(userId, () => onSeizeEnded(userId, villageId, npcId, event.params));
+    return;
+  }
   const day = await currentDay(userId, villageId);
   await insertFact(userId, villageId, event.npc, event.kind === "villager_attacked" ? "attacked" : "killed", event.params, day);
 }
@@ -1049,13 +1077,27 @@ async function onReached(userId: string, villageId: string, npcId: string, param
   await decideArrived(userId, villageId, npcId, errand, [line]);
 }
 
-async function decideArrived(userId: string, villageId: string, npcId: string, errand: Errand, lines: string[]): Promise<void> {
+async function decideAfterward(userId: string, villageId: string, npcId: string, lines: string[]): Promise<void> {
   try {
     await decide(userId, villageId, npcId, "arrived", {}, { lines, context: null });
   } catch (err) {
-    fail(`arrivee de ${npcId}`, err);
+    fail(`suite pour ${npcId}`, err);
   }
+}
+
+async function decideArrived(userId: string, villageId: string, npcId: string, errand: Errand, lines: string[]): Promise<void> {
+  await decideAfterward(userId, villageId, npcId, lines);
   clearErrand(userId, npcId, errand);
+}
+
+async function onSeizeEnded(userId: string, villageId: string, npcId: string, params: Record<string, unknown>): Promise<void> {
+  const ending = typeof params.result === "string" ? SEIZE_ENDINGS[params.result] : undefined;
+  const count = countFailure(userId, `${npcId}:seize`, ending !== undefined);
+  if (!ending || count >= MAX_FAILED_ERRANDS) return;
+  const view = await viewOf(userId, villageId, npcId);
+  if (!view) return;
+  const who = typeof params.who === "string" ? personName(view, params.who) : "lui";
+  await decideAfterward(userId, villageId, npcId, [`EN CE MOMENT : ${ending(who)}.`]);
 }
 
 export function handleVillageEvent(userId: string, raw: unknown, villageId: string = DEFAULT_VILLAGE_ID): boolean {

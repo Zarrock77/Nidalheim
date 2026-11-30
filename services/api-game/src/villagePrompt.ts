@@ -76,7 +76,7 @@ export function placeName(view: VillageView, placeId: string | null): string | n
   return place && place.name ? place.name : null;
 }
 
-function zoneName(zone: string | null): string | null {
+export function zoneName(zone: string | null): string | null {
   return zone ? ZONE_FR[zone] ?? null : null;
 }
 
