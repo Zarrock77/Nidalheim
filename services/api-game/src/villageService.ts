@@ -88,6 +88,8 @@ const MAX_SCENE_DECIDERS = 6;
 const MAX_ANTICIPATORS = 3;
 const ANTICIPATION_MIN_INTERVAL_MS = 20_000;
 const MAX_SCENE_TURNS = 8;
+// Une releve se dit tant que le service de celui qui arrive a commence depuis moins d'une heure.
+const RELIEF_HOURS = 1;
 const DEFAULT_SCENE_GATHER_MS = 2500;
 const DEFAULT_SPEECH_MS_PER_CHAR = 50;
 const MAX_SPEECH_PAUSE_MS = 12_000;
@@ -1097,10 +1099,29 @@ function sightedFact(snapshot: VillageSnapshot, scene: GatheredScene, self: stri
   return lines.join(" ");
 }
 
-function encounterFact(snapshot: VillageSnapshot, npcId: string, scene: SceneContext): string {
+function reliefOf(snapshot: VillageSnapshot, world: WorldView, self: string, other: string): string | null {
+  const hour = world.hour;
+  if (hour === null || other === PLAYER_ID) return null;
+  const starting = (id: string) => snapshot.assignments.find((a) => a.npc === id && a.from <= hour && hour < a.to && hour - a.from < RELIEF_HOURS);
+  const leaves = (id: string, slot: { place: string; from: number }) =>
+    snapshot.assignments.some((a) => a.npc === id && a.place === slot.place && a.to % 24 === slot.from % 24);
+  const post = (slot: { place: string }) => world.places.find((p) => p.id === slot.place)?.name || slot.place;
+  const name = nameIn(snapshot, other);
+  const mine = starting(self);
+  if (mine && leaves(other, mine)) return `Tu viens relever ${name} a ce poste (${post(mine)}) : son service ici se termine, le tien commence.`;
+  const theirs = starting(other);
+  if (theirs && leaves(self, theirs)) return `${name} vient te relever a ce poste (${post(theirs)}) : ton service ici se termine, le sien commence.`;
+  return null;
+}
+
+function encounterFact(snapshot: VillageSnapshot, world: WorldView, npcId: string, scene: SceneContext): string {
   const sees = scene.sight.get(npcId) ?? [];
   const around = sees.filter((s) => s.id !== PLAYER_ID).map((s) => `${nameIn(snapshot, s.id)}${formatDistance(s.distance)}`);
   const lines = [`EN CE MOMENT : tu es pres de ${joinNames(around)}.${scene.spoken.lines === 0 ? " Personne ne dit rien pour l'instant." : ""}`];
+  for (const seen of sees) {
+    const relief = reliefOf(snapshot, world, npcId, seen.id);
+    if (relief) lines.push(relief);
+  }
   if (sees.some((s) => s.id === PLAYER_ID)) lines.push("Le voyageur est assez pres pour entendre ce qui se dit.");
   return lines.join(" ");
 }
@@ -1174,7 +1195,7 @@ async function runScene(userId: string, villageId: string, gathered: GatheredSce
   if (encounter) deciders.sort(() => Math.random() - 0.5);
   const scene: SceneContext = { present, sight, spoken: { lines: 0 }, turns: deciders.map((id) => ({ id, spokenBy: [] })), epoch: gathered.epoch };
   const factOf = (id: string): string =>
-    encounter ? encounterFact(snapshot, id, scene) : gathered.kind === "sighted" ? sightedFact(snapshot, gathered, id) : gateFact(snapshot, world, gathered, id);
+    encounter ? encounterFact(snapshot, world, id, scene) : gathered.kind === "sighted" ? sightedFact(snapshot, gathered, id) : gateFact(snapshot, world, gathered, id);
   const factFor = (id: string): string =>
     gathered.reacted.has(id)
       ? `${factOf(id)} Tu viens d'y reagir par reflexe, comme tu l'avais prevu : regarde ce qui se passe vraiment et decide de la suite, ou ne fais rien de plus.`
@@ -1197,7 +1218,7 @@ async function runTalk(userId: string, villageId: string, speaker: string, to: s
   const sight = new Map<string, Witness[]>();
   for (const id of present) sight.set(id, (hearersOf(world, id, false) ?? []).map((a) => ({ id: a.id, distance: a.distance })));
   const scene: SceneContext = { present, sight, spoken: { lines: 1 }, turns: [{ id: to, spokenBy: [nameIn(snapshot, speaker)] }], epoch };
-  await playTurns(userId, villageId, snapshot, scene, true, (id) => encounterFact(snapshot, id, scene));
+  await playTurns(userId, villageId, snapshot, scene, true, (id) => encounterFact(snapshot, world, id, scene));
 }
 
 async function playTurns(

@@ -774,6 +774,18 @@ ${model.calls[0].user}`).toContain("- Tu vois : le voyageur (a 2 m) ; Ulf, qui s
     expect(model.calls[2].user).toContain("« Je le savais deja. »");
   });
 
+  test("at a relief each of the two is told who relieves whom", async () => {
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", { ...HEARD_BY(), hour: 12.2 });
+    service.handleVillageEvent("u", { type: "village_event", kind: "encounter", npc: "leif", witnesses: [{ id: "olaf", distance: 3 }] });
+    await settle("u");
+    const told = (name: string): string => model.calls.find((c) => speaker(c.system) === name)?.user ?? "";
+    expect(told("Leif")).toContain("Tu viens relever Olaf a ce poste (le poste de droite devant la grande porte) : son service ici se termine, le tien commence.");
+    expect(told("Olaf")).toContain("Leif vient te relever a ce poste (le poste de droite devant la grande porte) : ton service ici se termine, le sien commence.");
+  });
+
   test("an encounter waits while one of them is talking with the player", async () => {
     const model = llm(() => []);
     service.setVillageDecisionDeps({ providers: [model.provider] });
