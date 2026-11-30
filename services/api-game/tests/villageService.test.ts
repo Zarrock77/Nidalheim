@@ -1032,6 +1032,26 @@ describe("clear_history", () => {
     expect(sent.filter((m) => m.type === "npc_say")).toEqual([]);
   });
 
+  test("a decision still being thought when the reset comes leaves nothing behind", async () => {
+    const model = llm(() => [{ verb: "set_gate", state: "closed" }], 30);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "ulf", SYNC);
+    service.handleVillageEvent("u", { type: "village_event", kind: "day_started" });
+    for (let i = 0; i < 200 && model.calls.length === 0; i++) await new Promise((r) => setImmediate(r));
+    expect(model.calls.length).toBeGreaterThan(0);
+    const thinking = model.calls.length;
+
+    service.resetVillage("u");
+    await settle("u");
+    const p = player("u");
+    expect(p.state).toMatchObject({ day: 1, gate: null });
+    expect(p.journal).toEqual([]);
+    expect(sent.filter((m) => m.type === "npc_say" || m.type === "village_act")).toEqual([]);
+    expect(model.calls.length).toBe(thinking);
+  });
+
   test("drops the memories still waiting to be written", async () => {
     const model = llm((_system, user) => (user.includes("Ecris avec note") ? [{ verb: "note", text: "Le voyageur s'appelle Melvyn." }] : []));
     service.setVillageDecisionDeps({ providers: [model.provider] });

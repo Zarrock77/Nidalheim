@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type WebSocket from "ws";
 import type { MissionState } from "./missionState.js";
 import { getNpc } from "./npcStore.js";
@@ -188,6 +189,7 @@ interface ScenePrompt {
 interface QueuedJob {
   job: () => Promise<void>;
   urgent: boolean;
+  life: number;
 }
 
 interface UserQueue {
@@ -210,6 +212,10 @@ const watches = new Map<string, Watch>();
 const preparedVoices = new Map<string, PreparedSpeech>();
 const voicePreparations = new Set<Promise<void>>();
 const noteEpochs = new Map<string, number>();
+// Chaque remise a zero ouvre une nouvelle vie du village. Un travail garde celle ou il est ne :
+// ce qui a ete pense dans une vie passee ne laisse rien dans la suivante.
+const lives = new Map<string, number>();
+const jobLife = new AsyncLocalStorage<number>();
 const floors = new Map<string, Promise<void>>();
 const stateChains = new Map<string, Promise<void>>();
 const budgets = new Map<string, { day: number; calls: number; warned: boolean }>();
@@ -235,6 +241,7 @@ export function resetVillageService(): void {
   voicePreparations.clear();
   clearReflexes();
   noteEpochs.clear();
+  lives.clear();
   floors.clear();
   stateChains.clear();
   budgets.clear();
@@ -294,6 +301,15 @@ function spendBudget(userId: string, day: number): boolean {
   return true;
 }
 
+function lifeOf(userId: string): number {
+  return lives.get(userId) ?? 0;
+}
+
+function outlived(userId: string): boolean {
+  const born = jobLife.getStore();
+  return born !== undefined && born !== lifeOf(userId);
+}
+
 function enqueue(userId: string, job: () => Promise<void>, options: { force?: boolean; lane?: Lane; urgent?: boolean } = {}): boolean {
   const lane = queues[options.lane ?? "live"];
   const existing = lane.get(userId);
@@ -302,7 +318,7 @@ function enqueue(userId: string, job: () => Promise<void>, options: { force?: bo
     return false;
   }
   const queue: UserQueue = existing ?? { jobs: [], idle: Promise.resolve() };
-  const queued: QueuedJob = { job, urgent: options.urgent === true };
+  const queued: QueuedJob = { job, urgent: options.urgent === true, life: lifeOf(userId) };
   const before = queued.urgent ? queue.jobs.findIndex((j) => !j.urgent) : -1;
   if (before < 0) queue.jobs.push(queued);
   else queue.jobs.splice(before, 0, queued);
@@ -321,8 +337,9 @@ async function drain(userId: string, lane: Map<string, UserQueue>, queue: UserQu
       if (lane.get(userId) === queue) lane.delete(userId);
       return;
     }
+    if (next.life !== lifeOf(userId)) continue;
     try {
-      await next.job();
+      await jobLife.run(next.life, next.job);
     } catch (err) {
       fail(`travail en file (${userId})`, err);
     }
@@ -597,7 +614,7 @@ async function sayAloud(
   message = false,
   reflex: { speech: PreparedSpeech | null } | null = null,
 ): Promise<void> {
-  if (scene && scene.epoch !== sceneEpoch(userId)) return;
+  if (outlived(userId) || (scene && scene.epoch !== sceneEpoch(userId))) return;
   const self = view.self.id;
   const hearers = speechHearers(userId, self, loud, scene);
   const voiced = playerHearsVoice(userId, self);
@@ -673,6 +690,7 @@ async function executeVerbs(
   for (const v of verbs) {
     try {
       if (PERCEIVED_VERBS.has(v.verb)) await floorOf(userId);
+      if (outlived(userId)) break;
       if (v.verb === "say_to") {
         const world = worldView(userId, null);
         const reach = sensed(world, self, v.to);
@@ -888,6 +906,7 @@ async function decide(
   exchange: { userText?: string; npcReply?: string } = {},
   scene: ScenePrompt | null = null,
 ): Promise<string[]> {
+  if (outlived(userId)) return [];
   const base = await viewOf(userId, villageId, npcId);
   if (!base) return [];
   const view = scene?.context ? withSight(base, scene.context.sight.get(npcId) ?? []) : base;
@@ -895,6 +914,7 @@ async function decide(
   const day = view.snapshot.state.day;
   const sceneLines = scene ? [...scene.lines, ...sceneSection(view, scene.heard ?? sceneFor(userId, npcId), [])] : undefined;
   const result = await runDecision({ kind, view, ...exchange, scene: sceneLines }, { ...decisionDeps, spend: () => spendBudget(userId, day) });
+  if (outlived(userId)) return [];
   const outcome = await executeVerbs(userId, view, result.verbs, scene?.context ?? null, kind === "anticipate" && result.answered);
   const weighsMessages = kind === "day" || kind === "night_decision" || (kind === "turn" && view.subordinates.length === 0);
   if (weighsMessages && result.answered) await markMessagesHandled(userId, pending);
@@ -1344,6 +1364,7 @@ export function afterVillageTurn(userId: string, member: VillageMembership | nul
 }
 
 export function resetVillage(userId: string, villageId: string = DEFAULT_VILLAGE_ID): void {
+  lives.set(userId, lifeOf(userId) + 1);
   dropScenes(userId);
   errands.delete(userId);
   dropReflexes(userId);
