@@ -1,5 +1,5 @@
 import type WebSocket from "ws";
-import { peekMissionState } from "./missionState.js";
+import type { MissionState } from "./missionState.js";
 import { getNpc } from "./npcStore.js";
 import { addLine, currentRouting, sceneFor, sceneSection, speak, VOYAGEUR, type SceneLine } from "./villageConversation.js";
 import { runDecision, type DecisionDeps, type DecisionKind } from "./villageDecision.js";
@@ -98,6 +98,7 @@ const ERRAND_FAILURES: Record<string, string> = {
 };
 const errands = new Map<string, Map<string, Errand>>();
 const failedErrands = new Map<string, { count: number; at: number }>();
+const travellerMissions = new Map<string, MissionState>();
 const delivering = new Set<string>();
 
 function errandOf(userId: string, npcId: string, now: number = Date.now()): Errand | null {
@@ -197,6 +198,7 @@ export function resetVillageService(): void {
   errands.clear();
   delivering.clear();
   failedErrands.clear();
+  travellerMissions.clear();
   decisionDeps = {};
 }
 
@@ -370,16 +372,12 @@ export async function loadSnapshot(userId: string, villageId: string): Promise<V
 async function viewOf(userId: string, villageId: string, npcId: string): Promise<VillageView | null> {
   const [snapshot, journal] = await Promise.all([loadSnapshot(userId, villageId), listJournal(userId, villageId, npcId, JOURNAL_NOTES)]);
   const view = snapshot ? viewFrom(snapshot, npcId, worldView(userId, npcId), journal) : null;
-  return view ? { ...view, errand: errandOf(userId, npcId), traveller: travellerOf(userId, view.snapshot) } : null;
+  return view ? { ...view, errand: errandOf(userId, npcId), traveller: travellerOf(userId) } : null;
 }
 
-function travellerOf(userId: string, snapshot: VillageSnapshot): Traveller | null {
-  const states = snapshot.roles
-    .filter((r) => r.givesMissions)
-    .map((r) => peekMissionState(userId, `village:${snapshot.village.id}:role:${r.id}`))
-    .filter((s) => s !== null);
-  if (!states.length) return null;
-  return { recognized: states.some((s) => s.all().some((m) => m.completed)) };
+function travellerOf(userId: string): Traveller | null {
+  const missions = travellerMissions.get(userId);
+  return missions ? { recognized: missions.all().some((m) => m.completed) } : null;
 }
 
 export async function loadVillageView(userId: string, member: VillageMembership | null): Promise<VillageView | null> {
@@ -400,8 +398,9 @@ function notifyChanged(userId: string, villageId: string, patch: StatePatch = {}
   });
 }
 
-export async function onTextConnected(userId: string, ws: WebSocket, villageId: string = DEFAULT_VILLAGE_ID): Promise<void> {
+export async function onTextConnected(userId: string, ws: WebSocket, villageId: string = DEFAULT_VILLAGE_ID, missions: MissionState | null = null): Promise<void> {
   registerVillageSocket(userId, ws);
+  if (missions) travellerMissions.set(userId, missions);
   try {
     await inStateOrder(userId, async () => {
       const payload = await buildStatePayload(userId, villageId);
@@ -416,6 +415,7 @@ export function onTextClosed(userId: string, ws: WebSocket): void {
   unregisterVillageSocket(userId, ws);
   if (villageSocketCount(userId) > 0) return;
   lastStates.delete(userId);
+  travellerMissions.delete(userId);
   dropScenes(userId);
 }
 

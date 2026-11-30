@@ -941,17 +941,18 @@ describe("speech reaches only those within earshot", () => {
   });
 
   test("the village knows whether the traveller has passed its trial", async () => {
-    const { acquireMissionState, releaseMissionState } = await import("../src/missionState.js");
+    const { MissionState } = await import("../src/missionState.js");
     await service.onTextConnected("u", socket().ws);
     const member = await service.resolveMembership("u", "gunnar");
     expect((await service.loadVillageView("u", member))?.traveller).toBeNull();
-    const state = acquireMissionState("u", "village:nidalheim:role:guard");
+    const state = new MissionState();
+    await service.onTextConnected("u", socket().ws, "nidalheim", state);
+    expect((await service.loadVillageView("u", member))?.traveller).toEqual({ recognized: false });
     const mission = { id: "m1", name: "Epreuve", objectiveItemId: "x", objectiveDescription: "", missionPrompt: "", hasObjectiveItem: false, started: true, completed: false };
     state.replaceAll([mission]);
     expect((await service.loadVillageView("u", member))?.traveller).toEqual({ recognized: false });
     state.replaceAll([{ ...mission, completed: true }]);
     expect((await service.loadVillageView("u", member))?.traveller).toEqual({ recognized: true });
-    releaseMissionState("u", "village:nidalheim:role:guard");
   });
 
   test("telling someone while already on the way to him keeps the way and carries the words", async () => {
