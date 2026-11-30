@@ -572,6 +572,19 @@ ${model.calls[0].user}`).toContain("- Tu vois : le voyageur (a 2 m) ; Ulf, qui s
     expect(model.calls[0].user).toContain("EN CE MOMENT : Le voyageur se tient contre la grande porte entrouverte, qui s'ouvre, du cote de l'exterieur.");
   });
 
+  test("what the traveller does is decided before what the villagers do among themselves", async () => {
+    const model = llm(() => [], 20);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", HEARD_BY("olaf", "ulf"));
+    service.handleVillageEvent("u", gateEvent("gate_contact", "sten", "village", [["ulf", 8]]));
+    service.handleVillageEvent("u", gateEvent("gate_crossed", "olaf", "village", [["ulf", 6]]));
+    service.handleVillageEvent("u", gateEvent("gate_approach", "player", "exterieur", [["olaf", 12]]));
+    await settle("u");
+    const facts = model.calls.map((c) => /EN CE MOMENT : ([^.]*)/.exec(c.user)?.[1] ?? "");
+    expect(facts.findIndex((f) => f.startsWith("Le voyageur"))).toBeLessThan(facts.findIndex((f) => f.startsWith("Olaf")));
+  });
+
   test("seeing the traveller somewhere new tells where he was last seen", async () => {
     const model = llm(() => []);
     service.setVillageDecisionDeps({ providers: [model.provider] });

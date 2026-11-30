@@ -156,9 +156,14 @@ interface ScenePrompt {
   heard?: SceneLine[];
 }
 
+interface QueuedJob {
+  job: () => Promise<void>;
+  urgent: boolean;
+}
+
 interface UserQueue {
-  tail: Promise<void>;
-  pending: number;
+  jobs: QueuedJob[];
+  idle: Promise<void>;
 }
 
 type Lane = "live" | "notes";
@@ -240,27 +245,39 @@ function spendBudget(userId: string, day: number): boolean {
   return true;
 }
 
-function enqueue(userId: string, job: () => Promise<void>, options: { force?: boolean; lane?: Lane } = {}): boolean {
+function enqueue(userId: string, job: () => Promise<void>, options: { force?: boolean; lane?: Lane; urgent?: boolean } = {}): boolean {
   const lane = queues[options.lane ?? "live"];
-  let queue = lane.get(userId);
-  if (!queue) {
-    queue = { tail: Promise.resolve(), pending: 0 };
-    lane.set(userId, queue);
-  }
-  if (!options.force && queue.pending >= MAX_PENDING_JOBS) {
+  const existing = lane.get(userId);
+  if (existing && !options.force && existing.jobs.length >= MAX_PENDING_JOBS) {
     console.warn(`[village ${userId}] file d'attente pleine, travail ignore`);
     return false;
   }
-  const current = queue;
-  current.pending++;
-  current.tail = current.tail
-    .then(job)
-    .catch((err) => fail(`travail en file (${userId})`, err))
-    .finally(() => {
-      current.pending--;
-      if (current.pending === 0 && lane.get(userId) === current) lane.delete(userId);
-    });
+  const queue: UserQueue = existing ?? { jobs: [], idle: Promise.resolve() };
+  const queued: QueuedJob = { job, urgent: options.urgent === true };
+  const before = queued.urgent ? queue.jobs.findIndex((j) => !j.urgent) : -1;
+  if (before < 0) queue.jobs.push(queued);
+  else queue.jobs.splice(before, 0, queued);
+  if (!existing) {
+    lane.set(userId, queue);
+    queue.idle = drain(userId, lane, queue);
+  }
   return true;
+}
+
+async function drain(userId: string, lane: Map<string, UserQueue>, queue: UserQueue): Promise<void> {
+  await Promise.resolve();
+  for (;;) {
+    const next = queue.jobs.shift();
+    if (!next) {
+      if (lane.get(userId) === queue) lane.delete(userId);
+      return;
+    }
+    try {
+      await next.job();
+    } catch (err) {
+      fail(`travail en file (${userId})`, err);
+    }
+  }
 }
 
 export async function whenVillageIdle(userId: string): Promise<void> {
@@ -272,7 +289,7 @@ export async function whenVillageIdle(userId: string): Promise<void> {
 }
 
 function laneIdle(userId: string, lane: Lane): Promise<void> {
-  return queues[lane].get(userId)?.tail ?? Promise.resolve();
+  return queues[lane].get(userId)?.idle ?? Promise.resolve();
 }
 
 function effectiveVillagers(directory: VillageDirectory, overrides: Map<string, string>): Villager[] {
@@ -885,7 +902,7 @@ function gatherScene(userId: string, villageId: string, event: VillageEvent & { 
     const flushed = new Promise<void>((resolve) => (flush = resolve));
     const timer = setTimeout(() => {
       gathering.delete(key);
-      enqueue(userId, () => runScene(userId, villageId, scene));
+      enqueue(userId, () => runScene(userId, villageId, scene), { urgent: scene.subjects.includes(PLAYER_ID) });
       flush();
     }, envNumber("VILLAGE_SCENE_GATHER_MS", DEFAULT_SCENE_GATHER_MS));
     timer.unref?.();
@@ -1025,7 +1042,7 @@ async function processEvent(userId: string, villageId: string, event: VillageEve
   }
   if (event.kind === "seize_ended") {
     const npcId = event.npc;
-    if (decisionsEnabled()) enqueue(userId, () => onSeizeEnded(userId, villageId, npcId, event.params));
+    if (decisionsEnabled()) enqueue(userId, () => onSeizeEnded(userId, villageId, npcId, event.params), { urgent: event.params.who === PLAYER_ID });
     return;
   }
   const day = await currentDay(userId, villageId);
