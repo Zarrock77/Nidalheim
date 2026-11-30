@@ -1,11 +1,35 @@
 import type WebSocket from "ws";
 import type { MissionState } from "./missionState.js";
 import { getNpc } from "./npcStore.js";
-import { addLine, currentRouting, sceneFor, sceneSection, speak, VOYAGEUR, type SceneLine } from "./villageConversation.js";
+import {
+  addLine,
+  currentRouting,
+  prepareSpeech,
+  sceneFor,
+  sceneSection,
+  speak,
+  speakPrepared,
+  VOYAGEUR,
+  type PreparedSpeech,
+  type SceneLine,
+} from "./villageConversation.js";
 import { runDecision, type DecisionDeps, type DecisionKind } from "./villageDecision.js";
 import { pendingMessages, zoneName } from "./villagePrompt.js";
 import { pushToUser, registerVillageSocket, sendToSocket, unregisterVillageSocket, villageSocketCount } from "./villagePush.js";
-import { hearersOf, listens, reaches, sensed } from "./villageSenses.js";
+import {
+  REFLEX_TTL_MS,
+  bindSubject,
+  clearReflexes,
+  describeReflex,
+  reflexesOf,
+  reflexesPayload,
+  setReflexes,
+  takeReflex,
+  watchSignature,
+  type Reflex,
+  type ReflexSpec,
+} from "./villageReflexes.js";
+import { aroundOf, hearersOf, listens, reaches, sensed } from "./villageSenses.js";
 import {
   bumpState,
   ensureState,
@@ -32,6 +56,7 @@ import {
   DEFAULT_VILLAGE_ID,
   PLAYER_ID,
   depthOf,
+  isQuietEvent,
   isSceneEvent,
   parseVillageEvent,
   parseWorldSync,
@@ -51,7 +76,7 @@ import {
   type Witness,
   type WorldView,
 } from "./villageTypes.js";
-import { personName, type SeizeSide, type VillageVerb } from "./villageVerbs.js";
+import { personName, type ReflexAction, type SeizeSide, type VillageVerb } from "./villageVerbs.js";
 import { applyWorldSync, clearAttendance, closeAttendance, trackAttendance, worldView, type AttendanceMeasure } from "./villageWorld.js";
 
 const HISTORY_DAYS = 2;
@@ -59,6 +84,8 @@ const JOURNAL_NOTES = 12;
 const MAX_PENDING_JOBS = 24;
 const DEFAULT_DAILY_CAP = 240;
 const MAX_SCENE_DECIDERS = 6;
+const MAX_ANTICIPATORS = 3;
+const ANTICIPATION_MIN_INTERVAL_MS = 20_000;
 const MAX_SCENE_TURNS = 8;
 const DEFAULT_SCENE_GATHER_MS = 2500;
 const DEFAULT_SPEECH_MS_PER_CHAR = 50;
@@ -83,6 +110,7 @@ interface GatheredScene {
   side: string | null;
   state: string | null;
   from: string | null;
+  reacted: Set<string>;
   subjects: string[];
   witnesses: Map<string, number | null>;
 }
@@ -167,10 +195,20 @@ interface UserQueue {
   idle: Promise<void>;
 }
 
-type Lane = "live" | "notes";
+type Lane = "live" | "notes" | "prepare";
+
+interface Watch {
+  signature: string;
+  at: number;
+  running: boolean;
+  consumed: boolean;
+}
 
 const lastStates = new Map<string, VillageStatePayload>();
-const queues: Record<Lane, Map<string, UserQueue>> = { live: new Map(), notes: new Map() };
+const queues: Record<Lane, Map<string, UserQueue>> = { live: new Map(), notes: new Map(), prepare: new Map() };
+const watches = new Map<string, Watch>();
+const preparedVoices = new Map<string, PreparedSpeech>();
+const voicePreparations = new Set<Promise<void>>();
 const noteEpochs = new Map<string, number>();
 const floors = new Map<string, Promise<void>>();
 const stateChains = new Map<string, Promise<void>>();
@@ -191,6 +229,11 @@ export function resetVillageService(): void {
   lastStates.clear();
   queues.live.clear();
   queues.notes.clear();
+  queues.prepare.clear();
+  watches.clear();
+  preparedVoices.clear();
+  voicePreparations.clear();
+  clearReflexes();
   noteEpochs.clear();
   floors.clear();
   stateChains.clear();
@@ -218,6 +261,10 @@ function inStateOrder<T>(userId: string, work: () => Promise<T>): Promise<T> {
 
 export function decisionsEnabled(): boolean {
   return process.env.VILLAGE_DECISIONS !== "0";
+}
+
+export function reflexesEnabled(): boolean {
+  return process.env.VILLAGE_REFLEXES !== "0";
 }
 
 function dailyCap(): number {
@@ -287,6 +334,8 @@ export async function whenVillageIdle(userId: string): Promise<void> {
   await Promise.all([...gathering.entries()].filter(([key]) => key.startsWith(prefix)).map(([, entry]) => entry.flushed));
   await laneIdle(userId, "live");
   await laneIdle(userId, "notes");
+  await laneIdle(userId, "prepare");
+  await Promise.all([...voicePreparations]);
   await floorOf(userId);
 }
 
@@ -416,6 +465,7 @@ export function onTextClosed(userId: string, ws: WebSocket): void {
   if (villageSocketCount(userId) > 0) return;
   lastStates.delete(userId);
   travellerMissions.delete(userId);
+  dropReflexes(userId);
   dropScenes(userId);
 }
 
@@ -441,6 +491,7 @@ export function handleWorldSync(userId: string, npcId: string, raw: unknown): bo
     if (done.length) void recordAttendance(userId, state.village.id, done, state.day);
   }
   deliverErrands(userId);
+  scheduleAnticipation(userId);
   return true;
 }
 
@@ -544,27 +595,32 @@ async function sayAloud(
   scene: SceneContext | null,
   loud = false,
   message = false,
+  reflex: { speech: PreparedSpeech | null } | null = null,
 ): Promise<void> {
   if (scene && scene.epoch !== sceneEpoch(userId)) return;
   const self = view.self.id;
   const hearers = speechHearers(userId, self, loud, scene);
   const voiced = playerHearsVoice(userId, self);
   const gesture = (): void => {
-    pushToUser(userId, { type: "village_act", act: "speak", npc: self, who: to ?? "", ms: speechMs(text), loud });
+    if (!reflex) pushToUser(userId, { type: "village_act", act: "speak", npc: self, who: to ?? "", ms: speechMs(text), loud });
   };
   if (!voiced) gesture();
-  const said = voiced
-    ? await speak(
-        userId,
-        await getNpc(self),
-        async (write) => {
-          gesture();
-          write(text);
-          return text;
-        },
-        playerCatches(userId, self, loud),
-      )
-    : text;
+  const npc = voiced ? await getNpc(self) : null;
+  const subtitled = playerCatches(userId, self, loud);
+  const replayed = npc !== null && !!reflex?.speech && (await speakPrepared(userId, npc, reflex.speech, text, subtitled));
+  const said =
+    npc === null || replayed
+      ? text
+      : await speak(
+          userId,
+          npc,
+          async (write) => {
+            gesture();
+            write(text);
+            return text;
+          },
+          subtitled,
+        );
   if (!said) return;
   addLine(userId, { speaker: self, to: to ? sceneRef(to) : null, text: said, hearers, storedFor: null });
   if (voiced) holdFloor(userId, said);
@@ -587,14 +643,14 @@ async function sayAloud(
   }
 }
 
-function seize(userId: string, view: VillageView, who: string, side: SeizeSide | undefined, scene: SceneContext | null): void {
+function seize(userId: string, view: VillageView, who: string, side: SeizeSide | undefined, scene: SceneContext | null, reflexSeenBy: string[] | null = null): void {
   const self = view.self.id;
-  pushToUser(userId, { type: "village_act", act: "seize", npc: self, who, ...(side ? { side } : {}) });
+  if (!reflexSeenBy) pushToUser(userId, { type: "village_act", act: "seize", npc: self, who, ...(side ? { side } : {}) });
   addLine(userId, {
     speaker: self,
     to: sceneRef(who),
     text: `saisit ${personName(view, who)} et ${side === "exterieur" ? "l'emmene hors du village" : side === "village" ? "l'emmene dans le village" : "l'eloigne de la grande porte"}`,
-    hearers: presentVillagers(userId, self, scene),
+    hearers: reflexSeenBy ?? presentVillagers(userId, self, scene),
     storedFor: null,
     act: true,
   });
@@ -605,11 +661,13 @@ async function executeVerbs(
   view: VillageView,
   verbs: VillageVerb[],
   scene: SceneContext | null = null,
+  replaceReflexes = false,
 ): Promise<{ changed: boolean; gate?: GateDecision; told: string[] }> {
   const villageId = view.snapshot.village.id;
   const day = view.snapshot.state.day;
   const self = view.self.id;
   const told: string[] = [];
+  const prepared: ReflexSpec[] = [];
   let changed = false;
   let gate: GateDecision | undefined;
   for (const v of verbs) {
@@ -653,6 +711,8 @@ async function executeVerbs(
         await sayAloud(userId, view, v.to, v.text, scene, v.loud);
       } else if (v.verb === "seize") {
         seize(userId, view, v.who, v.side, scene);
+      } else if (v.verb === "reflex") {
+        prepared.push({ on: v.on, who: v.who, side: v.side, alone: v.alone, then: v.then });
       } else {
         await insertJournal(userId, villageId, self, day, v.text);
       }
@@ -669,13 +729,155 @@ async function executeVerbs(
                   ? ` ${v.who}`
                   : v.verb === "set_gate"
                     ? ` ${v.state}`
-                    : "";
+                    : v.verb === "reflex"
+                      ? ` : ${describeReflex(v, namingOf(view))}`
+                      : "";
       console.log(`[village ${userId}] ${self} -> ${v.verb}${detail}`);
     } catch (err) {
       fail(`execution de ${v.verb} pour ${self}`, err);
     }
   }
+  if (prepared.length || replaceReflexes) armReflexes(userId, view, prepared, replaceReflexes);
   return { changed, gate, told };
+}
+
+function namingOf(view: VillageView): { person: (id: string) => string; place: (id: string) => string } {
+  return {
+    person: (id) => personName(view, id),
+    place: (id) => view.world.places.find((p) => p.id === id)?.name || id,
+  };
+}
+
+function voiceKey(reflex: Reflex, index: number): string {
+  return `${reflex.id}|${index}`;
+}
+
+function forgetVoices(reflex: Reflex): void {
+  reflex.then.forEach((_, index) => preparedVoices.delete(voiceKey(reflex, index)));
+}
+
+function prepareVoices(userId: string, reflex: Reflex): void {
+  reflex.then.forEach((action, index) => {
+    if (action.verb !== "say_aloud") return;
+    const text = action.text;
+    const job = (async () => {
+      const speech = await prepareSpeech(userId, await getNpc(reflex.npc), text);
+      if (speech && reflexesOf(userId, reflex.npc).includes(reflex)) preparedVoices.set(voiceKey(reflex, index), speech);
+    })()
+      .catch((err) => fail(`voix du reflexe de ${reflex.npc}`, err))
+      .finally(() => voicePreparations.delete(job));
+    voicePreparations.add(job);
+  });
+}
+
+function armReflexes(userId: string, view: VillageView, specs: ReflexSpec[], replace: boolean): void {
+  const self = view.self.id;
+  const { list, added, dropped } = setReflexes(userId, self, specs, replace);
+  dropped.forEach(forgetVoices);
+  pushToUser(userId, reflexesPayload(self, list, speechMs));
+  for (const reflex of added) prepareVoices(userId, reflex);
+}
+
+function dropReflexes(userId: string): void {
+  clearReflexes(userId).forEach(forgetVoices);
+  for (const key of [...watches.keys()]) if (key.startsWith(`${userId}|`)) watches.delete(key);
+}
+
+async function playReflex(userId: string, villageId: string, reflex: Reflex, subject: string, seenBy: string[]): Promise<void> {
+  const voices = reflex.then.map((_, index) => preparedVoices.get(voiceKey(reflex, index)) ?? null);
+  forgetVoices(reflex);
+  const view = await viewOf(userId, villageId, reflex.npc);
+  if (!view) return;
+  const self = reflex.npc;
+  console.log(`[village ${userId}] ${self} -> reflexe : ${describeReflex(reflex, namingOf(view))}`);
+  const actions = reflex.then.map((action, index) => ({ action: bindSubject(action, subject), voice: voices[index] }));
+  const spoken = actions.filter((a): a is { action: Extract<ReflexAction, { verb: "say_aloud" }>; voice: PreparedSpeech | null } => a.action.verb === "say_aloud");
+  for (const { action } of actions) {
+    try {
+      if (action.verb === "seize") seize(userId, view, action.who, action.side, null, seenBy);
+      else if (action.verb === "approach") planErrand(userId, self, { villageId, to: action.who, text: action.text, place: null, mode: "approach", at: Date.now() });
+      else if (action.verb === "go_to") planErrand(userId, self, { villageId, to: action.who, text: action.text, place: action.place, mode: "search", at: Date.now() });
+      else if (action.verb === "set_gate") await notifyChanged(userId, villageId, { gate: action.state });
+    } catch (err) {
+      fail(`reflexe ${action.verb} de ${self}`, err);
+    }
+  }
+  for (const { action, voice } of spoken) {
+    try {
+      await sayAloud(userId, view, action.to, action.text, null, action.loud, false, { speech: voice });
+    } catch (err) {
+      fail(`parole du reflexe de ${self}`, err);
+    }
+  }
+}
+
+function applyFired(userId: string, villageId: string, event: VillageEvent): void {
+  const subject = event.npc ?? PLAYER_ID;
+  const seenBy = (event.witnesses ?? []).map((w) => w.id).filter((id) => id !== PLAYER_ID);
+  for (const fired of event.fired ?? []) {
+    const reflex = takeReflex(userId, fired.npc, fired.id);
+    const watch = watches.get(`${userId}|${fired.npc}`);
+    if (watch) watch.consumed = true;
+    if (!reflex) continue;
+    void playReflex(userId, villageId, reflex, subject, [...new Set([fired.npc, ...seenBy])]).catch((err) => fail(`reflexe de ${fired.npc}`, err));
+  }
+}
+
+function scheduleAnticipation(userId: string): void {
+  const state = lastStates.get(userId);
+  if (!state || !reflexesEnabled() || !decisionsEnabled()) return;
+  const world = worldView(userId, null);
+  const traveller = travellerOf(userId);
+  const now = Date.now();
+  const due: Array<{ id: string; signature: string; distance: number }> = [];
+  for (const npc of world.npcs) {
+    const signature = watchSignature(world, npc.id, traveller);
+    if (signature === null) continue;
+    const watch = watches.get(`${userId}|${npc.id}`);
+    if (watch && (watch.running || now - watch.at < envNumber("VILLAGE_ANTICIPATION_MIN_MS", ANTICIPATION_MIN_INTERVAL_MS))) continue;
+    if (watch && watch.signature === signature && !watch.consumed && now - watch.at <= REFLEX_TTL_MS / 2) continue;
+    due.push({ id: npc.id, signature, distance: sensed(world, npc.id, PLAYER_ID)?.distance ?? Infinity });
+  }
+  if (!due.length) return;
+  const chosen = due.sort((a, b) => a.distance - b.distance).slice(0, MAX_ANTICIPATORS);
+  for (const c of chosen) watches.set(`${userId}|${c.id}`, { signature: c.signature, at: now, running: true, consumed: false });
+  const villageId = state.village.id;
+  const epoch = sceneEpoch(userId);
+  enqueue(
+    userId,
+    async () => {
+      for (const c of chosen) {
+        try {
+          if (epoch === sceneEpoch(userId)) await anticipate(userId, villageId, c.id);
+        } catch (err) {
+          fail(`preparation de ${c.id}`, err);
+        } finally {
+          const watch = watches.get(`${userId}|${c.id}`);
+          if (watch) {
+            watch.running = false;
+            watch.at = Date.now();
+          }
+        }
+      }
+    },
+    { lane: "prepare" },
+  );
+}
+
+async function anticipate(userId: string, villageId: string, npcId: string): Promise<void> {
+  const view = await viewOf(userId, villageId, npcId);
+  if (!view || watchSignature(view.world, npcId, view.traveller) === null) return;
+  const naming = namingOf(view);
+  const lines = ["EN CE MOMENT : le voyageur est en vue. Il ne se passe rien d'autre pour l'instant."];
+  const mine = reflexesOf(userId, npcId);
+  if (mine.length) lines.push("TES REFLEXES ACTUELS :", ...mine.map((r) => `- ${describeReflex(r, naming)}`));
+  const others: string[] = [];
+  for (const near of aroundOf(view.world, npcId) ?? []) {
+    if (near.id === PLAYER_ID || !(near.view || near.voice)) continue;
+    for (const r of reflexesOf(userId, near.id)) others.push(`- ${personName(view, near.id)} : ${describeReflex(r, naming)}`);
+  }
+  if (others.length) lines.push("CE QUE LES AUTRES ONT PREVU (vous montez la garde ensemble, tu le sais) :", ...others);
+  await decide(userId, villageId, npcId, "anticipate", {}, { lines, context: null });
 }
 
 async function decide(
@@ -693,7 +895,7 @@ async function decide(
   const day = view.snapshot.state.day;
   const sceneLines = scene ? [...scene.lines, ...sceneSection(view, scene.heard ?? sceneFor(userId, npcId), [])] : undefined;
   const result = await runDecision({ kind, view, ...exchange, scene: sceneLines }, { ...decisionDeps, spend: () => spendBudget(userId, day) });
-  const outcome = await executeVerbs(userId, view, result.verbs, scene?.context ?? null);
+  const outcome = await executeVerbs(userId, view, result.verbs, scene?.context ?? null, kind === "anticipate" && result.answered);
   const weighsMessages = kind === "day" || kind === "night_decision" || (kind === "turn" && view.subordinates.length === 0);
   if (weighsMessages && result.answered) await markMessagesHandled(userId, pending);
   if (outcome.changed) await notifyChanged(userId, villageId, outcome.gate !== undefined ? { gate: outcome.gate } : {});
@@ -891,13 +1093,14 @@ function inPlayerConversation(userId: string, ids: string[]): boolean {
 
 function gatherScene(userId: string, villageId: string, event: VillageEvent & { kind: SceneEventKind }, epoch: number): void {
   if (!event.npc || epoch !== sceneEpoch(userId)) return;
+  const reacted = (event.fired ?? []).map((f) => f.npc);
   const side = typeof event.params.side === "string" ? event.params.side : null;
   const state = typeof event.params.state === "string" ? event.params.state : null;
   const from = typeof event.params.from === "string" ? event.params.from : null;
   const key = `${userId}|${event.kind}|${side ?? ""}|${state ?? ""}|${from ?? ""}`;
   let entry = gathering.get(key);
   if (!entry) {
-    const scene: GatheredScene = { epoch, kind: event.kind, side, state, from, subjects: [], witnesses: new Map() };
+    const scene: GatheredScene = { epoch, kind: event.kind, side, state, from, reacted: new Set(), subjects: [], witnesses: new Map() };
     let flush: () => void = () => {};
     const flushed = new Promise<void>((resolve) => (flush = resolve));
     const timer = setTimeout(() => {
@@ -910,6 +1113,7 @@ function gatherScene(userId: string, villageId: string, event: VillageEvent & { 
     gathering.set(key, entry);
   }
   const { scene } = entry;
+  for (const id of reacted) scene.reacted.add(id);
   if (!scene.subjects.includes(event.npc)) scene.subjects.push(event.npc);
   for (const w of event.witnesses ?? []) {
     const known = scene.witnesses.get(w.id);
@@ -945,11 +1149,16 @@ async function runScene(userId: string, villageId: string, gathered: GatheredSce
   }
 
   const encounter = gathered.kind === "encounter";
-  const deciders = present.filter((id) => id !== PLAYER_ID).slice(0, MAX_SCENE_DECIDERS);
+  const witnessing = present.filter((id) => id !== PLAYER_ID);
+  const deciders = [...witnessing.filter((id) => !gathered.reacted.has(id)), ...witnessing.filter((id) => gathered.reacted.has(id))].slice(0, MAX_SCENE_DECIDERS);
   if (encounter) deciders.sort(() => Math.random() - 0.5);
   const scene: SceneContext = { present, sight, spoken: { lines: 0 }, turns: deciders.map((id) => ({ id, spokenBy: [] })), epoch: gathered.epoch };
-  const factFor = (id: string): string =>
+  const factOf = (id: string): string =>
     encounter ? encounterFact(snapshot, id, scene) : gathered.kind === "sighted" ? sightedFact(snapshot, gathered, id) : gateFact(snapshot, world, gathered, id);
+  const factFor = (id: string): string =>
+    gathered.reacted.has(id)
+      ? `${factOf(id)} Tu viens d'y reagir par reflexe, comme tu l'avais prevu : regarde ce qui se passe vraiment et decide de la suite, ou ne fais rien de plus.`
+      : factOf(id);
   await playTurns(userId, villageId, snapshot, scene, encounter, factFor);
 }
 
@@ -1019,6 +1228,8 @@ async function processEvent(userId: string, villageId: string, event: VillageEve
   const epoch = sceneEpoch(userId);
   const directory = (await loadDirectories()).byVillage.get(villageId);
   if (!directory) return;
+  if (event.fired?.length) applyFired(userId, villageId, event);
+  if (isQuietEvent(event.kind)) return;
   if (isSceneEvent(event.kind)) {
     if (decisionsEnabled()) gatherScene(userId, villageId, { ...event, kind: event.kind }, epoch);
     return;
@@ -1135,6 +1346,7 @@ export function afterVillageTurn(userId: string, member: VillageMembership | nul
 export function resetVillage(userId: string, villageId: string = DEFAULT_VILLAGE_ID): void {
   dropScenes(userId);
   errands.delete(userId);
+  dropReflexes(userId);
   for (const key of [...failedErrands.keys()]) if (key.startsWith(`${userId}|`)) failedErrands.delete(key);
   noteEpochs.set(userId, (noteEpochs.get(userId) ?? 0) + 1);
   enqueue(

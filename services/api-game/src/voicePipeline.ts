@@ -80,15 +80,32 @@ class VoicePool {
       const voiceId = (npc.voiceId || config.elevenlabsVoiceId || config.voiceId) as string;
       return { tts: new ElevenLabsStreamingTTS(config.elevenlabsKey, { voiceId, languageCode: config.ttsLanguageCode ?? "fr" }), persistent: false };
     }
-    const voiceId = (npc.voiceId || config.cartesiaVoiceId || config.voiceId) as string;
-    const modelId = (npc.id === this.fallback.id ? config.cartesiaModel : npc.ttsModel || config.cartesiaModel) ?? "sonic-3.6";
+    const { voiceId, modelId } = this.cartesiaVoice(npc);
     const key = voiceId + "|" + modelId;
     let tts = this.cartesia.get(key);
     if (!tts) {
-      tts = new CartesiaStreamingTTS(config.cartesiaKey, { voiceId, language: config.ttsLanguageCode ?? "fr", modelId });
+      tts = this.newCartesia(voiceId, modelId);
       this.cartesia.set(key, tts);
     }
     return { tts, persistent: true };
+  }
+
+  spareTtsFor(npc: Npc): VoiceTts {
+    if ((this.config.ttsProvider || "cartesia").toLowerCase() === "elevenlabs") return this.ttsFor(npc);
+    const { voiceId, modelId } = this.cartesiaVoice(npc);
+    return { tts: this.newCartesia(voiceId, modelId), persistent: false };
+  }
+
+  private cartesiaVoice(npc: Npc): { voiceId: string; modelId: string } {
+    const config = this.config;
+    return {
+      voiceId: (npc.voiceId || config.cartesiaVoiceId || config.voiceId) as string,
+      modelId: (npc.id === this.fallback.id ? config.cartesiaModel : npc.ttsModel || config.cartesiaModel) ?? "sonic-3.6",
+    };
+  }
+
+  private newCartesia(voiceId: string, modelId: string): CartesiaStreamingTTS {
+    return new CartesiaStreamingTTS(this.config.cartesiaKey, { voiceId, language: this.config.ttsLanguageCode ?? "fr", modelId });
   }
 
   close(): void {
@@ -214,7 +231,7 @@ export class VoicePipeline {
       if (this.clientWs.readyState !== WebSocket.OPEN) return;
       this.clientWs.send(JSON.stringify(event));
     };
-    this.detachOutlet = attachVoiceOutlet(user.id, { send: sendRaw, ttsFor: (who) => this.pool.ttsFor(who) });
+    this.detachOutlet = attachVoiceOutlet(user.id, { send: sendRaw, ttsFor: (who) => this.pool.ttsFor(who), spareTtsFor: (who) => this.pool.spareTtsFor(who) });
     const channel: TurnChannel = { userId: user.id, missionState: this.missionState, sendEvent: sendRaw, kind: "audio" };
 
     const send = (event: Record<string, unknown>): void => {

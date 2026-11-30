@@ -1,7 +1,19 @@
+import {
+  MAX_REFLEXES,
+  MAX_REFLEX_ACTIONS,
+  MAX_REFLEX_SPEECH_CHARS,
+  REFLEX_ACTION_NAMES,
+  REFLEX_FACTS,
+  REFLEX_FACT_CATALOG,
+  REFLEX_ZONES,
+  SUBJECT_REF,
+  isReflexFact,
+  type ReflexFact,
+} from "./villageReflexes.js";
 import { sensed, SHOUT_RANGE_M } from "./villageSenses.js";
 import { GATE_CONTROL_TAG, PLAYER_ID, type Assignment, type GateDecision, type Instruction, type VillagePlace, type VillageRole, type VillageView, type Villager } from "./villageTypes.js";
 
-export const VERB_NAMES = ["say_to", "assign", "unassign", "set_role", "instruct", "revoke_instruction", "set_gate", "say_aloud", "approach", "go_to", "seize", "note"] as const;
+export const VERB_NAMES = ["say_to", "assign", "unassign", "set_role", "instruct", "revoke_instruction", "set_gate", "say_aloud", "approach", "go_to", "seize", "reflex", "note"] as const;
 export type VerbName = (typeof VERB_NAMES)[number];
 
 export const MAX_VERBS_PER_DECISION = 8;
@@ -14,6 +26,13 @@ export const SEIZE_SIDES = ["exterieur", "village"] as const;
 export type SeizeSide = (typeof SEIZE_SIDES)[number];
 const TRAVELER = "voyageur";
 
+export type ReflexAction =
+  | { verb: "set_gate"; state: GateDecision }
+  | { verb: "say_aloud"; to: string | null; text: string; loud: boolean }
+  | { verb: "approach"; who: string; text: string | null }
+  | { verb: "go_to"; place: string; who: string | null; text: string | null }
+  | { verb: "seize"; who: string; side?: SeizeSide };
+
 export type VillageVerb =
   | { verb: "say_to"; to: string; text: string }
   | { verb: "assign"; npc: string; place: string; from: number; to: number; label: string }
@@ -21,11 +40,8 @@ export type VillageVerb =
   | { verb: "set_role"; npc: string; role: string }
   | { verb: "instruct"; targetNpc: string | null; targetRole: string | null; text: string }
   | { verb: "revoke_instruction"; id: string }
-  | { verb: "set_gate"; state: GateDecision }
-  | { verb: "say_aloud"; to: string | null; text: string; loud: boolean }
-  | { verb: "approach"; who: string; text: string | null }
-  | { verb: "go_to"; place: string; who: string | null; text: string | null }
-  | { verb: "seize"; who: string; side?: SeizeSide }
+  | ReflexAction
+  | { verb: "reflex"; on: ReflexFact; who: string | null; side: string | null; alone: boolean; then: ReflexAction[] }
   | { verb: "note"; text: string };
 
 export interface VerbRefs {
@@ -84,6 +100,10 @@ export const VERB_CATALOG: Record<VerbName, VerbCatalogEntry> = {
   seize: {
     shape: `{"verb":"seize","who":"<personne ou voyageur>","side":"<exterieur, village ou null>"}`,
     describe: `saisir de force quelqu'un que tu vois, a moins de ${SEIZE_REACH_M} m (tu cours jusqu'a lui, impossible si la grande porte fermee vous separe), et l'emmener a une dizaine de pas de la grande porte : du cote ou il se trouve, ou de l'autre cote si side le demande ("exterieur" : le mettre hors du village, "village" : le faire entrer). Pour le faire passer de l'autre cote, il faut que la grande porte s'ouvre : tu l'y retiens en attendant`,
+  },
+  reflex: {
+    shape: `{"verb":"reflex","on":"<fait>","who":"<personne, voyageur, ou quiconque>","side":"<exterieur, village, remparts ou null>","alone":false,"then":[ <une a ${MAX_REFLEX_ACTIONS} actions> ]}`,
+    describe: `te preparer a une eventualite, comme on s'y prepare dans sa tete : si le fait on se produit avec la personne who (du cote side, ou null pour n'importe ou), tu fais aussitot les actions de then, a l'instant meme et sans reflechir ; tu decideras de la suite apres, en voyant ce qui se passe vraiment. then : une a ${MAX_REFLEX_ACTIONS} actions parmi ${REFLEX_ACTION_NAMES.join(", ")}, ecrites comme d'habitude, avec ton premier geste et tes premiers mots seulement (say_aloud : ${MAX_REFLEX_SPEECH_CHARS} caracteres au plus) ; "lui" y designe la personne du fait. alone : true si tu ne reagis que si personne d'autre n'a deja reagi a ce fait ni ne tient deja cette personne, false si tu reagis dans tous les cas. Un reflexe ne sert qu'une fois ; un nouveau reflexe sur le meme fait, la meme personne et le meme cote remplace l'ancien. Faits possibles pour on : ${REFLEX_FACTS.map((f) => `${f} (${REFLEX_FACT_CATALOG[f].replace("{who}", "il")})`).join(" ; ")}`,
   },
   note: {
     shape: `{"verb":"note","text":"..."}`,
@@ -152,7 +172,19 @@ export function resolvePerson(view: VillageView, value: unknown): string | null 
 }
 
 export function personName(view: VillageView, id: string): string {
+  if (id === SUBJECT_REF) return "lui";
   return id === PLAYER_ID ? `le ${TRAVELER}` : nameOf(view, id);
+}
+
+function resolveTarget(view: VillageView, value: unknown, hypothetical: boolean): string | null {
+  const wanted = ref(value);
+  if (hypothetical && (wanted === SUBJECT_REF || same(wanted, "lui"))) return SUBJECT_REF;
+  return resolvePerson(view, value);
+}
+
+export function reflexActionsFor(view: VillageView): VerbName[] {
+  const atWinch = gateOperators(view).some((v) => v.id === view.self.id);
+  return REFLEX_ACTION_NAMES.filter((v) => v !== "set_gate" || atWinch);
 }
 
 function seenDistance(view: VillageView, who: string): number | null | undefined {
@@ -263,7 +295,7 @@ export function gateOperators(view: VillageView): Villager[] {
   return out;
 }
 
-export function validateVerb(raw: unknown, view: VillageView, allowed: readonly VerbName[], refs: VerbRefs = NO_REFS): VerbCheck {
+export function validateVerb(raw: unknown, view: VillageView, allowed: readonly VerbName[], refs: VerbRefs = NO_REFS, hypothetical = false): VerbCheck {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, reason: "chaque action doit etre un objet JSON" };
   const r = raw as Record<string, unknown>;
   if (!isVerbName(r.verb)) return { ok: false, reason: `verbe inconnu : ${String(r.verb)}` };
@@ -341,30 +373,30 @@ export function validateVerb(raw: unknown, view: VillageView, allowed: readonly 
   if (verb === "set_gate") {
     if (r.state !== "open" && r.state !== "closed") return { ok: false, reason: `set_gate : state doit valoir "open" ou "closed"` };
     if (view.world.gate === "none") return { ok: false, reason: "set_gate : il n'y a pas de grande porte ici" };
-    if (gateOperators(view).length === 0 && !gateCrewOnDuty(view)) {
+    if (!hypothetical && gateOperators(view).length === 0 && !gateCrewOnDuty(view)) {
       return { ok: false, reason: "set_gate : personne de vivant ne se tient ni n'est de service a un poste d'ou l'on manoeuvre la grande porte ; elle ne peut pas bouger" };
     }
     return { ok: true, verb: { verb, state: r.state } };
   }
 
   if (verb === "say_aloud") {
-    const text = checkText(verb, "text", r.text, MAX_MESSAGE_CHARS);
+    const text = checkText(verb, "text", r.text, hypothetical ? MAX_REFLEX_SPEECH_CHARS : MAX_MESSAGE_CHARS);
     if (!text.ok) return text;
     const loud = r.loud === true;
     if (!ref(r.to) || same(ref(r.to), "null")) return { ok: true, verb: { verb, to: null, text: text.text, loud } };
-    const to = resolvePerson(view, r.to);
+    const to = resolveTarget(view, r.to, hypothetical);
     if (!to) return { ok: false, reason: `say_aloud : "${ref(r.to)}" n'est ni le voyageur ni un membre du village` };
     if (to === view.self.id) return { ok: false, reason: "say_aloud : tu ne peux pas te parler a toi-meme" };
-    const obstacle = speechObstacle(view, to, loud);
+    const obstacle = hypothetical ? null : speechObstacle(view, to, loud);
     if (obstacle) return { ok: false, reason: `say_aloud : ${obstacle}` };
     return { ok: true, verb: { verb, to, text: text.text, loud } };
   }
 
   if (verb === "approach") {
-    const who = resolvePerson(view, r.who);
+    const who = resolveTarget(view, r.who, hypothetical);
     if (!who) return { ok: false, reason: `approach : "${ref(r.who) || "(vide)"}" n'est ni le voyageur ni un membre du village` };
     if (who === view.self.id) return { ok: false, reason: "approach : tu ne peux pas aller vers toi-meme" };
-    const seen = sensed(view.world, view.self.id, who);
+    const seen = hypothetical ? undefined : sensed(view.world, view.self.id, who);
     if (seen !== undefined && !seen?.view) {
       return { ok: false, reason: `approach : tu ne vois pas ${personName(view, who)} en ce moment ; demande autour de toi, ou va la ou tu penses le trouver (go_to)` };
     }
@@ -377,9 +409,9 @@ export function validateVerb(raw: unknown, view: VillageView, allowed: readonly 
   if (verb === "go_to") {
     const place = resolvePlace(view, r.place);
     if (!place) return { ok: false, reason: `go_to : "${ref(r.place) || "(vide)"}" n'est pas un lieu connu` };
-    if (view.world.npcs.find((n) => n.id === view.self.id)?.place === place.id) return { ok: false, reason: `go_to : tu es deja ici : ${place.name || place.id}` };
+    if (!hypothetical && view.world.npcs.find((n) => n.id === view.self.id)?.place === place.id) return { ok: false, reason: `go_to : tu es deja ici : ${place.name || place.id}` };
     const named = ref(r.who) !== "" && !same(ref(r.who), "null");
-    const who = named ? resolvePerson(view, r.who) : null;
+    const who = named ? resolveTarget(view, r.who, hypothetical) : null;
     if (named && !who) return { ok: false, reason: `go_to : "${ref(r.who)}" n'est ni le voyageur ni un membre du village` };
     if (who === view.self.id) return { ok: false, reason: "go_to : tu ne peux pas te chercher toi-meme" };
     const text = optionalText(verb, r.text);
@@ -388,20 +420,43 @@ export function validateVerb(raw: unknown, view: VillageView, allowed: readonly 
   }
 
   if (verb === "seize") {
-    const who = resolvePerson(view, r.who);
+    const who = resolveTarget(view, r.who, hypothetical);
     if (!who) return { ok: false, reason: `seize : "${ref(r.who) || "(vide)"}" n'est ni le voyageur ni un membre du village` };
     if (who === view.self.id) return { ok: false, reason: "seize : tu ne peux pas te saisir toi-meme" };
-    const distance = seenDistance(view, who);
+    const distance = hypothetical ? null : seenDistance(view, who);
     if (distance === undefined) return { ok: false, reason: `seize : tu ne vois pas ${personName(view, who)} en ce moment` };
     if (distance !== null && distance > SEIZE_REACH_M) {
       return { ok: false, reason: `seize : ${personName(view, who)} est a ${Math.round(distance)} m, trop loin pour que tu le saisisses` };
     }
-    if (gateBetween(view, who)) return { ok: false, reason: `seize : la grande porte, qui n'est pas ouverte, vous separe, toi et ${personName(view, who)}` };
+    if (!hypothetical && gateBetween(view, who)) return { ok: false, reason: `seize : la grande porte, qui n'est pas ouverte, vous separe, toi et ${personName(view, who)}` };
     const side = ref(r.side);
     if (!side || side === "null") return { ok: true, verb: { verb, who } };
     const known = SEIZE_SIDES.find((s) => same(side, s));
     if (!known) return { ok: false, reason: `seize : side vaut "exterieur", "village" ou null, pas "${side}"` };
     return { ok: true, verb: { verb, who, side: known } };
+  }
+
+  if (verb === "reflex") {
+    if (hypothetical) return { ok: false, reason: "reflex : un reflexe ne peut pas en contenir un autre" };
+    if (!isReflexFact(r.on)) return { ok: false, reason: `reflex : on doit valoir l'un de ces faits : ${REFLEX_FACTS.join(", ")}` };
+    const anyone = !ref(r.who) || same(ref(r.who), "quiconque") || same(ref(r.who), "null");
+    const who = anyone ? null : resolvePerson(view, r.who);
+    if (!anyone && !who) return { ok: false, reason: `reflex : "${ref(r.who)}" n'est ni le voyageur, ni un membre du village, ni quiconque` };
+    if (who === view.self.id) return { ok: false, reason: "reflex : who ne peut pas etre toi-meme" };
+    const wantedSide = ref(r.side);
+    const side = !wantedSide || same(wantedSide, "null") ? null : REFLEX_ZONES.find((z) => same(z, wantedSide));
+    if (side === undefined) return { ok: false, reason: `reflex : side vaut ${REFLEX_ZONES.join(", ")} ou null, pas "${wantedSide}"` };
+    if (!Array.isArray(r.then) || r.then.length === 0 || r.then.length > MAX_REFLEX_ACTIONS) {
+      return { ok: false, reason: `reflex : then doit contenir une a ${MAX_REFLEX_ACTIONS} actions` };
+    }
+    const nested = reflexActionsFor(view);
+    const then: ReflexAction[] = [];
+    for (const entry of r.then) {
+      const check = validateVerb(entry, view, nested, refs, true);
+      if (!check.ok) return { ok: false, reason: `reflex (${r.on}) : ${check.reason}` };
+      then.push(check.verb as ReflexAction);
+    }
+    return { ok: true, verb: { verb, on: r.on, who, side, alone: r.alone === true, then } };
   }
 
   const text = checkText(verb, "text", r.text, MAX_NOTE_CHARS);
@@ -420,6 +475,10 @@ export function validateDecision(parsed: unknown, view: VillageView, allowed: re
     const check = validateVerb(entry, view, allowed, refs);
     if (check.ok) verbs.push(check.verb);
     else errors.push(check.reason);
+  }
+  if (verbs.filter((v) => v.verb === "reflex").length > MAX_REFLEXES) {
+    errors.push(`reflex : au plus ${MAX_REFLEXES} reflexes a la fois, garde ceux qui comptent`);
+    return { verbs: verbs.filter((v) => v.verb !== "reflex"), errors };
   }
   if (verbs.filter((v) => v.verb === "set_gate").length > 1) {
     errors.push("set_gate : une seule manoeuvre de la grande porte par decision, tes actions s'executent toutes en meme temps");

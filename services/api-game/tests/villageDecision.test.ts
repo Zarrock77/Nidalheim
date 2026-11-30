@@ -152,8 +152,9 @@ describe("runDecision", () => {
 describe("scene and memory moments", () => {
   test("a witness may speak aloud or seize, a memory only takes notes", () => {
     const view = makeView("olaf");
-    expect(allowedVerbsFor("scene", view)).toEqual(["say_to", "approach", "go_to", "note", "say_aloud", "seize"]);
-    expect(allowedVerbsFor("scene", makeView("ulf"))).toEqual(["say_to", "set_gate", "approach", "go_to", "note", "say_aloud", "seize"]);
+    expect(allowedVerbsFor("scene", view)).toEqual(["say_to", "approach", "go_to", "note", "say_aloud", "seize", "reflex"]);
+    expect(allowedVerbsFor("scene", makeView("ulf"))).toEqual(["say_to", "set_gate", "approach", "go_to", "note", "say_aloud", "seize", "reflex"]);
+    expect(allowedVerbsFor("anticipate", view)).toEqual(["reflex"]);
     expect(allowedVerbsFor("arrived", view)).toEqual(allowedVerbsFor("scene", view));
     expect(allowedVerbsFor("memory", view)).toEqual(["note"]);
     const scene = buildDecisionMessages({ kind: "scene", view, scene: ["CE QUE TU VOIS EN CE MOMENT : Le voyageur se tient contre la grande porte fermee."] });
@@ -164,6 +165,34 @@ describe("scene and memory moments", () => {
     expect(memory.user).toContain("- Le voyageur, a toi : « Je m'appelle Melvyn. »");
     expect(memory.user).toContain("N'ecris que ce que tu as reellement entendu ou vu");
     expect(memory.user).not.toContain("- voyageur : le voyageur");
+  });
+});
+
+describe("getting ready for what may happen", () => {
+  test("the moment asks him to imagine and to prepare, with the facts and the gestures a reflex can hold", () => {
+    const { user, allowed } = buildDecisionMessages({ kind: "anticipate", view: makeView("olaf"), scene: ["EN CE MOMENT : le voyageur est en vue."] });
+    expect(allowed).toEqual(["reflex"]);
+    expect(user).toContain("EN CE MOMENT : le voyageur est en vue.");
+    expect(user).toContain("prepare-toi dans ta tete : imagine ce qui peut arriver");
+    expect(user).toContain("Un reflexe part tout seul a l'instant ou le fait se produit");
+    expect(user).toContain("Tiens compte de ce que les autres ont prevu");
+    expect(user).toContain(`{"verb":"reflex","on":"<fait>","who":"<personne, voyageur, ou quiconque>"`);
+    expect(user).toContain("gate_contact (il se colle a la grande porte alors qu'elle n'est pas ouverte (side : le cote ou il se tient))");
+    expect(user).toContain("ACTIONS QU'UN REFLEXE PEUT CONTENIR DANS then :");
+    expect(user).toContain(`- {"verb":"seize","who":"<personne ou voyageur>"`);
+    expect(user).toContain(`- {"verb":"say_aloud"`);
+    expect(user).not.toContain(`- {"verb":"set_gate"`);
+    expect(user).toContain("- voyageur : le voyageur");
+    expect(user).toContain("Lieux :");
+    const winch = buildDecisionMessages({ kind: "anticipate", view: makeView("ulf") }).user;
+    expect(winch).toContain(`- {"verb":"set_gate"`);
+  });
+
+  test("in a scene the gestures are already listed, so they are not repeated", () => {
+    const { user } = buildDecisionMessages({ kind: "scene", view: makeView("olaf"), scene: ["EN CE MOMENT : rien."] });
+    expect(user).toContain(`{"verb":"reflex"`);
+    expect(user).not.toContain("ACTIONS QU'UN REFLEXE PEUT CONTENIR DANS then :");
+    expect(user.split(`- {"verb":"seize"`)).toHaveLength(2);
   });
 });
 

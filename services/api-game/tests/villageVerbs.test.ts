@@ -1,5 +1,6 @@
 import type { VillageView } from "../src/villageTypes.js";
 import { MAX_VERBS_PER_DECISION, VERB_CATALOG, VERB_NAMES, gateOperators, permittedVerbs, validateDecision, validateVerb, type VerbName, type VerbRefs } from "../src/villageVerbs.js";
+import { SUBJECT_REF } from "../src/villageReflexes.js";
 import { EMPTY_WORLD, makeSnapshot, makeView, makeWorld, worldNpc } from "./villageFixtures.js";
 
 function check(view: VillageView, raw: Record<string, unknown>, refs?: VerbRefs) {
@@ -30,7 +31,7 @@ describe("permittedVerbs", () => {
 
   test("every verb of the contract has a catalog entry", () => {
     expect([...VERB_NAMES].sort()).toEqual(Object.keys(VERB_CATALOG).sort());
-    expect(VERB_NAMES).toHaveLength(12);
+    expect(VERB_NAMES).toHaveLength(13);
     expect(MAX_VERBS_PER_DECISION).toBe(8);
   });
 });
@@ -264,6 +265,88 @@ describe("speaking within earshot, shouting, going to someone", () => {
   test("without any measure of the surroundings, speech keeps its former reach", () => {
     expect(validateVerb({ verb: "say_aloud", to: "gunnar", text: "Chef." }, makeView("olaf"), MOVING).ok).toBe(true);
     expect(validateVerb({ verb: "approach", who: "gunnar" }, makeView("olaf"), MOVING).ok).toBe(true);
+  });
+});
+
+describe("reflex", () => {
+  const PREPARING: VerbName[] = ["reflex"];
+  const check = (raw: Record<string, unknown>, view: VillageView = makeView("olaf")) => validateVerb(raw, view, PREPARING);
+  const reason = (raw: Record<string, unknown>, view: VillageView = makeView("olaf")): string => {
+    const result = check(raw, view);
+    return result.ok ? "" : result.reason;
+  };
+
+  test("a reflex names a fact, who it is about, and what to do at once", () => {
+    expect(
+      check({ verb: "reflex", on: "gate_contact", who: "voyageur", side: "Exterieur", alone: true, then: [{ verb: "say_aloud", to: "lui", text: "Halte !" }, { verb: "seize", who: "lui" }] }),
+    ).toEqual({
+      ok: true,
+      verb: {
+        verb: "reflex",
+        on: "gate_contact",
+        who: "player",
+        side: "exterieur",
+        alone: true,
+        then: [
+          { verb: "say_aloud", to: SUBJECT_REF, text: "Halte !", loud: false },
+          { verb: "seize", who: SUBJECT_REF },
+        ],
+      },
+    });
+    expect(check({ verb: "reflex", on: "near", who: "quiconque", then: [{ verb: "go_to", place: "le treuil de la grande porte" }] })).toEqual({
+      ok: true,
+      verb: { verb: "reflex", on: "near", who: null, side: null, alone: false, then: [{ verb: "go_to", place: "gate_winch", who: null, text: null }] },
+    });
+  });
+
+  test("what cannot be known yet is not checked: he need not see the person now", () => {
+    const blind = makeView("olaf", { world: makeWorld({ npcs: [worldNpc("olaf", "gate_front_right", { around: [] })] }) });
+    expect(validateVerb({ verb: "seize", who: "voyageur" }, blind, ["seize"]).ok).toBe(false);
+    expect(check({ verb: "reflex", on: "sighted", who: "voyageur", side: "village", then: [{ verb: "seize", who: "voyageur", side: "exterieur" }, { verb: "approach", who: "Sten" }] }, blind)).toEqual({
+      ok: true,
+      verb: {
+        verb: "reflex",
+        on: "sighted",
+        who: "player",
+        side: "village",
+        alone: false,
+        then: [
+          { verb: "seize", who: "player", side: "exterieur" },
+          { verb: "approach", who: "sten", text: null },
+        ],
+      },
+    });
+  });
+
+  test("what makes no sense is refused with the reason", () => {
+    const one = [{ verb: "seize", who: "lui" }];
+    expect(reason({ verb: "reflex", on: "il arrive", who: "voyageur", then: one })).toContain("on doit valoir l'un de ces faits : gate_approach");
+    expect(reason({ verb: "reflex", on: "near", who: "Thorgal", then: one })).toContain(`"Thorgal" n'est ni le voyageur, ni un membre du village, ni quiconque`);
+    expect(reason({ verb: "reflex", on: "near", who: "olaf", then: one })).toContain("who ne peut pas etre toi-meme");
+    expect(reason({ verb: "reflex", on: "near", who: "voyageur", side: "foret", then: one })).toContain(`side vaut exterieur, village, remparts ou null, pas "foret"`);
+    expect(reason({ verb: "reflex", on: "near", who: "voyageur", then: [] })).toContain("then doit contenir une a 3 actions");
+    expect(reason({ verb: "reflex", on: "near", who: "voyageur", then: [one[0], one[0], one[0], one[0]] })).toContain("then doit contenir une a 3 actions");
+    expect(reason({ verb: "reflex", on: "near", who: "voyageur", then: [{ verb: "note", text: "A voir." }] })).toContain("reflex (near) : note : Olaf ne peut pas faire cela ici");
+    expect(reason({ verb: "reflex", on: "near", who: "voyageur", then: [{ verb: "reflex", on: "near", who: "voyageur", then: one }] })).toContain("reflex (near) : reflex : Olaf ne peut pas faire cela ici");
+    expect(reason({ verb: "reflex", on: "near", who: "voyageur", then: [{ verb: "say_aloud", to: "lui", text: "x".repeat(161) }] })).toContain("text depasse 160 caracteres");
+    expect(validateVerb({ verb: "say_aloud", to: "lui", text: "Halte !" }, makeView("olaf"), ["say_aloud"])).toMatchObject({ ok: false });
+  });
+
+  test("only the one at the winch may prepare to move the gate", () => {
+    const open = { verb: "reflex", on: "gate_approach", who: "sten", then: [{ verb: "set_gate", state: "open" }] };
+    expect(reason(open)).toContain("reflex (gate_approach) : set_gate : Olaf ne peut pas faire cela ici");
+    expect(check(open, makeView("ulf"))).toEqual({
+      ok: true,
+      verb: { verb: "reflex", on: "gate_approach", who: "sten", side: null, alone: false, then: [{ verb: "set_gate", state: "open" }] },
+    });
+  });
+
+  test("no more than six reflexes are kept in mind at once", () => {
+    const one = { verb: "reflex", on: "near", who: "voyageur", then: [{ verb: "seize", who: "lui" }] };
+    const many = validateDecision({ actions: Array.from({ length: 7 }, () => one) }, makeView("olaf"), PREPARING);
+    expect(many.verbs).toEqual([]);
+    expect(many.errors[0]).toContain("au plus 6 reflexes a la fois");
+    expect(validateDecision({ actions: Array.from({ length: 6 }, () => one) }, makeView("olaf"), PREPARING).errors).toEqual([]);
   });
 });
 

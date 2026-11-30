@@ -8,6 +8,7 @@ import {
   gateOperators,
   ownInstructions,
   permittedVerbs,
+  reflexActionsFor,
   validateDecision,
   type DecisionCheck,
   type VerbName,
@@ -15,7 +16,7 @@ import {
   type VillageVerb,
 } from "./villageVerbs.js";
 
-export type DecisionKind = "turn" | "day" | "night_report" | "night_decision" | "scene" | "arrived" | "memory";
+export type DecisionKind = "turn" | "day" | "night_report" | "night_decision" | "scene" | "arrived" | "anticipate" | "memory";
 
 export interface DecisionRequest {
   kind: DecisionKind;
@@ -82,10 +83,11 @@ export function allowedVerbsFor(kind: DecisionKind, view: VillageView): VerbName
   const permitted = permittedVerbs(view);
   if (kind === "night_report") return permitted.filter((v) => v === "say_to" || v === "approach" || v === "go_to" || v === "note");
   if (kind === "memory") return ["note"];
+  if (kind === "anticipate") return ["reflex"];
   const atWinch = gateOperators(view).some((v) => v.id === view.self.id);
   const present = (verbs: VerbName[]): VerbName[] => (atWinch ? verbs : verbs.filter((v) => v !== "set_gate"));
   if (kind === "turn") return present([...permitted.filter((v) => v !== "note"), "seize"]);
-  if (kind === "scene" || kind === "arrived") return present([...permitted, "say_aloud", "seize"]);
+  if (kind === "scene" || kind === "arrived") return present([...permitted, "say_aloud", "seize", "reflex"]);
   return permitted;
 }
 
@@ -97,14 +99,14 @@ export function buildReferences(view: VillageView, allowed: readonly VerbName[])
   const refs: VerbRefs = { assignments: new Map(), instructions: new Map() };
   const commands = view.subordinates.length > 0;
   const lines = ["REFERENCES (identifiants a recopier tels quels dans le JSON, jamais dans un texte) :", "Personnes :"];
-  if (allowed.includes("say_aloud") || allowed.includes("seize") || allowed.includes("approach")) lines.push("- voyageur : le voyageur");
+  if (allowed.includes("say_aloud") || allowed.includes("seize") || allowed.includes("approach") || allowed.includes("reflex")) lines.push("- voyageur : le voyageur");
   for (const v of view.snapshot.villagers) {
     if (v.id === view.self.id) continue;
     const link = view.superior?.id === v.id ? "ton superieur direct" : view.subordinates.some((s) => s.id === v.id) ? "sous tes ordres directs" : "hors de ton autorite";
     lines.push(`- ${v.id} : ${v.name}, ${roleLabel(view, v.role)} (${link})`);
   }
   if (commands) lines.push(`Metiers : ${view.snapshot.roles.map((r) => `${r.id} (${r.label})`).join(", ")}`);
-  if (commands || allowed.includes("go_to")) {
+  if (commands || allowed.includes("go_to") || allowed.includes("reflex")) {
     lines.push("Lieux :");
     if (view.world.places.length) for (const p of view.world.places) lines.push(`- ${p.id} : ${p.name || p.id}`);
     else lines.push("- (aucun lieu connu pour l'instant)");
@@ -134,6 +136,12 @@ export function buildReferences(view: VillageView, allowed: readonly VerbName[])
 
 function verbLines(allowed: readonly VerbName[]): string[] {
   return allowed.map((v) => `- ${VERB_CATALOG[v].shape} : ${VERB_CATALOG[v].describe}`);
+}
+
+function nestedLines(view: VillageView, allowed: readonly VerbName[]): string[] {
+  if (!allowed.includes("reflex")) return [];
+  const nested = reflexActionsFor(view).filter((v) => !allowed.includes(v));
+  return nested.length ? ["", "ACTIONS QU'UN REFLEXE PEUT CONTENIR DANS then :", ...verbLines(nested)] : [];
 }
 
 function formatLines(view: VillageView): string[] {
@@ -209,6 +217,16 @@ function momentInstruction(req: DecisionRequest): string[] {
       "Si tu parles, c'est a voix haute avec say_aloud, en une ou deux phrases, et seuls ceux qui sont a portee de voix t'entendent.",
     ];
   }
+  if (kind === "anticipate") {
+    return [
+      ...(req.scene ?? []),
+      "",
+      "Rien ne se passe encore, et personne ne te demande rien. Comme le ferait n'importe qui a ta place, prepare-toi dans ta tete : imagine ce qui peut arriver dans les instants qui viennent, et decide d'avance de ta reaction immediate a chaque eventualite qui compte pour toi, selon ton caractere, tes consignes, les usages du village et ce que tu sais.",
+      "Un reflexe part tout seul a l'instant ou le fait se produit, avant que tu aies le temps de reflechir : n'y mets que ton premier geste et tes premiers mots, une phrase courte. Tu decideras de la suite ensuite, en voyant ce qui se passe vraiment.",
+      "Tiens compte de ce que les autres ont prevu : si ta reaction ferait double emploi avec la leur, mets alone a true, prevois autre chose, ou ne prevois rien. Si elle reste utile quoi qu'ils fassent, mets alone a false.",
+      "Ne prevois rien pour ce qui ne te regarde pas ou n'appelle aucune reaction de ta part. Les reflexes que tu donnes maintenant remplacent tous ceux que tu avais.",
+    ];
+  }
   if (kind === "memory") {
     return [
       ...(req.scene ?? []),
@@ -249,6 +267,7 @@ export function buildDecisionMessages(req: DecisionRequest): DecisionMessages {
     "",
     "CE QUE TU PEUX FAIRE :",
     ...verbLines(allowed),
+    ...nestedLines(view, allowed),
     "",
     ...formatLines(view),
   ].join("\n");

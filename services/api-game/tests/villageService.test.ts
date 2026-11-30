@@ -1045,3 +1045,221 @@ describe("clear_history", () => {
     expect(player("u").journal).toEqual([]);
   });
 });
+
+describe("reflexes prepared ahead of what may happen", () => {
+  type Near = [string, number, boolean, boolean];
+  const guard = (id: string, place: string, around: Near[]) => ({
+    id,
+    place,
+    zone: "exterieur",
+    alive: true,
+    around: around.map(([who, distance, view, voice]) => ({ id: who, distance, view, voice })),
+  });
+  const coming = (distance = 20) => ({
+    ...SYNC,
+    npcs: [
+      guard("olaf", "gate_front_right", [["player", distance, true, false], ["sten", 4, true, true]]),
+      guard("sten", "gate_front_left", [["player", distance + 1, true, false], ["olaf", 4, true, true]]),
+    ],
+    player: {
+      zone: "exterieur",
+      hears: distance <= 10 ? [{ id: "olaf", distance }, { id: "sten", distance: distance + 1 }] : [],
+      audible: [{ id: "olaf", distance }, { id: "sten", distance: distance + 1 }],
+    },
+  });
+  const reflex = (text: string, alone = false) => ({
+    verb: "reflex",
+    on: "gate_contact",
+    who: "voyageur",
+    side: "exterieur",
+    alone,
+    then: [{ verb: "say_aloud", to: "lui", text }, { verb: "seize", who: "lui" }],
+  });
+  const preparing = (user: string): boolean => user.includes("prepare-toi dans ta tete");
+  const guards = () =>
+    llm((system, user) => {
+      if (!preparing(user)) return [];
+      if (speaker(system) === "Olaf") return [reflex("Halte !")];
+      return user.includes("- Olaf : si le voyageur se colle a la grande porte") ? [reflex("Recule !", true)] : [];
+    });
+  const contact = (fired: Array<{ npc: string; id: string }>, kind = "gate_contact") => ({
+    type: "village_event",
+    kind,
+    npc: "player",
+    params: { side: "exterieur", state: "closed" },
+    witnesses: [{ id: "olaf", distance: 2 }, { id: "sten", distance: 3 }],
+    reflexes: fired,
+  });
+  const voices = (audio: Array<Record<string, unknown>>, spoken: string[]) => {
+    const make = () => {
+      const tts = {
+        onAudio: (_: string) => {},
+        onFinal: () => {},
+        onError: (_: Error) => {},
+        sendText: (text: string) => {
+          spoken.push(text);
+          tts.onAudio("AAAA");
+        },
+        flush: () => setImmediate(() => tts.onFinal()),
+        close: () => {},
+      };
+      return tts;
+    };
+    return {
+      send: (event: Record<string, unknown>) => audio.push(event),
+      ttsFor: () => ({ tts: make(), persistent: true }),
+      spareTtsFor: () => ({ tts: make(), persistent: false }),
+    };
+  };
+  const armed = (sent: Array<Record<string, any>>, npc: string) => sent.filter((m) => m.type === "village_reflexes" && m.npc === npc).pop()?.reflexes ?? [];
+
+  beforeEach(() => {
+    process.env.VILLAGE_ANTICIPATION_MIN_MS = "0";
+  });
+
+  test("seeing the traveller come, the guards prepare in turn, each knowing what the others prepared", async () => {
+    const model = guards();
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "olaf", coming());
+    await settle("u");
+    expect(model.calls.map((c) => speaker(c.system))).toEqual(["Olaf", "Sten"]);
+    expect(model.calls[0].user).toContain("EN CE MOMENT : le voyageur est en vue. Il ne se passe rien d'autre pour l'instant.");
+    expect(model.calls[0].user).not.toContain("CE QUE LES AUTRES ONT PREVU");
+    expect(model.calls[1].user).toContain(
+      "- Olaf : si le voyageur se colle a la grande porte alors qu'elle n'est pas ouverte (cote exterieur) : dire « Halte ! » (pour le voyageur) ; saisir le voyageur et l'ecarter de la grande porte",
+    );
+    expect(armed(sent, "olaf")).toEqual([
+      { id: expect.any(String), on: "gate_contact", who: "player", side: "exterieur", alone: false, acts: [{ act: "speak", who: "@subject", ms: 0, loud: false }, { act: "seize", who: "@subject" }] },
+    ]);
+    expect(armed(sent, "sten")).toMatchObject([{ on: "gate_contact", alone: true }]);
+    expect(sent.filter((m) => m.type === "village_act" || m.type === "npc_say")).toEqual([]);
+
+    service.handleWorldSync("u", "olaf", coming(12));
+    await settle("u");
+    expect(model.calls).toHaveLength(2);
+  });
+
+  test("nothing is prepared when nobody sees the traveller, when the game is old, or when it is switched off", async () => {
+    const model = guards();
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", { ...SYNC, npcs: [guard("olaf", "gate_front_right", [["sten", 4, true, true]])] });
+    service.handleWorldSync("u", "olaf", SYNC);
+    await settle("u");
+    process.env.VILLAGE_REFLEXES = "0";
+    service.handleWorldSync("u", "olaf", coming());
+    await settle("u");
+    expect(model.calls).toEqual([]);
+  });
+
+  test("what he prepares anew replaces what he had, and he is told what he had", async () => {
+    let round = 0;
+    const model = llm((system, user) => {
+      if (!preparing(user) || speaker(system) !== "Olaf") return [];
+      round++;
+      return round === 1 ? [reflex("Halte !")] : [];
+    });
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "olaf", coming());
+    await settle("u");
+    expect(armed(sent, "olaf")).toHaveLength(1);
+    service.handleWorldSync("u", "olaf", { ...coming(), gate: "open" });
+    await settle("u");
+    const again = model.calls.filter((c) => speaker(c.system) === "Olaf")[1];
+    expect(again.user).toContain("TES REFLEXES ACTUELS :");
+    expect(again.user).toContain("- si le voyageur se colle a la grande porte");
+    expect(armed(sent, "olaf")).toEqual([]);
+  });
+
+  test("a reflex that fires is voiced from what was prepared, and the one who reacted decides last", async () => {
+    const model = guards();
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    const audio: Array<Record<string, unknown>> = [];
+    const spoken: string[] = [];
+    conversation.attachVoiceOutlet("u", voices(audio, spoken));
+    service.handleWorldSync("u", "olaf", coming());
+    await settle("u");
+    expect(spoken.sort()).toEqual(["Halte !", "Recule !"]);
+    expect(audio).toEqual([]);
+    const before = model.calls.length;
+    const fired = armed(sent, "olaf")[0].id as string;
+    sent.length = 0;
+
+    service.handleWorldSync("u", "olaf", coming(2));
+    service.handleVillageEvent("u", contact([{ npc: "olaf", id: fired }]));
+    await settle("u");
+    expect(spoken).toHaveLength(2);
+    expect(audio.map((e) => e.type)).toEqual(["audio_start", "audio", "audio_end"]);
+    expect(audio[0]).toMatchObject({ speaker: "olaf" });
+    expect(new Set(audio.map((e) => e.request_id)).size).toBe(1);
+    expect(sent.filter((m) => m.type === "npc_say")).toEqual([{ type: "npc_say", npc: "olaf", text: "Halte !" }]);
+    expect(sent.filter((m) => m.type === "village_act" && m.npc === "olaf")).toEqual([]);
+
+    const scene = model.calls.slice(before).filter((c) => !preparing(c.user));
+    expect(scene.map((c) => speaker(c.system))).toEqual(["Sten", "Olaf"]);
+    expect(scene[0].user).toContain("- Olaf (geste) : saisit le voyageur et l'eloigne de la grande porte.");
+    expect(scene[0].user).toContain("- Olaf, au voyageur : « Halte ! »");
+    expect(scene[0].user).not.toContain("Tu viens d'y reagir par reflexe");
+    expect(scene[1].user).toContain("Tu viens d'y reagir par reflexe, comme tu l'avais prevu : regarde ce qui se passe vraiment et decide de la suite, ou ne fais rien de plus.");
+
+    service.handleVillageEvent("u", contact([{ npc: "olaf", id: fired }]));
+    await settle("u");
+    expect(sent.filter((m) => m.type === "npc_say")).toHaveLength(1);
+  });
+
+  test("once his reflex is spent, he prepares again", async () => {
+    const model = guards();
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "olaf", coming());
+    await settle("u");
+    const fired = armed(sent, "olaf")[0].id as string;
+    service.handleVillageEvent("u", contact([{ npc: "olaf", id: fired }]));
+    await settle("u");
+    const before = model.calls.filter((c) => preparing(c.user)).length;
+    service.handleWorldSync("u", "olaf", coming());
+    await settle("u");
+    const after = model.calls.filter((c) => preparing(c.user));
+    expect(after.length).toBe(before + 1);
+    expect(speaker(after[after.length - 1].system)).toBe("Olaf");
+  });
+
+  test("a fact that calls for no decision of its own only plays the reflexes", async () => {
+    const model = llm((system, user) => (preparing(user) && speaker(system) === "Olaf" ? [{ ...reflex("Pas un pas de plus."), on: "near", side: null }] : []));
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "olaf", coming());
+    await settle("u");
+    const calls = model.calls.length;
+    const fired = armed(sent, "olaf")[0].id as string;
+    service.handleWorldSync("u", "olaf", { ...coming(2), player: { zone: "exterieur", hears: [{ id: "olaf", distance: 2 }], audible: [{ id: "olaf", distance: 2 }] } });
+    service.handleVillageEvent("u", { ...contact([{ npc: "olaf", id: fired }], "near"), witnesses: [{ id: "olaf", distance: 2 }] });
+    await settle("u");
+    expect(sent).toContainEqual({ type: "npc_say", npc: "olaf", text: "Pas un pas de plus." });
+    expect(model.calls.slice(calls).filter((c) => !preparing(c.user))).toEqual([]);
+  });
+
+  test("leaving the game forgets what was prepared", async () => {
+    const model = guards();
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "olaf", coming());
+    await settle("u");
+    const fired = armed(sent, "olaf")[0].id as string;
+    service.onTextClosed("u", ws);
+    const back = socket();
+    await service.onTextConnected("u", back.ws);
+    service.handleVillageEvent("u", contact([{ npc: "olaf", id: fired }]));
+    await settle("u");
+    expect(back.sent.filter((m) => m.type === "npc_say")).toEqual([]);
+  });
+});

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { SpeechTurn, type StreamingTTS } from "nidalheim-voice-turn-pipeline";
 import { resolveChatModels } from "./chatModels.js";
 import { ConversationStore } from "./conversationStore.js";
@@ -61,6 +62,11 @@ export interface VoiceTts {
 export interface VoiceOutlet {
   send: (event: Record<string, unknown>) => void;
   ttsFor: (npc: Npc) => VoiceTts;
+  spareTtsFor?: (npc: Npc) => VoiceTts;
+}
+
+export interface PreparedSpeech {
+  events: Array<Record<string, unknown>>;
 }
 
 export interface FloorDecision {
@@ -353,6 +359,36 @@ export async function speak(
   } catch (err) {
     turn?.cancel();
     throw err;
+  } finally {
+    release();
+  }
+}
+
+export async function prepareSpeech(userId: string, npc: Npc, text: string): Promise<PreparedSpeech | null> {
+  const outlet = stageOf(userId).outlet;
+  if (!outlet?.spareTtsFor) return null;
+  const events: Array<Record<string, unknown>> = [];
+  try {
+    const turn = new SpeechTurn(outlet.spareTtsFor(npc).tts, (event) => events.push(event), true);
+    turn.write(text);
+    await turn.finishText();
+  } catch (err) {
+    fail(`voix preparee de ${npc.id}`, err);
+    return null;
+  }
+  const last = events[events.length - 1];
+  return last?.type === "audio_end" && last.status === "ok" ? { events } : null;
+}
+
+export async function speakPrepared(userId: string, npc: Npc, speech: PreparedSpeech, text: string, subtitled = true): Promise<boolean> {
+  const release = await acquireStage(userId);
+  try {
+    const outlet = stageOf(userId).outlet;
+    if (!outlet) return false;
+    const id = randomUUID();
+    for (const event of speech.events) outlet.send({ ...event, request_id: id, ...(event.type === "audio_start" ? { speaker: npc.id } : {}) });
+    if (subtitled) pushToUser(userId, { type: "npc_say", npc: npc.id, text });
+    return true;
   } finally {
     release();
   }
