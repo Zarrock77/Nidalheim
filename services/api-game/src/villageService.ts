@@ -85,7 +85,16 @@ interface GatheredScene {
 }
 
 const ERRAND_TTL_MS = 20 * 60_000;
+const MAX_FAILED_ERRANDS = 2;
+const FAILED_ERRAND_MEMORY_MS = 10 * 60_000;
+const ERRAND_FAILURES: Record<string, string> = {
+  gate_closed: "la grande porte est fermee entre toi et ce but",
+  no_path: "aucun chemin praticable n'y mene d'ici",
+  gone: "tu ne le trouves plus",
+  timeout: "tu as marche longtemps sans y parvenir",
+};
 const errands = new Map<string, Map<string, Errand>>();
+const failedErrands = new Map<string, { count: number; at: number }>();
 const delivering = new Set<string>();
 
 function errandOf(userId: string, npcId: string, now: number = Date.now()): Errand | null {
@@ -104,6 +113,16 @@ function setErrand(userId: string, npcId: string, errand: Errand): void {
     errands.set(userId, mine);
   }
   mine.set(npcId, errand);
+}
+
+function planErrand(userId: string, npcId: string, next: Errand): void {
+  const current = errandOf(userId, npcId);
+  const same = current !== null && current.to !== null && current.to === next.to;
+  if (same && next.mode === "wait" && current.mode !== "wait") {
+    setErrand(userId, npcId, { ...current, text: next.text ?? current.text });
+    return;
+  }
+  setErrand(userId, npcId, same && !next.text ? { ...next, text: current.text } : next);
 }
 
 function clearErrand(userId: string, npcId: string, only: Errand | null = null): void {
@@ -169,6 +188,7 @@ export function resetVillageService(): void {
   budgets.clear();
   errands.clear();
   delivering.clear();
+  failedErrands.clear();
   decisionDeps = {};
 }
 
@@ -576,13 +596,13 @@ async function executeVerbs(
           await sayAloud(userId, view, v.to, v.text, scene, false, true);
           told.push(v.to);
         } else {
-          setErrand(userId, self, { villageId, to: v.to, text: v.text, place: null, mode: "wait", at: Date.now() });
+          planErrand(userId, self, { villageId, to: v.to, text: v.text, place: null, mode: "wait", at: Date.now() });
         }
       } else if (v.verb === "approach") {
-        setErrand(userId, self, { villageId, to: v.who, text: v.text, place: null, mode: "approach", at: Date.now() });
+        planErrand(userId, self, { villageId, to: v.who, text: v.text, place: null, mode: "approach", at: Date.now() });
         pushToUser(userId, { type: "village_act", act: "approach", npc: self, who: v.who });
       } else if (v.verb === "go_to") {
-        setErrand(userId, self, { villageId, to: v.who, text: v.text, place: v.place, mode: "search", at: Date.now() });
+        planErrand(userId, self, { villageId, to: v.who, text: v.text, place: v.place, mode: "search", at: Date.now() });
         pushToUser(userId, { type: "village_act", act: "go", npc: self, place: v.place });
       } else if (v.verb === "assign") {
         await replaceAssignment(userId, villageId, { npc: v.npc, place: v.place, from: v.from, to: v.to, label: v.label, issuedBy: self });
@@ -973,29 +993,49 @@ async function processEvent(userId: string, villageId: string, event: VillageEve
   await insertFact(userId, villageId, event.npc, event.kind === "villager_attacked" ? "attacked" : "killed", event.params, day);
 }
 
+function countFailure(userId: string, npcId: string, failed: boolean): number {
+  const key = `${userId}|${npcId}`;
+  if (!failed) {
+    failedErrands.delete(key);
+    return 0;
+  }
+  const now = Date.now();
+  const previous = failedErrands.get(key);
+  const count = previous && now - previous.at < FAILED_ERRAND_MEMORY_MS ? previous.count + 1 : 1;
+  failedErrands.set(key, { count, at: now });
+  return count;
+}
+
 async function onReached(userId: string, villageId: string, npcId: string, params: Record<string, unknown>): Promise<void> {
   const errand = errandOf(userId, npcId);
   if (!errand) return;
+  const approach = errand.mode === "approach";
+  if (approach ? params.who !== errand.to : errand.mode !== "search" || params.place !== errand.place) return;
   const failed = params.failed === true;
+  if (countFailure(userId, npcId, failed) >= MAX_FAILED_ERRANDS) {
+    console.log(`[village ${userId}] ${npcId} renonce apres ${MAX_FAILED_ERRANDS} courses manquees`);
+    clearErrand(userId, npcId, errand);
+    return;
+  }
   const view = await viewOf(userId, villageId, npcId);
   if (!view) return;
-  const target = errand.to ? personName(view, errand.to) : null;
-  if (errand.mode === "approach") {
-    if (params.who !== errand.to) return;
+  const why = typeof params.reason === "string" ? ERRAND_FAILURES[params.reason] : undefined;
+  const because = why ? ` : ${why}` : "";
+  if (approach) {
+    const target = errand.to ? personName(view, errand.to) : "lui";
     if (!failed && errand.to && errand.text && sensed(worldView(userId, null), npcId, errand.to)?.voice) {
       await floorOf(userId);
       await sayAloud(userId, view, errand.to, errand.text, null, false, true);
       clearErrand(userId, npcId, errand);
       return;
     }
-    const lines = [failed ? `EN CE MOMENT : tu n'as pas pu aller jusqu'a ${target}.` : `EN CE MOMENT : tu viens de rejoindre ${target}.`];
-    await decideArrived(userId, villageId, npcId, errand, lines);
+    const line = failed ? `EN CE MOMENT : tu n'as pas pu aller jusqu'a ${target}${because}.` : `EN CE MOMENT : tu viens de rejoindre ${target}.`;
+    await decideArrived(userId, villageId, npcId, errand, [line]);
     return;
   }
-  if (errand.mode !== "search" || params.place !== errand.place) return;
   const place = worldView(userId, null).places.find((p) => p.id === errand.place)?.name || "ce lieu";
-  const lines = [failed ? `EN CE MOMENT : tu n'as pas pu aller jusqu'ici : ${place}.` : `EN CE MOMENT : tu viens d'arriver ici : ${place}.`];
-  await decideArrived(userId, villageId, npcId, errand, lines);
+  const line = failed ? `EN CE MOMENT : tu n'as pas pu aller a ${place}${because}.` : `EN CE MOMENT : tu viens d'arriver ici : ${place}.`;
+  await decideArrived(userId, villageId, npcId, errand, [line]);
 }
 
 async function decideArrived(userId: string, villageId: string, npcId: string, errand: Errand, lines: string[]): Promise<void> {
@@ -1025,6 +1065,7 @@ export function afterVillageTurn(userId: string, member: VillageMembership | nul
 export function resetVillage(userId: string, villageId: string = DEFAULT_VILLAGE_ID): void {
   dropScenes(userId);
   errands.delete(userId);
+  for (const key of [...failedErrands.keys()]) if (key.startsWith(`${userId}|`)) failedErrands.delete(key);
   noteEpochs.set(userId, (noteEpochs.get(userId) ?? 0) + 1);
   enqueue(
     userId,

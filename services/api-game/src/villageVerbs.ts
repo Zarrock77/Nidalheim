@@ -41,7 +41,7 @@ export interface VerbCatalogEntry {
 export const VERB_CATALOG: Record<VerbName, VerbCatalogEntry> = {
   say_to: {
     shape: `{"verb":"say_to","to":"<personne>","text":"..."}`,
-    describe: "dire quelque chose a quelqu'un du village (ordre, compte rendu, remarque) : s'il est a portee de voix, tu le lui dis tout de suite ; sinon tu le lui diras quand vous vous croiserez, sans te deplacer pour autant",
+    describe: "dire quelque chose a quelqu'un du village (ordre, compte rendu, remarque) : s'il est a portee de voix, tu le lui dis tout de suite ; sinon tu le lui diras quand vous vous croiserez, sans te deplacer pour autant. text : ce que tu dis a voix haute, quelques phrases (600 caracteres au plus)",
   },
   assign: {
     shape: `{"verb":"assign","npc":"<personne>","place":"<lieu>","from":6,"to":12,"label":"..."}`,
@@ -73,11 +73,11 @@ export const VERB_CATALOG: Record<VerbName, VerbCatalogEntry> = {
   },
   approach: {
     shape: `{"verb":"approach","who":"<personne ou voyageur>","text":"..."}`,
-    describe: "aller jusqu'a quelqu'un que tu vois, pour lui parler de pres ; text (facultatif) : ce que tu lui diras en arrivant",
+    describe: "aller jusqu'a quelqu'un que tu vois, pour lui parler de pres ; text (facultatif) : ce que tu lui diras en arrivant, quelques phrases (600 caracteres au plus)",
   },
   go_to: {
     shape: `{"verb":"go_to","place":"<lieu>","who":"<personne ou null>","text":"..."}`,
-    describe: "aller a un lieu, par exemple la ou tu penses trouver quelqu'un ; who et text (facultatifs) : qui tu y cherches et ce que tu as a lui dire. Une fois sur place, tu decideras de la suite",
+    describe: "aller a un lieu, par exemple la ou tu penses trouver quelqu'un ; who et text (facultatifs) : qui tu y cherches et ce que tu as a lui dire, quelques phrases (600 caracteres au plus). Une fois sur place, tu decideras de la suite",
   },
   seize: {
     shape: `{"verb":"seize","who":"<personne ou voyageur>"}`,
@@ -180,7 +180,8 @@ function notUnderOrders(view: VillageView, villager: Villager): string {
 function checkText(verb: VerbName, field: string, value: unknown, max: number): { ok: true; text: string } | { ok: false; reason: string } {
   const text = typeof value === "string" ? value.trim() : "";
   if (!text) return { ok: false, reason: `${verb} : ${field} est vide` };
-  if (text.length > max) return { ok: false, reason: `${verb} : ${field} depasse ${max} caracteres` };
+  if (text.length > max)
+    return { ok: false, reason: `${verb} : ${field} depasse ${max} caracteres (il en fait ${text.length}) ; dis l'essentiel en deux ou trois phrases courtes` };
   if (text.includes("_")) return { ok: false, reason: `${verb} : ${field} contient un identifiant technique ; ecris les noms des personnes et des lieux en clair` };
   return { ok: true, text };
 }

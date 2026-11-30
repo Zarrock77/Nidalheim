@@ -866,6 +866,46 @@ describe("speech reaches only those within earshot", () => {
     expect(player("u").messages).toMatchObject([{ from: "gunnar", to: "ragnvald", text: "La porte a tenu." }]);
   });
 
+  test("a missed errand is explained, and two in a row are given up without another decision", async () => {
+    const model = llm((system, user) => {
+      if (speaker(system) !== "Gunnar") return [];
+      if (user.includes("rendre compte")) return [{ verb: "go_to", place: "hall", who: "ragnvald", text: "La porte a tenu." }];
+      return user.includes("tu n'as pas pu aller a la grande salle") ? [{ verb: "go_to", place: "hall", who: "ragnvald", text: "La porte a tenu." }] : [];
+    });
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "gunnar", world(npc("gunnar", "yard", []), npc("ragnvald", "hall", [])));
+    service.handleVillageEvent("u", { type: "village_event", kind: "night_started" });
+    await settle("u");
+    service.handleVillageEvent("u", reached("gunnar", { place: "hall", failed: true, reason: "gate_closed" }));
+    await settle("u");
+    const missed = model.calls.filter((c) => c.user.includes("tu n'as pas pu aller a la grande salle"));
+    expect(missed).toHaveLength(1);
+    expect(missed[0].user).toContain("tu n'as pas pu aller a la grande salle : la grande porte est fermee entre toi et ce but.");
+
+    service.handleVillageEvent("u", reached("gunnar", { place: "hall", failed: true, reason: "no_path" }));
+    await settle("u");
+    expect(model.calls.filter((c) => c.user.includes("tu n'as pas pu aller a la grande salle"))).toHaveLength(1);
+  });
+
+  test("telling someone while already on the way to him keeps the way and carries the words", async () => {
+    const model = llm((system, user) =>
+      speaker(system) === "Gunnar" && user.includes("rendre compte")
+        ? [
+            { verb: "go_to", place: "hall", who: "ragnvald" },
+            { verb: "say_to", to: "ragnvald", text: "La porte a tenu." },
+          ]
+        : [],
+    );
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "gunnar", world(npc("gunnar", "yard", []), npc("ragnvald", "hall", [])));
+    service.handleVillageEvent("u", { type: "village_event", kind: "night_started" });
+    await settle("u");
+    const view = await service.loadVillageView("u", await service.resolveMembership("u", "gunnar"));
+    expect(view?.errand).toMatchObject({ to: "ragnvald", place: "hall", mode: "search", text: "La porte a tenu." });
+  });
+
   test("going to look for someone ends with a decision on arrival", async () => {
     const model = llm((system, user) => {
       if (speaker(system) !== "Gunnar") return [];
