@@ -176,6 +176,14 @@ describe("say_aloud and seize", () => {
     expect(reason(view, { verb: "say_aloud", to: "ulf", text: " " })).toContain("text est vide");
   });
 
+  test("seize may take someone to the other side of the gate", () => {
+    const view = seeing([{ who: "player", distance: 4 }]);
+    expect(validateVerb({ verb: "seize", who: "voyageur", side: "exterieur" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "seize", who: "player", side: "exterieur" } });
+    expect(validateVerb({ verb: "seize", who: "voyageur", side: "Village" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "seize", who: "player", side: "village" } });
+    expect(validateVerb({ verb: "seize", who: "voyageur", side: null }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "seize", who: "player" } });
+    expect(reason(view, { verb: "seize", who: "voyageur", side: "foret" })).toContain(`side vaut "exterieur", "village" ou null`);
+  });
+
   test("seize reaches only someone the villager sees, close enough", () => {
     expect(validateVerb({ verb: "seize", who: "le voyageur" }, seeing([{ who: "player", distance: 4 }]), PHYSICAL)).toEqual({ ok: true, verb: { verb: "seize", who: "player" } });
     expect(validateVerb({ verb: "seize", who: "Sten" }, seeing([{ who: "sten", distance: null }]), PHYSICAL)).toEqual({ ok: true, verb: { verb: "seize", who: "sten" } });

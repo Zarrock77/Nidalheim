@@ -1,4 +1,5 @@
 import type WebSocket from "ws";
+import { peekMissionState } from "./missionState.js";
 import { getNpc } from "./npcStore.js";
 import { addLine, currentRouting, sceneFor, sceneSection, speak, VOYAGEUR, type SceneLine } from "./villageConversation.js";
 import { runDecision, type DecisionDeps, type DecisionKind } from "./villageDecision.js";
@@ -37,6 +38,7 @@ import {
   statePayload,
   viewFrom,
   type Errand,
+  type Traveller,
   type GateDecision,
   type VillageDirectory,
   type VillageEvent,
@@ -49,7 +51,7 @@ import {
   type Witness,
   type WorldView,
 } from "./villageTypes.js";
-import { personName, type VillageVerb } from "./villageVerbs.js";
+import { personName, type SeizeSide, type VillageVerb } from "./villageVerbs.js";
 import { applyWorldSync, clearAttendance, closeAttendance, trackAttendance, worldView, type AttendanceMeasure } from "./villageWorld.js";
 
 const HISTORY_DAYS = 2;
@@ -350,7 +352,16 @@ export async function loadSnapshot(userId: string, villageId: string): Promise<V
 async function viewOf(userId: string, villageId: string, npcId: string): Promise<VillageView | null> {
   const [snapshot, journal] = await Promise.all([loadSnapshot(userId, villageId), listJournal(userId, villageId, npcId, JOURNAL_NOTES)]);
   const view = snapshot ? viewFrom(snapshot, npcId, worldView(userId, npcId), journal) : null;
-  return view ? { ...view, errand: errandOf(userId, npcId) } : null;
+  return view ? { ...view, errand: errandOf(userId, npcId), traveller: travellerOf(userId, view.snapshot) } : null;
+}
+
+function travellerOf(userId: string, snapshot: VillageSnapshot): Traveller | null {
+  const states = snapshot.roles
+    .filter((r) => r.givesMissions)
+    .map((r) => peekMissionState(userId, `village:${snapshot.village.id}:role:${r.id}`))
+    .filter((s) => s !== null);
+  if (!states.length) return null;
+  return { recognized: states.some((s) => s.all().some((m) => m.completed)) };
 }
 
 export async function loadVillageView(userId: string, member: VillageMembership | null): Promise<VillageView | null> {
@@ -558,13 +569,13 @@ async function sayAloud(
   }
 }
 
-function seize(userId: string, view: VillageView, who: string, scene: SceneContext | null): void {
+function seize(userId: string, view: VillageView, who: string, side: SeizeSide | undefined, scene: SceneContext | null): void {
   const self = view.self.id;
-  pushToUser(userId, { type: "village_act", act: "seize", npc: self, who });
+  pushToUser(userId, { type: "village_act", act: "seize", npc: self, who, ...(side ? { side } : {}) });
   addLine(userId, {
     speaker: self,
     to: sceneRef(who),
-    text: `saisit ${personName(view, who)} et l'eloigne de la grande porte`,
+    text: `saisit ${personName(view, who)} et ${side === "exterieur" ? "l'emmene hors du village" : side === "village" ? "l'emmene dans le village" : "l'eloigne de la grande porte"}`,
     hearers: presentVillagers(userId, self, scene),
     storedFor: null,
     act: true,
@@ -623,7 +634,7 @@ async function executeVerbs(
       } else if (v.verb === "say_aloud") {
         await sayAloud(userId, view, v.to, v.text, scene, v.loud);
       } else if (v.verb === "seize") {
-        seize(userId, view, v.who, scene);
+        seize(userId, view, v.who, v.side, scene);
       } else {
         await insertJournal(userId, villageId, self, day, v.text);
       }

@@ -159,7 +159,7 @@ describe("scene and memory moments", () => {
     const scene = buildDecisionMessages({ kind: "scene", view, scene: ["CE QUE TU VOIS EN CE MOMENT : Le voyageur se tient contre la grande porte fermee."] });
     expect(scene.user).toContain("CE QUE TU VOIS EN CE MOMENT : Le voyageur se tient contre la grande porte fermee.");
     expect(scene.user).toContain("- voyageur : le voyageur");
-    expect(scene.user).toContain(`{"verb":"seize","who":"<personne ou voyageur>"}`);
+    expect(scene.user).toContain(`{"verb":"seize","who":"<personne ou voyageur>","side":"<exterieur, village ou null>"}`);
     const memory = buildDecisionMessages({ kind: "memory", view, scene: ["- Le voyageur, a toi : « Je m'appelle Melvyn. »"] });
     expect(memory.user).toContain("- Le voyageur, a toi : « Je m'appelle Melvyn. »");
     expect(memory.user).toContain("N'ecris que ce que tu as reellement entendu ou vu");
@@ -192,6 +192,24 @@ describe("what a villager perceives around him", () => {
     expect(system).toContain("- Tu as croise recemment, mais ne vois plus : Olaf (il y a 4 min, ici : le poste de droite devant la grande porte).");
     expect(system).toContain("- Tu as encore a dire a Ragnvald : « La porte a tenu. » ; tu le lui diras quand vous serez a portee de voix.");
     expect(system).not.toContain("En ce moment :");
+  });
+
+  test("where the traveller stands, and whether the village knows him", () => {
+    const world = makeWorld({
+      npcs: [worldNpc("olaf", "gate_front_right", { zone: "exterieur", around: [{ id: "player", distance: 12, view: true, voice: false }] })],
+      player: { place: null, zone: "village", hears: null, audible: null },
+    });
+    const stranger = { ...makeView("olaf", { world }), traveller: { recognized: false } };
+    const { system } = buildDecisionMessages({ kind: "day", view: stranger });
+    expect(system).toContain("- Tu vois plus loin, hors de portee de voix : le voyageur (a 12 m), dans le village.");
+    expect(system).toContain("- Le voyageur se trouve dans le village.");
+    expect(system).toContain("- Le voyageur n'a pas accompli l'epreuve du village : pour le village, c'est un inconnu.");
+    const known = buildDecisionMessages({ kind: "day", view: { ...stranger, traveller: { recognized: true } } });
+    expect(known.system).toContain("- Le voyageur a accompli l'epreuve du village : il est reconnu comme l'un des notres.");
+    const unseen = { ...makeView("olaf", { world: makeWorld({ npcs: [worldNpc("olaf", "gate_front_right", { around: [] })] }) }), traveller: null };
+    const blind = buildDecisionMessages({ kind: "day", view: unseen }).system;
+    expect(blind).not.toContain("Le voyageur se trouve");
+    expect(blind).not.toContain("epreuve du village :");
   });
 
   test("without any measure, nobody is said to be within earshot", () => {

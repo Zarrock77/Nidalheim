@@ -159,6 +159,10 @@ export function acquireMissionState(userId: string, npcId: string): MissionState
   return entry.state;
 }
 
+export function peekMissionState(userId: string, npcId: string): MissionState | null {
+  return registry.get(keyOf(userId, npcId))?.state ?? null;
+}
+
 export function releaseMissionState(userId: string, npcId: string): void {
   const key = keyOf(userId, npcId);
   const entry = registry.get(key);

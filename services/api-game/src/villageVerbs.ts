@@ -10,6 +10,8 @@ const MAX_INSTRUCTION_CHARS = 400;
 const MAX_NOTE_CHARS = 600;
 const MAX_LABEL_CHARS = 120;
 export const SEIZE_REACH_M = 30;
+export const SEIZE_SIDES = ["exterieur", "village"] as const;
+export type SeizeSide = (typeof SEIZE_SIDES)[number];
 const TRAVELER = "voyageur";
 
 export type VillageVerb =
@@ -23,7 +25,7 @@ export type VillageVerb =
   | { verb: "say_aloud"; to: string | null; text: string; loud: boolean }
   | { verb: "approach"; who: string; text: string | null }
   | { verb: "go_to"; place: string; who: string | null; text: string | null }
-  | { verb: "seize"; who: string }
+  | { verb: "seize"; who: string; side?: SeizeSide }
   | { verb: "note"; text: string };
 
 export interface VerbRefs {
@@ -80,8 +82,8 @@ export const VERB_CATALOG: Record<VerbName, VerbCatalogEntry> = {
     describe: "aller a un lieu, par exemple la ou tu penses trouver quelqu'un ; who et text (facultatifs) : qui tu y cherches et ce que tu as a lui dire, quelques phrases (600 caracteres au plus). Une fois sur place, tu decideras de la suite",
   },
   seize: {
-    shape: `{"verb":"seize","who":"<personne ou voyageur>"}`,
-    describe: `saisir de force quelqu'un que tu vois, a moins de ${SEIZE_REACH_M} m (tu vas jusqu'a lui), et l'eloigner d'une dizaine de pas de la grande porte, du cote ou il se trouve`,
+    shape: `{"verb":"seize","who":"<personne ou voyageur>","side":"<exterieur, village ou null>"}`,
+    describe: `saisir de force quelqu'un que tu vois, a moins de ${SEIZE_REACH_M} m (tu vas jusqu'a lui), et l'emmener a une dizaine de pas de la grande porte : du cote ou il se trouve, ou de l'autre cote si side le demande ("exterieur" : le mettre hors du village, "village" : le faire entrer). Pour le faire passer de l'autre cote, il faut que la grande porte s'ouvre : tu l'y retiens en attendant`,
   },
   note: {
     shape: `{"verb":"note","text":"..."}`,
@@ -384,7 +386,11 @@ export function validateVerb(raw: unknown, view: VillageView, allowed: readonly 
     if (distance !== null && distance > SEIZE_REACH_M) {
       return { ok: false, reason: `seize : ${personName(view, who)} est a ${Math.round(distance)} m, trop loin pour que tu le saisisses` };
     }
-    return { ok: true, verb: { verb, who } };
+    const side = ref(r.side);
+    if (!side || side === "null") return { ok: true, verb: { verb, who } };
+    const known = SEIZE_SIDES.find((s) => same(side, s));
+    if (!known) return { ok: false, reason: `seize : side vaut "exterieur", "village" ou null, pas "${side}"` };
+    return { ok: true, verb: { verb, who, side: known } };
   }
 
   const text = checkText(verb, "text", r.text, MAX_NOTE_CHARS);

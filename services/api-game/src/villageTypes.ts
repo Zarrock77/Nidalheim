@@ -224,6 +224,10 @@ export interface Errand {
   at: number;
 }
 
+export interface Traveller {
+  recognized: boolean;
+}
+
 export interface VillageView {
   snapshot: VillageSnapshot;
   self: Villager;
@@ -234,6 +238,7 @@ export interface VillageView {
   world: WorldView;
   journal: JournalNote[];
   errand: Errand | null;
+  traveller: Traveller | null;
 }
 
 export interface VillageMembership {
@@ -426,7 +431,7 @@ export function viewFrom(snapshot: VillageSnapshot, npcId: string, world: WorldV
   const superior = self.reportsTo ? snapshot.villagers.find((v) => v.id === self.reportsTo) ?? null : null;
   const subordinates = snapshot.villagers.filter((v) => v.reportsTo === self.id);
   const others = snapshot.villagers.filter((v) => v.id !== self.id && v.id !== superior?.id && v.reportsTo !== self.id);
-  return { snapshot, self, role, superior, subordinates, others, world, journal, errand: null };
+  return { snapshot, self, role, superior, subordinates, others, world, journal, errand: null, traveller: null };
 }
 
 export function depthOf(villagers: Villager[], villager: Villager): number {
