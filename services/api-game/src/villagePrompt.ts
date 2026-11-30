@@ -1,4 +1,5 @@
-import { GATE_CONTROL_TAG, type Assignment, type Instruction, type VillageFact, type VillageMessage, type VillageView, type Villager } from "./villageTypes.js";
+import { aroundOf } from "./villageSenses.js";
+import { GATE_CONTROL_TAG, PLAYER_ID, type Assignment, type Instruction, type VillageFact, type VillageMessage, type VillageView, type Villager } from "./villageTypes.js";
 
 const MAX_MESSAGES = 6;
 const MAX_FACTS_PER_VILLAGER = 4;
@@ -234,7 +235,9 @@ function whereLines(view: VillageView): string[] {
   }
   if (world.gate && GATE_FR[world.gate]) lines.push(`- La grande porte est ${GATE_FR[world.gate]}.`);
   const perception = world.perception;
-  if (perception) {
+  const around = aroundOf(world, self.id);
+  if (around) lines.push(...aroundLines(view, around));
+  if (perception && !around) {
     const seen: string[] = [];
     let located = false;
     for (const s of perception.sees) {
@@ -258,9 +261,70 @@ function whereLines(view: VillageView): string[] {
     const seesPlayer = perception.sees.some((s) => s.who === "player");
     if (seesPlayer && (playerPlace || playerZone)) lines.push(`- Le voyageur se trouve ${[playerPlace ? `ici : ${playerPlace}` : null, playerZone].filter(Boolean).join(", ")}.`);
   }
+  if (perception && around) {
+    const near: string[] = [];
+    for (const n of perception.nearby) {
+      const name = placeName(view, n.place);
+      if (name) near.push(`${name}${formatDistance(n.distance)}`);
+    }
+    if (near.length) lines.push(`- Tout pres de toi : ${near.join(", ")}.`);
+  }
   const mine = factsAbout(view, self.id);
   if (mine.length) lines.push(`- Ce qui a ete mesure sur toi : ${mine.join(" ; ")}.`);
+  const errand = errandLine(view);
+  if (errand) lines.push(errand);
   return lines;
+}
+
+function personLabel(view: VillageView, id: string): string {
+  return id === PLAYER_ID ? "le voyageur" : nameOf(view, id);
+}
+
+function whereabouts(view: VillageView, id: string): string | null {
+  const where = id === PLAYER_ID ? view.world.player : view.world.npcs.find((n) => n.id === id);
+  return where ? placeName(view, where.place) : null;
+}
+
+function minutesAgo(at: number, now: number): string {
+  const minutes = Math.round((now - at) / 60_000);
+  return minutes <= 0 ? "a l'instant" : `il y a ${minutes} min`;
+}
+
+function aroundLines(view: VillageView, around: NonNullable<ReturnType<typeof aroundOf>>, now: number = Date.now()): string[] {
+  const known = around.filter((a) => a.id === PLAYER_ID || villagerOf(view, a.id));
+  const voice = known.filter((a) => a.voice).map((a) => `${personLabel(view, a.id)}${formatDistance(a.distance)}`);
+  const far = known
+    .filter((a) => !a.voice && a.view)
+    .map((a) => {
+      const at = whereabouts(view, a.id);
+      return `${personLabel(view, a.id)}${formatDistance(a.distance)}${at ? `, ici : ${at}` : ""}`;
+    });
+  const lines = [
+    voice.length
+      ? `- A portee de voix (vous vous entendez parler) : ${voice.join(", ")}.`
+      : "- Personne n'est a portee de voix : si tu parles, personne ne t'entend.",
+  ];
+  if (far.length) lines.push(`- Tu vois plus loin, hors de portee de voix : ${far.join(" ; ")}.`);
+  const present = new Set(known.map((a) => a.id));
+  const recent = view.world.sightings
+    .filter((s) => !present.has(s.who) && (s.who === PLAYER_ID || villagerOf(view, s.who)))
+    .map((s) => {
+      const at = placeName(view, s.place) ?? zoneName(s.zone);
+      return `${personLabel(view, s.who)} (${minutesAgo(s.at, now)}${at ? `, ici : ${at}` : ""})`;
+    });
+  if (recent.length) lines.push(`- Tu as croise recemment, mais ne vois plus : ${recent.join(" ; ")}.`);
+  return lines;
+}
+
+function errandLine(view: VillageView): string | null {
+  const errand = view.errand;
+  if (!errand) return null;
+  const who = errand.to ? personLabel(view, errand.to) : null;
+  const what = errand.text ? ` : « ${errand.text} »` : "";
+  if (errand.mode === "wait") return `- Tu as encore a dire a ${who}${what} ; tu le lui diras quand vous serez a portee de voix.`;
+  if (errand.mode === "approach") return `- Tu vas jusqu'a ${who} pour lui parler${what}.`;
+  const place = placeName(view, errand.place) ?? "ce lieu";
+  return `- Tu es venu ici (${place})${who ? ` chercher ${who}` : ""}${what}.`;
 }
 
 function reachLines(view: VillageView): string[] {
@@ -344,12 +408,11 @@ function subordinateLines(view: VillageView): string[] {
     const slots = ownAssignments(view, s.id);
     lines.push(`  Planning : ${slots.length ? slots.map((a) => slotLine(view, a)).join(" ; ") : "aucun creneau"}.`);
     const seen = view.world.npcs.find((n) => n.id === s.id);
-    if (seen) {
-      if (!seen.alive) lines.push("  En ce moment : mort.");
-      else {
-        const where = placeName(view, seen.place) ?? zoneName(seen.zone);
-        lines.push(`  En ce moment : ${[where, ACTIVITY_FR[seen.activity]].filter(Boolean).join(", ")}.`);
-      }
+    const sensing = aroundOf(view.world, view.self.id) !== null;
+    if (seen && !seen.alive) lines.push("  En ce moment : mort.");
+    else if (seen && !sensing) {
+      const where = placeName(view, seen.place) ?? zoneName(seen.zone);
+      lines.push(`  En ce moment : ${[where, ACTIVITY_FR[seen.activity]].filter(Boolean).join(", ")}.`);
     }
     const facts = factsAbout(view, s.id);
     if (facts.length) lines.push(`  Faits mesures : ${facts.join(" ; ")}.`);

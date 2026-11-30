@@ -18,9 +18,9 @@ const guard = () => makeView("olaf");
 
 describe("permittedVerbs", () => {
   test("only someone with direct subordinates can organise work", () => {
-    expect(permittedVerbs(second())).toEqual(["say_to", "assign", "unassign", "set_role", "instruct", "revoke_instruction", "set_gate", "note"]);
-    expect(permittedVerbs(chief())).toEqual(["say_to", "assign", "unassign", "set_role", "instruct", "revoke_instruction", "set_gate", "note"]);
-    expect(permittedVerbs(guard())).toEqual(["say_to", "set_gate", "note"]);
+    expect(permittedVerbs(second())).toEqual(["say_to", "assign", "unassign", "set_role", "instruct", "revoke_instruction", "set_gate", "approach", "go_to", "note"]);
+    expect(permittedVerbs(chief())).toEqual(["say_to", "assign", "unassign", "set_role", "instruct", "revoke_instruction", "set_gate", "approach", "go_to", "note"]);
+    expect(permittedVerbs(guard())).toEqual(["say_to", "set_gate", "approach", "go_to", "note"]);
   });
 
   test("revoking is offered only to someone who has instructions in force", () => {
@@ -30,7 +30,7 @@ describe("permittedVerbs", () => {
 
   test("every verb of the contract has a catalog entry", () => {
     expect([...VERB_NAMES].sort()).toEqual(Object.keys(VERB_CATALOG).sort());
-    expect(VERB_NAMES).toHaveLength(10);
+    expect(VERB_NAMES).toHaveLength(12);
     expect(MAX_VERBS_PER_DECISION).toBe(8);
   });
 });
@@ -42,10 +42,9 @@ describe("say_to", () => {
     expect(check(guard(), { verb: "say_to", to: "gunnar", text: "Rien a signaler." }).ok).toBe(true);
   });
 
-  test("is refused outside the direct chain, to oneself, to a stranger or without words", () => {
-    refused(chief(), { verb: "say_to", to: "olaf", text: "x" }, "ni ton superieur direct ni sous tes ordres directs");
-    refused(guard(), { verb: "say_to", to: "ragnvald", text: "x" }, "ni ton superieur direct");
-    refused(guard(), { verb: "say_to", to: "sten", text: "x" }, "ni ton superieur direct");
+  test("anyone may tell anyone of the village, but not oneself, a stranger or nothing", () => {
+    expect(check(chief(), { verb: "say_to", to: "olaf", text: "Bonjour." }).ok).toBe(true);
+    expect(check(guard(), { verb: "say_to", to: "sten", text: "Bonjour." }).ok).toBe(true);
     refused(guard(), { verb: "say_to", to: "olaf", text: "x" }, "toi-meme");
     refused(guard(), { verb: "say_to", to: "sigrid", text: "x" }, "n'est pas un membre du village");
     refused(guard(), { verb: "say_to", text: "x" }, "n'est pas un membre du village");
@@ -168,10 +167,10 @@ describe("say_aloud and seize", () => {
 
   test("say_aloud speaks to the traveller, to a villager or to everyone there", () => {
     const view = makeView("olaf");
-    expect(validateVerb({ verb: "say_aloud", to: "voyageur", text: "Halte !" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "say_aloud", to: "player", text: "Halte !" } });
-    expect(validateVerb({ verb: "say_aloud", to: "Ulf", text: "Ouvre !" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "say_aloud", to: "ulf", text: "Ouvre !" } });
-    expect(validateVerb({ verb: "say_aloud", to: null, text: "Fermez !" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "say_aloud", to: null, text: "Fermez !" } });
-    expect(validateVerb({ verb: "say_aloud", to: "null", text: "Fermez !" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "say_aloud", to: null, text: "Fermez !" } });
+    expect(validateVerb({ verb: "say_aloud", to: "voyageur", text: "Halte !" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "say_aloud", to: "player", text: "Halte !", loud: false } });
+    expect(validateVerb({ verb: "say_aloud", to: "Ulf", text: "Ouvre !" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "say_aloud", to: "ulf", text: "Ouvre !", loud: false } });
+    expect(validateVerb({ verb: "say_aloud", to: null, text: "Fermez !" }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "say_aloud", to: null, text: "Fermez !", loud: false } });
+    expect(validateVerb({ verb: "say_aloud", to: "null", text: "Fermez !", loud: true }, view, PHYSICAL)).toEqual({ ok: true, verb: { verb: "say_aloud", to: null, text: "Fermez !", loud: true } });
     expect(reason(view, { verb: "say_aloud", to: "olaf", text: "Moi." })).toContain("toi-meme");
     expect(reason(view, { verb: "say_aloud", to: "bandit", text: "Toi." })).toContain("ni le voyageur ni un membre du village");
     expect(reason(view, { verb: "say_aloud", to: "ulf", text: " " })).toContain("text est vide");
@@ -186,6 +185,63 @@ describe("say_aloud and seize", () => {
     expect(reason(seeing([{ who: "olaf", distance: 0 }]), { verb: "seize", who: "olaf" })).toContain("toi-meme");
     expect(reason(makeView("olaf"), { verb: "seize", who: "voyageur" })).not.toBe("");
     expect(validateVerb({ verb: "seize", who: "voyageur" }, seeing([{ who: "player", distance: 4 }]), permittedVerbs(makeView("olaf"))).ok).toBe(false);
+  });
+});
+
+describe("speaking within earshot, shouting, going to someone", () => {
+  const MOVING: VerbName[] = ["say_aloud", "say_to", "approach", "go_to"];
+  const around = (entries: Array<[string, number, boolean, boolean]>): VillageView =>
+    makeView("olaf", {
+      world: makeWorld({
+        npcs: [
+          worldNpc("olaf", "gate_front_right", { zone: "exterieur", around: entries.map(([id, distance, view, voice]) => ({ id, distance, view, voice })) }),
+          worldNpc("sten", "gate_front_left", { zone: "exterieur" }),
+          worldNpc("ulf", "gate_winch"),
+          worldNpc("gunnar", "yard"),
+        ],
+      }),
+    });
+  const reason = (view: VillageView, raw: Record<string, unknown>): string => {
+    const result = validateVerb(raw, view, MOVING);
+    return result.ok ? "" : result.reason;
+  };
+
+  test("a word reaches only someone within earshot", () => {
+    const view = around([["sten", 4, true, true], ["ulf", 25, true, false], ["player", 30, false, false]]);
+    expect(validateVerb({ verb: "say_aloud", to: "sten", text: "Tiens bon." }, view, MOVING).ok).toBe(true);
+    expect(reason(view, { verb: "say_aloud", to: "ulf", text: "Ouvre." })).toContain("n'est pas a portee de voix (a 25 m) : va jusqu'a lui (approach), ou crie (loud)");
+    expect(reason(view, { verb: "say_aloud", to: "gunnar", text: "Chef." })).toContain("tu ne le vois pas : demande autour de toi, ou va la ou tu penses le trouver (go_to)");
+  });
+
+  test("one shouts only at someone in sight, within forty metres", () => {
+    const view = around([["ulf", 25, true, false], ["player", 30, false, false], ["gunnar", 45, true, false]]);
+    expect(validateVerb({ verb: "say_aloud", to: "ulf", text: "Ouvre !", loud: true }, view, MOVING)).toEqual({ ok: true, verb: { verb: "say_aloud", to: "ulf", text: "Ouvre !", loud: true } });
+    expect(reason(view, { verb: "say_aloud", to: "voyageur", text: "Halte !", loud: true })).toContain("on ne crie qu'a quelqu'un qu'on voit");
+    expect(reason(view, { verb: "say_aloud", to: "gunnar", text: "Chef !", loud: true })).toContain("trop loin pour t'entendre, meme en criant");
+  });
+
+  test("one goes up to someone seen but out of earshot", () => {
+    const view = around([["sten", 4, true, true], ["ulf", 25, true, false]]);
+    expect(validateVerb({ verb: "approach", who: "Ulf", text: "Gunnar te demande." }, view, MOVING)).toEqual({ ok: true, verb: { verb: "approach", who: "ulf", text: "Gunnar te demande." } });
+    expect(validateVerb({ verb: "approach", who: "ulf" }, view, MOVING)).toEqual({ ok: true, verb: { verb: "approach", who: "ulf", text: null } });
+    expect(reason(view, { verb: "approach", who: "sten" })).toContain("deja a portee de voix");
+    expect(reason(view, { verb: "approach", who: "gunnar" })).toContain("tu ne vois pas Gunnar");
+  });
+
+  test("one goes to a known place to look for someone", () => {
+    const view = around([]);
+    expect(validateVerb({ verb: "go_to", place: "la cour du village", who: "Gunnar", text: "La porte est fermee." }, view, MOVING)).toEqual({
+      ok: true,
+      verb: { verb: "go_to", place: "yard", who: "gunnar", text: "La porte est fermee." },
+    });
+    expect(validateVerb({ verb: "go_to", place: "yard", who: null }, view, MOVING)).toEqual({ ok: true, verb: { verb: "go_to", place: "yard", who: null, text: null } });
+    expect(reason(view, { verb: "go_to", place: "gate_front_right" })).toContain("tu es deja ici");
+    expect(reason(view, { verb: "go_to", place: "nulle part" })).toContain("n'est pas un lieu connu");
+  });
+
+  test("without any measure of the surroundings, speech keeps its former reach", () => {
+    expect(validateVerb({ verb: "say_aloud", to: "gunnar", text: "Chef." }, makeView("olaf"), MOVING).ok).toBe(true);
+    expect(validateVerb({ verb: "approach", who: "gunnar" }, makeView("olaf"), MOVING).ok).toBe(true);
   });
 });
 

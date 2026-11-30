@@ -9,9 +9,10 @@ import { buildSystemPrompt } from "./systemPrompt.js";
 import { callProviders, defaultProviders, JSON_ONLY, type DecisionProvider } from "./villageDecision.js";
 import { customsLines, de, formatHour, instructionsFor, placeName } from "./villagePrompt.js";
 import { pushToUser } from "./villagePush.js";
+import { hearersOf } from "./villageSenses.js";
 import { afterVillageTurn, decisionsEnabled, loadSnapshot, loadVillageView, rememberScene, resolveMembership } from "./villageService.js";
 import { listJournal } from "./villageStore.js";
-import { asDict, asDistance, asId, viewFrom, type VillageMembership, type VillageSnapshot, type VillageView } from "./villageTypes.js";
+import { asDict, asDistance, asId, PLAYER_ID, viewFrom, type VillageMembership, type VillageSnapshot, type VillageView } from "./villageTypes.js";
 import { worldView } from "./villageWorld.js";
 import type { Npc } from "./types.js";
 
@@ -29,6 +30,7 @@ const JOURNAL_NOTES = 4;
 const PERSONA_CHARS = 240;
 const DEFAULT_FLOOR_CALLS_PER_DAY = 80;
 const MEMORY_QUIET_MS = 20_000;
+const INTERJECTION_GESTURE_MS = 6_000;
 
 export interface Hearer {
   id: string;
@@ -215,7 +217,17 @@ export function addLine(userId: string, line: Omit<SceneLine, "at">, now: number
 }
 
 function involves(line: SceneLine, id: string): boolean {
-  return line.speaker === id || line.to === id || line.hearers.includes(id);
+  return line.speaker === id || line.hearers.includes(id);
+}
+
+function voiceOf(userId: string, speaker: string, fallback: string[]): string[] {
+  const heard = hearersOf(worldView(userId, null), speaker, false);
+  return heard ? heard.map((a) => a.id).filter((id) => id !== PLAYER_ID) : fallback;
+}
+
+function heardSpeaker(userId: string, speaker: string, group: Hearer[]): Hearer[] {
+  const heard = hearersOf(worldView(userId, null), speaker, false);
+  return heard ? group.filter((h) => heard.some((a) => a.id === h.id)) : group;
 }
 
 export function flushMemories(userId: string, now: number = Date.now()): void {
@@ -558,7 +570,7 @@ export function finishRoutedTurn(channel: TurnChannel, turn: RoutedTurn, prepare
   const { userId } = channel;
   const responder = prepared.npc.id;
   store.appendTurn(userId, responder, userText, reply, channel.kind).catch((err) => fail(`sauvegarde du tour de ${responder}`, err));
-  addLine(userId, { speaker: responder, to: VOYAGEUR, text: reply, hearers: turn.routing.hearers.map((h) => h.id), storedFor: responder });
+  addLine(userId, { speaker: responder, to: VOYAGEUR, text: reply, hearers: voiceOf(userId, responder, turn.routing.hearers.map((h) => h.id)), storedFor: responder });
   afterVillageTurn(userId, prepared.member, userText, reply);
   scheduleInterjections(channel, turn, responder);
 }
@@ -607,7 +619,7 @@ async function runInterjections(channel: TurnChannel, turn: RoutedTurn, firstSpe
   let last = firstSpeaker;
   for (let round = 0; round < MAX_INTERJECTIONS; round++) {
     if (conversationOf(userId).epoch !== turn.epoch) return;
-    const decision = await decideFloor(userId, "interject", turn.routing.hearers, last);
+    const decision = await decideFloor(userId, "interject", heardSpeaker(userId, last, turn.routing.hearers), last);
     if (!decision?.speaker || conversationOf(userId).epoch !== turn.epoch) return;
     const member = await resolveMembership(userId, decision.speaker);
     const snapshot = member ? await loadSnapshot(userId, member.villageId) : null;
@@ -618,9 +630,14 @@ async function runInterjections(channel: TurnChannel, turn: RoutedTurn, firstSpe
     if (!prepared) return;
     const heard = heardBy(userId, [decision.speaker]).at(-1);
     const replier = replierFor(prepared.npc);
-    const line = await speak(userId, prepared.npc, (write) => replier.respond(prepared.messages, { stream: true, onDelta: write }));
+    const who = decision.to === VOYAGEUR ? PLAYER_ID : (decision.to ?? "");
+    const speaker = decision.speaker;
+    const line = await speak(userId, prepared.npc, (write) => {
+      pushToUser(userId, { type: "village_act", act: "speak", npc: speaker, who, ms: INTERJECTION_GESTURE_MS, loud: false });
+      return replier.respond(prepared.messages, { stream: true, onDelta: write });
+    });
     if (!line) return;
-    addLine(userId, { speaker: decision.speaker, to: decision.to, text: line, hearers: turn.routing.hearers.map((h) => h.id), storedFor: null });
+    addLine(userId, { speaker, to: decision.to, text: line, hearers: voiceOf(userId, speaker, turn.routing.hearers.map((h) => h.id)), storedFor: null });
     if (heard && snapshot) afterVillageTurn(userId, prepared.member, `${speakerLabel(snapshot, heard.speaker, null)} : ${heard.text}`, line);
     last = decision.speaker;
   }

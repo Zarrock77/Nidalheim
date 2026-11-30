@@ -15,7 +15,7 @@ import {
   type VillageVerb,
 } from "./villageVerbs.js";
 
-export type DecisionKind = "turn" | "day" | "night_report" | "night_decision" | "scene" | "memory";
+export type DecisionKind = "turn" | "day" | "night_report" | "night_decision" | "scene" | "arrived" | "memory";
 
 export interface DecisionRequest {
   kind: DecisionKind;
@@ -80,12 +80,12 @@ export function defaultProviders(): DecisionProvider[] {
 
 export function allowedVerbsFor(kind: DecisionKind, view: VillageView): VerbName[] {
   const permitted = permittedVerbs(view);
-  if (kind === "night_report") return permitted.filter((v) => v === "say_to" || v === "note");
+  if (kind === "night_report") return permitted.filter((v) => v === "say_to" || v === "approach" || v === "go_to" || v === "note");
   if (kind === "memory") return ["note"];
   const atWinch = gateOperators(view).some((v) => v.id === view.self.id);
   const present = (verbs: VerbName[]): VerbName[] => (atWinch ? verbs : verbs.filter((v) => v !== "set_gate"));
   if (kind === "turn") return present([...permitted.filter((v) => v !== "note"), "seize"]);
-  if (kind === "scene") return present([...permitted, "say_aloud", "seize"]);
+  if (kind === "scene" || kind === "arrived") return present([...permitted, "say_aloud", "seize"]);
   return permitted;
 }
 
@@ -97,17 +97,19 @@ export function buildReferences(view: VillageView, allowed: readonly VerbName[])
   const refs: VerbRefs = { assignments: new Map(), instructions: new Map() };
   const commands = view.subordinates.length > 0;
   const lines = ["REFERENCES (identifiants a recopier tels quels dans le JSON, jamais dans un texte) :", "Personnes :"];
-  if (allowed.includes("say_aloud") || allowed.includes("seize")) lines.push("- voyageur : le voyageur");
+  if (allowed.includes("say_aloud") || allowed.includes("seize") || allowed.includes("approach")) lines.push("- voyageur : le voyageur");
   for (const v of view.snapshot.villagers) {
     if (v.id === view.self.id) continue;
     const link = view.superior?.id === v.id ? "ton superieur direct" : view.subordinates.some((s) => s.id === v.id) ? "sous tes ordres directs" : "hors de ton autorite";
     lines.push(`- ${v.id} : ${v.name}, ${roleLabel(view, v.role)} (${link})`);
   }
-  if (commands) {
-    lines.push(`Metiers : ${view.snapshot.roles.map((r) => `${r.id} (${r.label})`).join(", ")}`);
+  if (commands) lines.push(`Metiers : ${view.snapshot.roles.map((r) => `${r.id} (${r.label})`).join(", ")}`);
+  if (commands || allowed.includes("go_to")) {
     lines.push("Lieux :");
     if (view.world.places.length) for (const p of view.world.places) lines.push(`- ${p.id} : ${p.name || p.id}`);
     else lines.push("- (aucun lieu connu pour l'instant)");
+  }
+  if (commands) {
     const subordinateIds = new Set(view.subordinates.map((s) => s.id));
     const slots = view.snapshot.assignments.filter((a) => subordinateIds.has(a.npc));
     lines.push("Creneaux de tes subordonnes directs :");
@@ -199,6 +201,14 @@ function momentInstruction(req: DecisionRequest): string[] {
       "Une parole ne fait rien d'elle-meme : ce que tu fais, c'est l'action correspondante qui le fait. Tes actions s'executent toutes maintenant, en meme temps ; ce qui ne doit arriver que plus tard, tu le decideras le moment venu.",
     ];
   }
+  if (kind === "arrived") {
+    return [
+      ...(req.scene ?? []),
+      "",
+      "Decide toi-meme de la suite, selon ton caractere, tes consignes et ce que tu sais. Tu peux aussi ne rien faire.",
+      "Si tu parles, c'est a voix haute avec say_aloud, en une ou deux phrases, et seuls ceux qui sont a portee de voix t'entendent.",
+    ];
+  }
   if (kind === "memory") {
     return [
       ...(req.scene ?? []),
@@ -211,6 +221,7 @@ function momentInstruction(req: DecisionRequest): string[] {
     return [
       `La nuit tombe sur le jour ${day}. C'est l'heure de rendre compte a ${view.superior?.name ?? "ton superieur"}.`,
       "Redige ton compte rendu de la journee avec say_to : ce que tu as fait, ce que tu as constate, ce dont tu as besoin. Appuie-toi uniquement sur ce que tu sais (ton planning, les faits mesures, les messages recus, ton journal) ; n'invente rien.",
+      "Il ne l'entendra que lorsque vous serez a portee de voix l'un de l'autre. Si tu veux qu'il le sache plus tot, va le trouver : approach s'il est en vue, go_to la ou tu penses le trouver.",
     ];
   }
   return [

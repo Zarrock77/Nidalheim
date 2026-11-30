@@ -4,6 +4,7 @@ import { addLine, currentRouting, sceneFor, sceneSection, speak, VOYAGEUR, type 
 import { runDecision, type DecisionDeps, type DecisionKind } from "./villageDecision.js";
 import { pendingMessages } from "./villagePrompt.js";
 import { pushToUser, registerVillageSocket, sendToSocket, unregisterVillageSocket, villageSocketCount } from "./villagePush.js";
+import { hearersOf, listens, reaches, sensed } from "./villageSenses.js";
 import {
   bumpState,
   ensureState,
@@ -35,6 +36,7 @@ import {
   parseWorldSync,
   statePayload,
   viewFrom,
+  type Errand,
   type GateDecision,
   type VillageDirectory,
   type VillageEvent,
@@ -80,6 +82,33 @@ interface GatheredScene {
   state: string | null;
   subjects: string[];
   witnesses: Map<string, number | null>;
+}
+
+const ERRAND_TTL_MS = 20 * 60_000;
+const errands = new Map<string, Map<string, Errand>>();
+const delivering = new Set<string>();
+
+function errandOf(userId: string, npcId: string, now: number = Date.now()): Errand | null {
+  const errand = errands.get(userId)?.get(npcId) ?? null;
+  if (errand && now - errand.at > ERRAND_TTL_MS) {
+    errands.get(userId)?.delete(npcId);
+    return null;
+  }
+  return errand;
+}
+
+function setErrand(userId: string, npcId: string, errand: Errand): void {
+  let mine = errands.get(userId);
+  if (!mine) {
+    mine = new Map();
+    errands.set(userId, mine);
+  }
+  mine.set(npcId, errand);
+}
+
+function clearErrand(userId: string, npcId: string, only: Errand | null = null): void {
+  const mine = errands.get(userId);
+  if (mine && (!only || mine.get(npcId) === only)) mine.delete(npcId);
 }
 
 const gathering = new Map<string, { scene: GatheredScene; timer: ReturnType<typeof setTimeout>; flushed: Promise<void>; flush: () => void }>();
@@ -138,6 +167,8 @@ export function resetVillageService(): void {
   floors.clear();
   stateChains.clear();
   budgets.clear();
+  errands.clear();
+  delivering.clear();
   decisionDeps = {};
 }
 
@@ -298,7 +329,8 @@ export async function loadSnapshot(userId: string, villageId: string): Promise<V
 
 async function viewOf(userId: string, villageId: string, npcId: string): Promise<VillageView | null> {
   const [snapshot, journal] = await Promise.all([loadSnapshot(userId, villageId), listJournal(userId, villageId, npcId, JOURNAL_NOTES)]);
-  return snapshot ? viewFrom(snapshot, npcId, worldView(userId, npcId), journal) : null;
+  const view = snapshot ? viewFrom(snapshot, npcId, worldView(userId, npcId), journal) : null;
+  return view ? { ...view, errand: errandOf(userId, npcId) } : null;
 }
 
 export async function loadVillageView(userId: string, member: VillageMembership | null): Promise<VillageView | null> {
@@ -359,7 +391,34 @@ export function handleWorldSync(userId: string, npcId: string, raw: unknown): bo
     const done = trackAttendance(userId, state.assignments);
     if (done.length) void recordAttendance(userId, state.village.id, done, state.day);
   }
+  deliverErrands(userId);
   return true;
+}
+
+function deliverErrands(userId: string): void {
+  const mine = errands.get(userId);
+  if (!mine) return;
+  const world = worldView(userId, null);
+  for (const [npcId, errand] of [...mine]) {
+    const to = errand.to;
+    const text = errand.text;
+    const key = `${userId}|${npcId}`;
+    if (!to || !text || errand.mode === "search" || delivering.has(key) || errandOf(userId, npcId) !== errand) continue;
+    if (!sensed(world, npcId, to)?.voice || !listens(world, to) || !listens(world, npcId)) continue;
+    delivering.add(key);
+    enqueue(userId, async () => {
+      try {
+        if (errandOf(userId, npcId) !== errand) return;
+        const view = await viewOf(userId, errand.villageId, npcId);
+        if (!view) return;
+        await floorOf(userId);
+        await sayAloud(userId, view, to, text, null, false, true);
+        clearErrand(userId, npcId, errand);
+      } finally {
+        delivering.delete(key);
+      }
+    });
+  }
 }
 
 function isAlive(world: WorldView, npcId: string): boolean {
@@ -392,10 +451,14 @@ function envNumber(name: string, fallback: number): number {
   return Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
+function speechMs(text: string): number {
+  return Math.min(MAX_SPEECH_PAUSE_MS, text.length * envNumber("VILLAGE_SPEECH_MS_PER_CHAR", DEFAULT_SPEECH_MS_PER_CHAR));
+}
+
 // Le temps qu'une replique met a etre dite. La decision suivante se prepare pendant qu'on l'entend ;
 // rien d'audible ni de visible ne commence avant qu'elle soit finie.
 function holdFloor(userId: string, text: string): void {
-  const ms = Math.min(MAX_SPEECH_PAUSE_MS, text.length * envNumber("VILLAGE_SPEECH_MS_PER_CHAR", DEFAULT_SPEECH_MS_PER_CHAR));
+  const ms = speechMs(text);
   if (ms <= 0) return;
   const held = new Promise<void>((resolve) => {
     setTimeout(resolve, ms).unref?.();
@@ -410,28 +473,61 @@ function floorOf(userId: string): Promise<void> {
   return floors.get(userId) ?? Promise.resolve();
 }
 
-const PERCEIVED_VERBS: ReadonlySet<string> = new Set(["say_aloud", "set_gate", "seize"]);
+const PERCEIVED_VERBS: ReadonlySet<string> = new Set(["say_to", "say_aloud", "approach", "go_to", "set_gate", "seize"]);
 
-async function sayAloud(userId: string, view: VillageView, to: string | null, text: string, scene: SceneContext | null): Promise<void> {
+function speechHearers(userId: string, self: string, loud: boolean, scene: SceneContext | null): string[] {
+  const heard = hearersOf(worldView(userId, null), self, loud);
+  if (!heard) return presentVillagers(userId, self, scene);
+  return [self, ...heard.map((a) => a.id).filter((id) => id !== PLAYER_ID)];
+}
+
+function playerCatches(userId: string, self: string, loud: boolean): boolean {
+  const reach = sensed(worldView(userId, null), self, PLAYER_ID);
+  if (reach === undefined || !loud) return playerHears(userId, self);
+  return reach !== null && reaches(reach, true);
+}
+
+async function sayAloud(
+  userId: string,
+  view: VillageView,
+  to: string | null,
+  text: string,
+  scene: SceneContext | null,
+  loud = false,
+  message = false,
+): Promise<void> {
   if (scene && scene.epoch !== sceneEpoch(userId)) return;
   const self = view.self.id;
-  const hearers = presentVillagers(userId, self, scene);
+  const hearers = speechHearers(userId, self, loud, scene);
   const voiced = playerHearsVoice(userId, self);
+  const gesture = (): void => {
+    pushToUser(userId, { type: "village_act", act: "speak", npc: self, who: to ?? "", ms: speechMs(text), loud });
+  };
+  if (!voiced) gesture();
   const said = voiced
     ? await speak(
         userId,
         await getNpc(self),
         async (write) => {
+          gesture();
           write(text);
           return text;
         },
-        playerHears(userId, self),
+        playerCatches(userId, self, loud),
       )
     : text;
   if (!said) return;
   addLine(userId, { speaker: self, to: to ? sceneRef(to) : null, text: said, hearers, storedFor: null });
   if (voiced) holdFloor(userId, said);
-  if (!scene) return;
+  const heard = to !== null && to !== PLAYER_ID && hearers.includes(to);
+  if (heard) {
+    if (errandOf(userId, self)?.to === to) clearErrand(userId, self);
+    if (message) await insertMessage(userId, view.snapshot.village.id, self, to, said, view.snapshot.state.day);
+  }
+  if (!scene) {
+    if (to !== null && heard && decisionsEnabled() && !inPlayerConversation(userId, [to])) startTalk(userId, view.snapshot.village.id, self, to, hearers);
+    return;
+  }
   scene.spoken.lines++;
   if (!to || to === PLAYER_ID || !hearers.includes(to)) return;
   const turn = scene.turns.find((t) => t.id === to);
@@ -471,8 +567,23 @@ async function executeVerbs(
     try {
       if (PERCEIVED_VERBS.has(v.verb)) await floorOf(userId);
       if (v.verb === "say_to") {
-        await insertMessage(userId, villageId, self, v.to, v.text, day);
-        told.push(v.to);
+        const world = worldView(userId, null);
+        const reach = sensed(world, self, v.to);
+        if (reach === undefined) {
+          await insertMessage(userId, villageId, self, v.to, v.text, day);
+          told.push(v.to);
+        } else if (reach?.voice && listens(world, v.to)) {
+          await sayAloud(userId, view, v.to, v.text, scene, false, true);
+          told.push(v.to);
+        } else {
+          setErrand(userId, self, { villageId, to: v.to, text: v.text, place: null, mode: "wait", at: Date.now() });
+        }
+      } else if (v.verb === "approach") {
+        setErrand(userId, self, { villageId, to: v.who, text: v.text, place: null, mode: "approach", at: Date.now() });
+        pushToUser(userId, { type: "village_act", act: "approach", npc: self, who: v.who });
+      } else if (v.verb === "go_to") {
+        setErrand(userId, self, { villageId, to: v.who, text: v.text, place: v.place, mode: "search", at: Date.now() });
+        pushToUser(userId, { type: "village_act", act: "go", npc: self, place: v.place });
       } else if (v.verb === "assign") {
         await replaceAssignment(userId, villageId, { npc: v.npc, place: v.place, from: v.from, to: v.to, label: v.label, issuedBy: self });
         changed = true;
@@ -490,13 +601,26 @@ async function executeVerbs(
         changed = true;
         pushToUser(userId, { type: "village_act", act: "gate", npc: self, state: v.state });
       } else if (v.verb === "say_aloud") {
-        await sayAloud(userId, view, v.to, v.text, scene);
+        await sayAloud(userId, view, v.to, v.text, scene, v.loud);
       } else if (v.verb === "seize") {
         seize(userId, view, v.who, scene);
       } else {
         await insertJournal(userId, villageId, self, day, v.text);
       }
-      const detail = v.verb === "say_aloud" ? ` (a ${v.to ?? "tous"}) : ${v.text}` : v.verb === "seize" ? ` ${v.who}` : v.verb === "set_gate" ? ` ${v.state}` : "";
+      const detail =
+        v.verb === "say_aloud"
+          ? ` (a ${v.to ?? "tous"}${v.loud ? ", en criant" : ""}) : ${v.text}`
+          : v.verb === "say_to"
+            ? ` ${v.to} : ${v.text}`
+            : v.verb === "approach"
+              ? ` ${v.who}`
+              : v.verb === "go_to"
+                ? ` ${v.place}${v.who ? ` (cherche ${v.who})` : ""}`
+                : v.verb === "seize"
+                  ? ` ${v.who}`
+                  : v.verb === "set_gate"
+                    ? ` ${v.state}`
+                    : "";
       console.log(`[village ${userId}] ${self} -> ${v.verb}${detail}`);
     } catch (err) {
       fail(`execution de ${v.verb} pour ${self}`, err);
@@ -755,10 +879,39 @@ async function runScene(userId: string, villageId: string, gathered: GatheredSce
   const deciders = present.filter((id) => id !== PLAYER_ID).slice(0, MAX_SCENE_DECIDERS);
   if (encounter) deciders.sort(() => Math.random() - 0.5);
   const scene: SceneContext = { present, sight, spoken: { lines: 0 }, turns: deciders.map((id) => ({ id, spokenBy: [] })), epoch: gathered.epoch };
+  await playTurns(userId, villageId, snapshot, scene, encounter, (id) => (encounter ? encounterFact(snapshot, id, scene) : gateFact(snapshot, world, gathered, id)));
+}
+
+function startTalk(userId: string, villageId: string, speaker: string, to: string, hearers: string[]): void {
+  const epoch = sceneEpoch(userId);
+  enqueue(userId, () => runTalk(userId, villageId, speaker, to, hearers, epoch));
+}
+
+async function runTalk(userId: string, villageId: string, speaker: string, to: string, hearers: string[], epoch: number): Promise<void> {
+  if (epoch !== sceneEpoch(userId)) return;
+  const snapshot = await loadSnapshot(userId, villageId);
+  if (!snapshot) return;
+  const world = worldView(userId, null);
+  const present = hearers.filter((id) => snapshot.villagers.some((v) => v.id === id) && isAlive(world, id));
+  if (!present.includes(to)) return;
+  const sight = new Map<string, Witness[]>();
+  for (const id of present) sight.set(id, (hearersOf(world, id, false) ?? []).map((a) => ({ id: a.id, distance: a.distance })));
+  const scene: SceneContext = { present, sight, spoken: { lines: 1 }, turns: [{ id: to, spokenBy: [nameIn(snapshot, speaker)] }], epoch };
+  await playTurns(userId, villageId, snapshot, scene, true, (id) => encounterFact(snapshot, id, scene));
+}
+
+async function playTurns(
+  userId: string,
+  villageId: string,
+  snapshot: VillageSnapshot,
+  scene: SceneContext,
+  encounter: boolean,
+  factFor: (id: string) => string,
+): Promise<void> {
   for (let count = 0; count < MAX_SCENE_TURNS && scene.turns.length > 0; count++) {
     const turn = scene.turns.shift()!;
     if (encounter && scene.spoken.lines > 0 && turn.spokenBy.length === 0) continue;
-    const fact = encounter ? encounterFact(snapshot, turn.id, scene) : gateFact(snapshot, world, gathered, turn.id);
+    const fact = factFor(turn.id);
     const lines = turn.spokenBy.length ? [fact, `${joinNames(turn.spokenBy)} ${turn.spokenBy.length > 1 ? "viennent" : "vient"} de te parler a voix haute.`] : [fact];
     const unanswered = scene.turns.filter((t) => t.spokenBy.length > 0).map((t) => `${nameIn(snapshot, t.id)} n'a pas encore repondu a ${joinNames(t.spokenBy)}.`);
     lines.push(...unanswered);
@@ -811,8 +964,47 @@ async function processEvent(userId: string, villageId: string, event: VillageEve
     return;
   }
   if (!event.npc || !directory.villagers.some((v) => v.id === event.npc)) return;
+  if (event.kind === "reached") {
+    const npcId = event.npc;
+    if (decisionsEnabled()) enqueue(userId, () => onReached(userId, villageId, npcId, event.params));
+    return;
+  }
   const day = await currentDay(userId, villageId);
   await insertFact(userId, villageId, event.npc, event.kind === "villager_attacked" ? "attacked" : "killed", event.params, day);
+}
+
+async function onReached(userId: string, villageId: string, npcId: string, params: Record<string, unknown>): Promise<void> {
+  const errand = errandOf(userId, npcId);
+  if (!errand) return;
+  const failed = params.failed === true;
+  const view = await viewOf(userId, villageId, npcId);
+  if (!view) return;
+  const target = errand.to ? personName(view, errand.to) : null;
+  if (errand.mode === "approach") {
+    if (params.who !== errand.to) return;
+    if (!failed && errand.to && errand.text && sensed(worldView(userId, null), npcId, errand.to)?.voice) {
+      await floorOf(userId);
+      await sayAloud(userId, view, errand.to, errand.text, null, false, true);
+      clearErrand(userId, npcId, errand);
+      return;
+    }
+    const lines = [failed ? `EN CE MOMENT : tu n'as pas pu aller jusqu'a ${target}.` : `EN CE MOMENT : tu viens de rejoindre ${target}.`];
+    await decideArrived(userId, villageId, npcId, errand, lines);
+    return;
+  }
+  if (errand.mode !== "search" || params.place !== errand.place) return;
+  const place = worldView(userId, null).places.find((p) => p.id === errand.place)?.name || "ce lieu";
+  const lines = [failed ? `EN CE MOMENT : tu n'as pas pu aller jusqu'ici : ${place}.` : `EN CE MOMENT : tu viens d'arriver ici : ${place}.`];
+  await decideArrived(userId, villageId, npcId, errand, lines);
+}
+
+async function decideArrived(userId: string, villageId: string, npcId: string, errand: Errand, lines: string[]): Promise<void> {
+  try {
+    await decide(userId, villageId, npcId, "arrived", {}, { lines, context: null });
+  } catch (err) {
+    fail(`arrivee de ${npcId}`, err);
+  }
+  clearErrand(userId, npcId, errand);
 }
 
 export function handleVillageEvent(userId: string, raw: unknown, villageId: string = DEFAULT_VILLAGE_ID): boolean {
@@ -832,6 +1024,7 @@ export function afterVillageTurn(userId: string, member: VillageMembership | nul
 
 export function resetVillage(userId: string, villageId: string = DEFAULT_VILLAGE_ID): void {
   dropScenes(userId);
+  errands.delete(userId);
   noteEpochs.set(userId, (noteEpochs.get(userId) ?? 0) + 1);
   enqueue(
     userId,

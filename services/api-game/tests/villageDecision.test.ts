@@ -152,8 +152,9 @@ describe("runDecision", () => {
 describe("scene and memory moments", () => {
   test("a witness may speak aloud or seize, a memory only takes notes", () => {
     const view = makeView("olaf");
-    expect(allowedVerbsFor("scene", view)).toEqual(["say_to", "note", "say_aloud", "seize"]);
-    expect(allowedVerbsFor("scene", makeView("ulf"))).toEqual(["say_to", "set_gate", "note", "say_aloud", "seize"]);
+    expect(allowedVerbsFor("scene", view)).toEqual(["say_to", "approach", "go_to", "note", "say_aloud", "seize"]);
+    expect(allowedVerbsFor("scene", makeView("ulf"))).toEqual(["say_to", "set_gate", "approach", "go_to", "note", "say_aloud", "seize"]);
+    expect(allowedVerbsFor("arrived", view)).toEqual(allowedVerbsFor("scene", view));
     expect(allowedVerbsFor("memory", view)).toEqual(["note"]);
     const scene = buildDecisionMessages({ kind: "scene", view, scene: ["CE QUE TU VOIS EN CE MOMENT : Le voyageur se tient contre la grande porte fermee."] });
     expect(scene.user).toContain("CE QUE TU VOIS EN CE MOMENT : Le voyageur se tient contre la grande porte fermee.");
@@ -166,13 +167,48 @@ describe("scene and memory moments", () => {
   });
 });
 
+describe("what a villager perceives around him", () => {
+  test("those within earshot, those seen farther, those met earlier, and what he still has to say", () => {
+    const now = Date.now();
+    const world = makeWorld({
+      npcs: [
+        worldNpc("gunnar", "yard", {
+          around: [
+            { id: "sten", distance: 4, view: true, voice: true },
+            { id: "ulf", distance: 25, view: true, voice: false },
+            { id: "player", distance: 12, view: false, voice: false },
+          ],
+        }),
+        worldNpc("sten", "yard"),
+        worldNpc("ulf", "gate_winch"),
+        worldNpc("olaf", "gate_front_right"),
+      ],
+      sightings: [{ who: "olaf", place: "gate_front_right", zone: "exterieur", at: now - 4 * 60_000 }],
+    });
+    const view = { ...makeView("gunnar", { world }), errand: { villageId: "nidalheim", to: "ragnvald", text: "La porte a tenu.", place: null, mode: "wait" as const, at: now } };
+    const { system } = buildDecisionMessages({ kind: "day", view });
+    expect(system).toContain("- A portee de voix (vous vous entendez parler) : Sten (a 4 m).");
+    expect(system).toContain("- Tu vois plus loin, hors de portee de voix : Ulf (a 25 m), ici : le treuil de la grande porte.");
+    expect(system).toContain("- Tu as croise recemment, mais ne vois plus : Olaf (il y a 4 min, ici : le poste de droite devant la grande porte).");
+    expect(system).toContain("- Tu as encore a dire a Ragnvald : « La porte a tenu. » ; tu le lui diras quand vous serez a portee de voix.");
+    expect(system).not.toContain("En ce moment :");
+  });
+
+  test("without any measure, nobody is said to be within earshot", () => {
+    const { system } = buildDecisionMessages({ kind: "day", view: makeView("gunnar") });
+    expect(system).not.toContain("A portee de voix");
+    expect(system).toContain("En ce moment :");
+  });
+});
+
 describe("decision prompts", () => {
   test("the turn prompt lists only what this character can do", () => {
     const guard = buildDecisionMessages({ kind: "turn", view: makeView("olaf"), userText: "u", npcReply: "r" });
-    expect(guard.allowed).toEqual(["say_to", "seize"]);
+    expect(guard.allowed).toEqual(["say_to", "approach", "go_to", "seize"]);
     expect(guard.user).not.toContain(`"verb":"set_gate"`);
     expect(guard.user).not.toContain(`"verb":"assign"`);
-    expect(guard.user).not.toContain("Lieux :");
+    expect(guard.user).not.toContain("Metiers :");
+    expect(guard.user).toContain("- yard : la cour du village");
     expect(guard.user).toContain("- gunnar : Gunnar, bras droit du dirigeant (ton superieur direct)");
     expect(guard.user).toContain("- ragnvald : Ragnvald, dirigeant du village (hors de ton autorite)");
     expect(guard.system).toContain("UNIQUEMENT du JSON");
@@ -180,11 +216,11 @@ describe("decision prompts", () => {
 
   test("only the one standing where the gate is worked may move it during a conversation", () => {
     const winch = buildDecisionMessages({ kind: "turn", view: makeView("ulf"), userText: "u", npcReply: "r" });
-    expect(winch.allowed).toEqual(["say_to", "set_gate", "seize"]);
+    expect(winch.allowed).toEqual(["say_to", "set_gate", "approach", "go_to", "seize"]);
     expect(winch.user).toContain(`{"verb":"set_gate","state":"open"}`);
     expect(winch.user).toContain("A un poste d'ou l'on manoeuvre la grande porte en ce moment : Ulf.");
     const away = makeView("ulf", { world: makeWorld({ npcs: [worldNpc("ulf", "yard")] }) });
-    expect(buildDecisionMessages({ kind: "turn", view: away, userText: "u", npcReply: "r" }).allowed).toEqual(["say_to", "seize"]);
+    expect(buildDecisionMessages({ kind: "turn", view: away, userText: "u", npcReply: "r" }).allowed).toEqual(["say_to", "approach", "go_to", "seize"]);
   });
 
   test("a leader gets places, roles, the slots of his subordinates and his own instructions as references", () => {
@@ -203,9 +239,10 @@ describe("decision prompts", () => {
     expect(second.refs.instructions.get("c1")).toBe("i-watch");
   });
 
-  test("the evening report is limited to speaking to the superior and taking notes", () => {
+  test("the evening report is limited to telling, going to someone and taking notes", () => {
     const report = buildDecisionMessages({ kind: "night_report", view: makeView("gunnar") });
-    expect(report.allowed).toEqual(["say_to", "note"]);
+    expect(report.allowed).toEqual(["say_to", "approach", "go_to", "note"]);
+    expect(report.user).toContain("Il ne l'entendra que lorsque vous serez a portee de voix l'un de l'autre.");
     expect(report.user).toContain("La nuit tombe sur le jour 3. C'est l'heure de rendre compte a Ragnvald.");
     expect(report.user).not.toContain(`"verb":"assign"`);
     expect(allowedVerbsFor("night_decision", makeView("ragnvald"))).toContain("assign");

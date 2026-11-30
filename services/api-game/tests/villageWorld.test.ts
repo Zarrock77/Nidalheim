@@ -20,7 +20,7 @@ beforeEach(() => resetWorlds());
 
 describe("world registry", () => {
   test("an unknown player has an empty world", () => {
-    expect(worldView("nobody", "olaf")).toEqual({ hour: null, isNight: null, gate: null, places: [], npcs: [], player: null, perception: null });
+    expect(worldView("nobody", "olaf")).toEqual({ hour: null, isNight: null, gate: null, places: [], npcs: [], player: null, perception: null, sightings: [] });
   });
 
   test("the place registry is kept when later syncs omit it", () => {
@@ -44,7 +44,7 @@ describe("world registry", () => {
     applyWorldSync("u", sync({}));
     const view = worldView("u", null);
     expect(view).toMatchObject({ hour: 7, isNight: false, gate: "closed", player: { place: null, zone: "village" } });
-    expect(view.npcs).toEqual([{ id: "olaf", place: "yard", zone: null, activity: "idle", alive: true }]);
+    expect(view.npcs).toEqual([{ id: "olaf", place: "yard", zone: null, activity: "idle", alive: true, around: null }]);
   });
 
   test("worlds are separate per player", () => {

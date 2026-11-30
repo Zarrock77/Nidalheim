@@ -2,6 +2,7 @@ import type {
   Assignment,
   GateState,
   Perception,
+  Sighting,
   VillagePlace,
   WorldNpc,
   WorldPlayer,
@@ -12,6 +13,8 @@ import type {
 export type AttendanceSlot = Pick<Assignment, "id" | "npc" | "place" | "from" | "to" | "label">;
 
 const PERCEPTION_TTL_MS = 30_000;
+const SIGHTING_TTL_MS = 30 * 60_000;
+const MAX_SIGHTINGS = 8;
 const WORLD_TTL_MS = 12 * 3_600_000;
 const MAX_GAP_HOURS = 1.5;
 const MIN_OBSERVED_HOURS = 0.05;
@@ -47,6 +50,7 @@ interface PlayerWorld {
   npcs: Map<string, WorldNpc>;
   player: WorldPlayer | null;
   perceptions: Map<string, { perception: Perception; at: number }>;
+  sightings: Map<string, Map<string, Sighting>>;
   lastHour: number | null;
   attendance: Map<string, AttendanceAccumulator>;
   updatedAt: number;
@@ -72,6 +76,7 @@ function worldOf(userId: string, now: number): PlayerWorld {
       npcs: new Map(),
       player: null,
       perceptions: new Map(),
+      sightings: new Map(),
       lastHour: null,
       attendance: new Map(),
       updatedAt: now,
@@ -101,10 +106,30 @@ export function applyWorldSync(userId: string, sync: WorldSync, now: number = Da
     world.places = new Map(sync.places.map((p) => [p.id, p]));
     placesChanged = true;
   }
-  if (sync.npcs !== null) world.npcs = new Map(sync.npcs.map((n) => [n.id, n]));
   if (sync.player !== null) world.player = sync.player;
+  if (sync.npcs !== null) {
+    world.npcs = new Map(sync.npcs.map((n) => [n.id, n]));
+    recordSightings(world, now);
+  }
   if (sync.perception !== null) world.perceptions.set(sync.perception.npc, { perception: sync.perception, at: now });
   return { placesChanged };
+}
+
+function recordSightings(world: PlayerWorld, now: number): void {
+  for (const npc of world.npcs.values()) {
+    if (!npc.around) continue;
+    let seen = world.sightings.get(npc.id);
+    if (!seen) {
+      seen = new Map();
+      world.sightings.set(npc.id, seen);
+    }
+    for (const a of npc.around) {
+      if (!a.view && !a.voice) continue;
+      const other = a.id === "player" ? world.player : world.npcs.get(a.id);
+      seen.set(a.id, { who: a.id, place: other?.place ?? null, zone: other?.zone ?? null, at: now });
+    }
+    for (const [id, s] of seen) if (now - s.at > SIGHTING_TTL_MS) seen.delete(id);
+  }
 }
 
 function round2(value: number): number {
@@ -188,8 +213,9 @@ export function clearAttendance(userId: string): void {
 
 export function worldView(userId: string, npcId: string | null, now: number = Date.now()): WorldView {
   const world = worlds.get(userId);
-  if (!world) return { hour: null, isNight: null, gate: null, places: [], npcs: [], player: null, perception: null };
+  if (!world) return { hour: null, isNight: null, gate: null, places: [], npcs: [], player: null, perception: null, sightings: [] };
   const seen = npcId ? world.perceptions.get(npcId) : undefined;
+  const sightings = npcId ? [...(world.sightings.get(npcId)?.values() ?? [])].sort((a, b) => b.at - a.at).slice(0, MAX_SIGHTINGS) : [];
   return {
     hour: world.hour,
     isNight: world.isNight,
@@ -198,6 +224,7 @@ export function worldView(userId: string, npcId: string | null, now: number = Da
     npcs: [...world.npcs.values()],
     player: world.player,
     perception: seen && now - seen.at <= PERCEPTION_TTL_MS ? seen.perception : null,
+    sightings,
   };
 }
 

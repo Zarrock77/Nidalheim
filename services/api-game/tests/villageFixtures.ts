@@ -92,7 +92,7 @@ export function makeSnapshot(overrides: Partial<VillageSnapshot> = {}): VillageS
 }
 
 export function worldNpc(id: string, place: string | null, overrides: Partial<WorldNpc> = {}): WorldNpc {
-  return { id, place, zone: "village", activity: "work", alive: true, ...overrides };
+  return { id, place, zone: "village", activity: "work", alive: true, around: null, ...overrides };
 }
 
 export function makeWorld(overrides: Partial<WorldView> = {}): WorldView {
@@ -110,11 +110,12 @@ export function makeWorld(overrides: Partial<WorldView> = {}): WorldView {
     ],
     player: { place: null, zone: "exterieur", hears: null, audible: null },
     perception: null,
+    sightings: [],
     ...overrides,
   };
 }
 
-export const EMPTY_WORLD: WorldView = { hour: null, isNight: null, gate: null, places: [], npcs: [], player: null, perception: null };
+export const EMPTY_WORLD: WorldView = { hour: null, isNight: null, gate: null, places: [], npcs: [], player: null, perception: null, sightings: [] };
 
 export function makeView(
   npcId: string,

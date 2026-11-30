@@ -49,12 +49,27 @@ export type NpcActivity = (typeof NPC_ACTIVITIES)[number];
 
 export const GATE_CONTROL_TAG = "gate_control";
 
+export interface Around {
+  id: string;
+  distance: number | null;
+  view: boolean;
+  voice: boolean;
+}
+
 export interface WorldNpc {
   id: string;
   place: string | null;
   zone: string | null;
   activity: NpcActivity;
   alive: boolean;
+  around: Around[] | null;
+}
+
+export interface Sighting {
+  who: string;
+  place: string | null;
+  zone: string | null;
+  at: number;
 }
 
 export interface WorldPlayer {
@@ -138,11 +153,12 @@ export interface VillageStateRow {
 }
 
 export const SCENE_EVENT_KINDS = ["gate_approach", "gate_contact", "gate_crossed", "gate_operated", "encounter"] as const;
-export const VILLAGE_EVENT_KINDS = ["day_started", "night_started", "villager_attacked", "npc_killed", ...SCENE_EVENT_KINDS] as const;
+export const VILLAGE_EVENT_KINDS = ["day_started", "night_started", "villager_attacked", "npc_killed", "reached", ...SCENE_EVENT_KINDS] as const;
 export type VillageEventKind = (typeof VILLAGE_EVENT_KINDS)[number];
 export type SceneEventKind = (typeof SCENE_EVENT_KINDS)[number];
 export const PLAYER_ID = "player";
 const MAX_WITNESSES = 8;
+const MAX_AROUND = 32;
 
 export interface Witness {
   id: string;
@@ -196,6 +212,16 @@ export interface WorldView {
   npcs: WorldNpc[];
   player: WorldPlayer | null;
   perception: Perception | null;
+  sightings: Sighting[];
+}
+
+export interface Errand {
+  villageId: string;
+  to: string | null;
+  text: string | null;
+  place: string | null;
+  mode: "wait" | "approach" | "search";
+  at: number;
 }
 
 export interface VillageView {
@@ -207,6 +233,7 @@ export interface VillageView {
   others: Villager[];
   world: WorldView;
   journal: JournalNote[];
+  errand: Errand | null;
 }
 
 export interface VillageMembership {
@@ -282,7 +309,20 @@ function parseNpcs(raw: unknown): WorldNpc[] | null {
       zone: asId(n.zone),
       activity: isOneOf(NPC_ACTIVITIES, n.activity) ? n.activity : "idle",
       alive: n.alive !== false,
+      around: parseAround(n.around),
     });
+  }
+  return out;
+}
+
+function parseAround(raw: unknown): Around[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: Around[] = [];
+  for (const entry of raw.slice(0, MAX_AROUND)) {
+    const a = asDict(entry);
+    const id = asId(a?.id);
+    if (!a || !id || out.some((x) => x.id === id)) continue;
+    out.push({ id, distance: asDistance(a.distance), view: a.view === true, voice: a.voice === true });
   }
   return out;
 }
@@ -386,7 +426,7 @@ export function viewFrom(snapshot: VillageSnapshot, npcId: string, world: WorldV
   const superior = self.reportsTo ? snapshot.villagers.find((v) => v.id === self.reportsTo) ?? null : null;
   const subordinates = snapshot.villagers.filter((v) => v.reportsTo === self.id);
   const others = snapshot.villagers.filter((v) => v.id !== self.id && v.id !== superior?.id && v.reportsTo !== self.id);
-  return { snapshot, self, role, superior, subordinates, others, world, journal };
+  return { snapshot, self, role, superior, subordinates, others, world, journal, errand: null };
 }
 
 export function depthOf(villagers: Villager[], villager: Villager): number {

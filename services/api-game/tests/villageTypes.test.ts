@@ -30,7 +30,7 @@ describe("parseWorldSync", () => {
       isNight: false,
       gate: "open",
       places: [{ id: "gate_front_right", name: "le poste de droite devant la grande porte", kind: "post", zone: "exterieur", tags: [] }],
-      npcs: [{ id: "olaf", place: "gate_front_right", zone: "exterieur", activity: "work", alive: true }],
+      npcs: [{ id: "olaf", place: "gate_front_right", zone: "exterieur", activity: "work", alive: true, around: null }],
       player: { place: null, zone: "exterieur", hears: [{ id: "olaf", distance: 3 }], audible: [{ id: "olaf", distance: 3 }, { id: "sten", distance: 31 }] },
       perception: {
         npc: "olaf",
@@ -73,8 +73,8 @@ describe("parseWorldSync", () => {
         { id: "hall", name: "", kind: "post", zone: "", tags: ["gate_control"] },
       ],
       npcs: [
-        { id: "sten", place: null, zone: null, activity: "idle", alive: true },
-        { id: "ulf", place: null, zone: null, activity: "idle", alive: false },
+        { id: "sten", place: null, zone: null, activity: "idle", alive: true, around: null },
+        { id: "ulf", place: null, zone: null, activity: "idle", alive: false, around: null },
       ],
       player: null,
       perception: { npc: "olaf", sees: [{ who: "sten", distance: null }], nearby: [], reachable: ["yard"], blocked: [{ place: "hall", reason: "no_path" }] },
@@ -95,9 +95,21 @@ describe("parseWorldSync", () => {
     expect(sync?.hour).toBe(6);
     expect(sync?.isNight).toBe(true);
     expect(sync?.places).toEqual([{ id: "yard", name: "la cour", kind: "post", zone: "village", tags: ["gate_control"] }]);
-    expect(sync?.npcs).toEqual([{ id: "olaf", place: "yard", zone: "village", activity: "sleep", alive: false }]);
+    expect(sync?.npcs).toEqual([{ id: "olaf", place: "yard", zone: "village", activity: "sleep", alive: false, around: null }]);
     expect(sync?.player).toEqual({ place: "yard", zone: "village", hears: null, audible: null });
     expect(sync?.perception?.sees).toEqual([{ who: "player", distance: 2 }]);
+  });
+
+  test("reads who each villager has around him, in view and within earshot", () => {
+    const sync = parseWorldSync({
+      type: "world_sync",
+      npcs: [{ id: "olaf", around: [{ id: "sten", distance: 4, view: true, voice: true }, { id: "player", distance: 30, view: true }, { distance: 2 }, { id: "sten", distance: 9 }] }, { id: "ulf" }],
+    });
+    expect(sync?.npcs?.[0].around).toEqual([
+      { id: "sten", distance: 4, view: true, voice: true },
+      { id: "player", distance: 30, view: true, voice: false },
+    ]);
+    expect(sync?.npcs?.[1].around).toBeNull();
   });
 
   test("a perception without npc is attributed to the addressed villager, or dropped", () => {
