@@ -1229,7 +1229,7 @@ async function processEvent(userId: string, villageId: string, event: VillageEve
   const directory = (await loadDirectories()).byVillage.get(villageId);
   if (!directory) return;
   if (event.fired?.length) applyFired(userId, villageId, event);
-  if (isQuietEvent(event.kind)) return;
+  if (event.quiet || isQuietEvent(event.kind)) return;
   if (isSceneEvent(event.kind)) {
     if (decisionsEnabled()) gatherScene(userId, villageId, { ...event, kind: event.kind }, epoch);
     return;

@@ -1245,6 +1245,9 @@ describe("reflexes prepared ahead of what may happen", () => {
     await settle("u");
     expect(sent).toContainEqual({ type: "npc_say", npc: "olaf", text: "Pas un pas de plus." });
     expect(model.calls.slice(calls).filter((c) => !preparing(c.user))).toEqual([]);
+    service.handleVillageEvent("u", { ...contact([]), quiet: true });
+    await settle("u");
+    expect(model.calls.slice(calls).filter((c) => !preparing(c.user))).toEqual([]);
   });
 
   test("leaving the game forgets what was prepared", async () => {

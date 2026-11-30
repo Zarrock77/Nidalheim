@@ -177,6 +177,7 @@ export interface VillageEvent {
   params: Record<string, unknown>;
   witnesses?: Witness[];
   fired?: FiredReflex[];
+  quiet?: boolean;
 }
 
 const MAX_FIRED = 8;
@@ -429,6 +430,7 @@ export function parseVillageEvent(raw: unknown): VillageEvent | null {
   if (witnesses.length) event.witnesses = witnesses;
   const fired = parseFired(r.reflexes);
   if (fired.length) event.fired = fired;
+  if (r.quiet === true) event.quiet = true;
   return event;
 }
 
