@@ -134,6 +134,13 @@
       "when": 1795979825196,
       "tag": "0018_village_intruder_order",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795983425196,
+      "tag": "0019_village_intruder_now",
+      "breakpoints": true
     }
   ]
 }
