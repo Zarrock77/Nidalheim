@@ -10,6 +10,7 @@ import {
   isReflexFact,
   type ReflexFact,
 } from "./villageReflexes.js";
+import { soundsEnglish } from "./villageLanguage.js";
 import { sensed, SHOUT_RANGE_M } from "./villageSenses.js";
 import { GATE_CONTROL_TAG, PLAYER_ID, type Assignment, type GateDecision, type Instruction, type VillagePlace, type VillageRole, type VillageView, type Villager } from "./villageTypes.js";
 
@@ -227,6 +228,7 @@ function checkText(verb: VerbName, field: string, value: unknown, max: number): 
   if (text.length > max)
     return { ok: false, reason: `${verb} : ${field} depasse ${max} caracteres (il en fait ${text.length}) ; dis l'essentiel en deux ou trois phrases courtes` };
   if (text.includes("_")) return { ok: false, reason: `${verb} : ${field} contient un identifiant technique ; ecris les noms des personnes et des lieux en clair` };
+  if (soundsEnglish(text)) return { ok: false, reason: `${verb} : ${field} est en anglais ; au village on ne parle que francais : redis-le en francais` };
   return { ok: true, text };
 }
 

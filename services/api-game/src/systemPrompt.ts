@@ -1,5 +1,6 @@
 import type { Npc } from "./types.js";
 import { DEFAULT_PLAYER_PROGRESS, type ClientMission, type ClientInventoryItem, type ClientPlayerProgress } from "./missionState.js";
+import { FRENCH_ONLY } from "./villageLanguage.js";
 import type { VillageView } from "./villageTypes.js";
 import { missionPreambleLines, villageRuleLines, villageSituationLines, villageStableLines } from "./villagePrompt.js";
 
@@ -10,6 +11,7 @@ const RULE_INVENTORY_TRUTH = "- L'inventaire ci-dessus est la VERITE : ne preten
 const RULE_LOOT_COMMENT = "- Tu peux commenter les objets [butin du donjon] que tu vois sur le joueur (tu connais leur histoire) ; fais-le sobrement et seulement quand c'est pertinent.";
 const RULE_CONFISCATE = "- Tu ne peux confisquer QUE les objets [butin du donjon]. L'[equipement personnel] du joueur est intouchable : tu ne le prends jamais, quoi qu'il arrive.";
 const RULE_NO_TECHNICAL = "- N'ecris JAMAIS de nom technique, de balise, ni de mot en anglais avec des underscores : parle uniquement en francais naturel.";
+const RULE_FRENCH = `- ${FRENCH_ONLY}`;
 const RULE_ANSWER_FIRST = "- Reponds TOUJOURS d'abord a ce que le joueur te dit ; reste dans ton role et varie tes reponses.";
 
 const MISSION_RULES = [
@@ -100,6 +102,7 @@ function villagePrompt(
     ...villageRuleLines(view),
     RULE_BRIEF,
     RULE_NO_TECHNICAL,
+    RULE_FRENCH,
     RULE_ANSWER_FIRST,
     "",
     ...villageSituationLines(view),

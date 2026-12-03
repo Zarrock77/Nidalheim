@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { resolveChatModels } from "./chatModels.js";
+import { FRENCH_ONLY } from "./villageLanguage.js";
 import { de, formatHour, placeName, villageDecisionContextLines } from "./villagePrompt.js";
 import type { VillageView } from "./villageTypes.js";
 import {
@@ -258,7 +259,7 @@ export function buildDecisionMessages(req: DecisionRequest): DecisionMessages {
   const system = [
     ...villageDecisionContextLines(view),
     "",
-    "Tu prends tes decisions toi-meme, selon ton caractere et ce que tu sais. " + JSON_ONLY,
+    `Tu prends tes decisions toi-meme, selon ton caractere et ce que tu sais. ${FRENCH_ONLY} ${JSON_ONLY}`,
   ].join("\n");
   const user = [
     ...momentInstruction(req),

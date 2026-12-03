@@ -52,6 +52,7 @@ describe("say_to", () => {
     refused(guard(), { verb: "say_to", to: "gunnar", text: "   " }, "text est vide");
     refused(guard(), { verb: "say_to", to: "gunnar", text: "x".repeat(601) }, "depasse 600 caracteres (il en fait 601) ; dis l'essentiel en deux ou trois phrases courtes");
     refused(guard(), { verb: "say_to", to: "gunnar", text: "Je suis a gate_front_right." }, "identifiant technique");
+    refused(guard(), { verb: "say_to", to: "gunnar", text: "The gate stays shut till he opens it." }, "est en anglais");
   });
 });
 

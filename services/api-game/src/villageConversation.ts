@@ -9,6 +9,7 @@ import { ChatEngine, type ChatPromptMessage } from "./providers/chatEngine.js";
 import { buildSystemPrompt } from "./systemPrompt.js";
 import { callProviders, defaultProviders, JSON_ONLY, type DecisionProvider } from "./villageDecision.js";
 import { customsLines, de, formatHour, instructionsFor, placeName } from "./villagePrompt.js";
+import { soundsEnglish } from "./villageLanguage.js";
 import { pushToUser } from "./villagePush.js";
 import { hearersOf } from "./villageSenses.js";
 import { afterVillageTurn, decisionsEnabled, loadSnapshot, loadVillageView, rememberScene, resolveMembership } from "./villageService.js";
@@ -353,6 +354,7 @@ export async function speak(
       }
     }
     const full = (await produce((delta) => turn?.write(delta))).trim();
+    if (soundsEnglish(full)) console.warn(`[village-conversation] ${npc.id} a parle anglais : ${full}`);
     if (full && subtitled) pushToUser(userId, { type: "npc_say", npc: npc.id, text: full });
     await turn?.finishText();
     return full;
