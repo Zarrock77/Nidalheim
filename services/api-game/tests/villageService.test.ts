@@ -456,6 +456,29 @@ describe("after a dialogue turn", () => {
     expect(sent).toHaveLength(1);
   });
 
+  test("the one a guard calls while both listen to the traveller still gets his turn, and acts", async () => {
+    const model = llm((system, user) => {
+      if (speaker(system) === "Ulf" && user.includes("Olaf vient de te parler a voix haute.")) return [{ verb: "set_gate", state: "open" }];
+      if (user.includes("Reponse d'Olaf")) return [{ verb: "say_to", to: "ulf", text: "Ulf, ouvre au voyageur." }];
+      return [];
+    });
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    const beside = (id: string) => [{ id, distance: 6, view: true, voice: true }];
+    service.handleWorldSync("u", "olaf", {
+      ...SYNC,
+      npcs: [
+        { id: "ulf", place: "gate_winch", alive: true, around: beside("olaf") },
+        { id: "olaf", place: "gate_front_right", alive: true, around: beside("ulf") },
+      ],
+    });
+    conversation.setRouting("u", { to: "olaf", hearers: [{ id: "olaf", distance: 2 }, { id: "ulf", distance: 7 }], at: Date.now() });
+    service.afterVillageTurn("u", await service.resolveMembership("u", "olaf"), "Ouvre-moi.", "Je vais appeler Ulf au treuil pour qu'il ouvre.");
+    await settle("u");
+    expect(model.calls.map((c) => speaker(c.system))).toEqual(["?", "Ulf"]);
+    expect(player("u").state.gate).toBe("open");
+  });
+
   test("a change of role is stored for this player and shown in the next state", async () => {
     const model = llm(() => [{ verb: "set_role", npc: "sten", role: "second" }, { verb: "instruct", target: "olaf", text: "Tu fouilles les sacs." }, { verb: "revoke_instruction", id: "c1" }]);
     service.setVillageDecisionDeps({ providers: [model.provider] });

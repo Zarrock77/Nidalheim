@@ -1,4 +1,5 @@
 import { aroundOf } from "./villageSenses.js";
+import { gateOperators } from "./villageVerbs.js";
 import { GATE_CONTROL_TAG, PLAYER_ID, type Assignment, type Instruction, type JournalNote, type VillageFact, type VillageMessage, type VillageView, type Villager } from "./villageTypes.js";
 
 const MAX_MESSAGES = 6;
@@ -233,7 +234,7 @@ function whereLines(view: VillageView): string[] {
     if (here) lines.push(`- Tu te trouves ici : ${here}${zone ? `, ${zone}` : ""}.`);
     else if (zone) lines.push(`- Tu n'es a aucun poste precis ; tu es ${zone}.`);
   }
-  if (world.gate && GATE_FR[world.gate]) lines.push(`- La grande porte est ${GATE_FR[world.gate]}.`);
+  lines.push(...gateLines(view));
   if (view.traveller) {
     lines.push(
       view.traveller.recognized
@@ -283,6 +284,33 @@ function whereLines(view: VillageView): string[] {
   return lines;
 }
 
+function gateLines(view: VillageView): string[] {
+  const { world, self } = view;
+  if (!world.gate || !GATE_FR[world.gate]) return [];
+  const lines = [`- La grande porte est ${GATE_FR[world.gate]}.`];
+  const operators = gateOperators(view);
+  const others = operators.filter((o) => o.id !== self.id).map((o) => o.name);
+  if (operators.length > others.length) {
+    lines.push(`- D'ou tu es, tu peux manoeuvrer la grande porte toi-meme${others.length ? ` ; ${others.join(", ")} aussi, d'ou ${others.length > 1 ? "ils sont" : "il est"}` : ""}.`);
+  } else {
+    lines.push(
+      others.length
+        ? `- D'ou tu es, tu ne peux pas manoeuvrer la grande porte. En ce moment, a un poste d'ou on la manoeuvre : ${others.join(", ")}.`
+        : "- D'ou tu es, tu ne peux pas manoeuvrer la grande porte, et personne ne se tient en ce moment a un poste d'ou on la manoeuvre.",
+    );
+  }
+  return lines;
+}
+
+function travellerReach(view: VillageView): string | null {
+  const zone = view.world.player?.zone;
+  const gate = view.world.gate;
+  if (!zone || !gate || !GATE_FR[gate] || gate === "open") return null;
+  return zone === "exterieur"
+    ? "- Tant que la grande porte n'est pas ouverte, le voyageur ne peut entrer ni dans le village ni sur les remparts : aucun lieu qui s'y trouve n'est a sa portee."
+    : "- Tant que la grande porte n'est pas ouverte, le voyageur ne peut pas sortir du village.";
+}
+
 function personLabel(view: VillageView, id: string): string {
   return id === PLAYER_ID ? "le voyageur" : nameOf(view, id);
 }
@@ -317,6 +345,8 @@ function aroundLines(view: VillageView, around: NonNullable<ReturnType<typeof ar
   const player = known.find((a) => a.id === PLAYER_ID && (a.voice || a.view));
   const playerAt = player ? whereabouts(view, PLAYER_ID) : null;
   if (playerAt) lines.push(`- Le voyageur se trouve ${playerAt}.`);
+  const reach = player ? travellerReach(view) : null;
+  if (reach) lines.push(reach);
   const present = new Set(known.map((a) => a.id));
   const recent = view.world.sightings
     .filter((s) => !present.has(s.who) && (s.who === PLAYER_ID || villagerOf(view, s.who)))

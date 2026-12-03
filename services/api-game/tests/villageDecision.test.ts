@@ -242,6 +242,33 @@ describe("what a villager perceives around him", () => {
     expect(blind).not.toContain("epreuve du village :");
   });
 
+  test("who can work the great gate from where he stands, and what a closed gate means for the traveller", () => {
+    const atPost = buildDecisionMessages({ kind: "day", view: makeView("olaf") }).system;
+    expect(atPost).toContain("- La grande porte est fermee.");
+    expect(atPost).toContain("- D'ou tu es, tu ne peux pas manoeuvrer la grande porte. En ce moment, a un poste d'ou on la manoeuvre : Ulf.");
+    const atWinch = buildDecisionMessages({ kind: "day", view: makeView("ulf") }).system;
+    expect(atWinch).toContain("- D'ou tu es, tu peux manoeuvrer la grande porte toi-meme.");
+    const nobody = makeView("olaf", { world: makeWorld({ npcs: [worldNpc("olaf", "gate_front_right", { zone: "exterieur" }), worldNpc("ulf", "yard")] }) });
+    expect(buildDecisionMessages({ kind: "day", view: nobody }).system).toContain(
+      "- D'ou tu es, tu ne peux pas manoeuvrer la grande porte, et personne ne se tient en ce moment a un poste d'ou on la manoeuvre.",
+    );
+    const seen = (zone: string, gate: "open" | "closed") =>
+      buildDecisionMessages({
+        kind: "day",
+        view: makeView("olaf", {
+          world: makeWorld({
+            gate,
+            npcs: [worldNpc("olaf", "gate_front_right", { zone: "exterieur", around: [{ id: "player", distance: 4, view: true, voice: true }] })],
+            player: { place: null, zone, hears: null, audible: null },
+          }),
+        }),
+      }).system;
+    expect(seen("exterieur", "closed")).toContain("le voyageur ne peut entrer ni dans le village ni sur les remparts : aucun lieu qui s'y trouve n'est a sa portee.");
+    expect(seen("village", "closed")).toContain("le voyageur ne peut pas sortir du village.");
+    expect(seen("exterieur", "open")).not.toContain("Tant que la grande porte n'est pas ouverte");
+    expect(buildDecisionMessages({ kind: "day", view: makeView("olaf", { world: makeWorld({ gate: "none" }) }) }).system).not.toContain("manoeuvrer la grande porte");
+  });
+
   test("without any measure, nobody is said to be within earshot", () => {
     const { system } = buildDecisionMessages({ kind: "day", view: makeView("gunnar") });
     expect(system).not.toContain("A portee de voix");
@@ -260,6 +287,14 @@ describe("decision prompts", () => {
     expect(guard.user).toContain("- gunnar : Gunnar, bras droit du dirigeant (ton superieur direct)");
     expect(guard.user).toContain("- ragnvald : Ragnvald, dirigeant du village (hors de ton autorite)");
     expect(guard.system).toContain("UNIQUEMENT du JSON");
+    expect(guard.user).toContain("A un poste d'ou l'on manoeuvre la grande porte en ce moment : Ulf.");
+  });
+
+  test("what he says he does now is done, and what he tells the traveller is not an action", () => {
+    const { user } = buildDecisionMessages({ kind: "turn", view: makeView("olaf"), userText: "u", npcReply: "r" });
+    expect(user).toContain("Ce qu'il annonce faire lui-meme maintenant ou dans l'instant (« j'ouvre », « je vais appeler Untel », « j'y vais ») est decide : c'est une action, a executer tout de suite.");
+    expect(user).toContain("soumet a une condition pas encore remplie ou remet a plus tard");
+    expect(user).toContain("Ce qu'il dit au voyageur est deja dit par cette reponse : n'en fais jamais une action.");
   });
 
   test("only the one standing where the gate is worked may move it during a conversation", () => {

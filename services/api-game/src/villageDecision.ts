@@ -172,7 +172,7 @@ function turnPrompt(req: DecisionRequest, allowed: readonly VerbName[], referenc
     situationLine(view),
   ];
   if (here) lines.push(`${name} se trouve ici : ${here.replace(/^chez toi$/, "chez lui")}.`);
-  if (allowed.includes("set_gate")) {
+  if (view.world.gate && GATE_FR[view.world.gate]) {
     lines.push(`A un poste d'ou l'on manoeuvre la grande porte en ce moment : ${operators.length ? operators.map((o) => o.name).join(", ") : "personne"}.`);
   }
   lines.push(
@@ -186,7 +186,8 @@ function turnPrompt(req: DecisionRequest, allowed: readonly VerbName[], referenc
     `Dernier message du voyageur : « ${req.userText ?? ""} »`,
     `Reponse ${de(name)} : « ${req.npcReply ?? ""} »`,
     "",
-    `Extrais UNIQUEMENT les actions EFFECTIVEMENT decidees ou accomplies par ${name} dans cette reponse. Ignore ce qu'il refuse, envisage, conditionne ou promet pour plus tard, et ce qu'il se contente de decrire ou de rappeler. Un ordre deja en vigueur qu'il ne fait que repeter n'est pas une nouvelle action.`,
+    `Extrais UNIQUEMENT les actions EFFECTIVEMENT decidees ou accomplies par ${name} dans cette reponse. Ce qu'il annonce faire lui-meme maintenant ou dans l'instant (« j'ouvre », « je vais appeler Untel », « j'y vais ») est decide : c'est une action, a executer tout de suite. Ignore ce qu'il refuse, envisage, soumet a une condition pas encore remplie ou remet a plus tard, et ce qu'il se contente de decrire ou de rappeler. Un ordre deja en vigueur qu'il ne fait que repeter n'est pas une nouvelle action.`,
+    "Ce qu'il dit au voyageur est deja dit par cette reponse : n'en fais jamais une action.",
     ...formatLines(view),
   );
   return lines.join("\n");

@@ -649,7 +649,7 @@ async function sayAloud(
     if (message) await insertMessage(userId, view.snapshot.village.id, self, to, said, view.snapshot.state.day);
   }
   if (!scene) {
-    if (to !== null && heard && decisionsEnabled() && !inPlayerConversation(userId, [to])) startTalk(userId, view.snapshot.village.id, self, to, hearers);
+    if (to !== null && heard && decisionsEnabled()) startTalk(userId, view.snapshot.village.id, self, to, hearers);
     return;
   }
   scene.spoken.lines++;
