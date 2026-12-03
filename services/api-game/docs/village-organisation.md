@@ -268,6 +268,24 @@ caractère, 12 s au plus). Le villageois suivant décide pendant ce temps, avec 
 rien d'audible ni de visible (parole, porte, saisie) ne commence avant qu'elle soit finie. Les répliques
 s'enchaînent donc sans blanc tant qu'une décision prend moins de temps qu'une phrase.
 
+### La relève d'un poste
+
+```json
+{"type":"village_event","kind":"relief","npc":"leif","params":{"place":"gate_front_right"},"witnesses":[{"id":"olaf","distance":8}]}
+{"type":"village_act","act":"relieved","npc":"olaf"}
+```
+
+- Le client annonce la relève quand le remplaçant (`npc`) arrive à portée de voix, en vue, de celui qui tient
+  encore le poste (`witnesses[0]`). Rien n'est déduit des horaires : le client, qui exécute la relève, dit qui
+  relève qui, et où.
+- Chacun des deux apprend le fait (« Tu viens relever Olaf à ce poste… », « Leif vient te relever à ce poste… »)
+  et décide de ce qu'il dit ou non, dans un ordre tiré au sort. Les coutumes du village (migration `0020`) parlent
+  du mot qu'on échange à la relève. Elle se dit même si le joueur est en conversation avec l'un des deux.
+- Quand tout est dit et entendu, le serveur envoie `relieved` : celui qui est relevé, resté à son poste face à son
+  remplaçant, peut partir. Ce geste est toujours envoyé, même quand rien n'est décidé (`VILLAGE_DECISIONS=0`, file
+  pleine).
+- Plusieurs relèves au même moment (trois à midi à la grande porte) se disent l'une après l'autre.
+
 ### Garde-fous de coût
 
 - `VILLAGE_DECISIONS=0` coupe tous les appels LLM du village. L'état, les prompts, le jour et les faits

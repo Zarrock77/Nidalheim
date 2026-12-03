@@ -797,16 +797,63 @@ ${model.calls[0].user}`).toContain("- Tu vois : le voyageur (a 2 m) ; Ulf, qui s
     expect(model.calls[2].user).toContain("« Je le savais deja. »");
   });
 
-  test("at a relief each of the two is told who relieves whom", async () => {
+  const RELIEF = { type: "village_event", kind: "relief", npc: "leif", params: { place: "gate_front_right" }, witnesses: [{ id: "olaf", distance: 3 }] };
+
+  test("at a relief each of the two is told who relieves whom, whatever the hour", async () => {
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "olaf", { ...HEARD_BY(), hour: 14.5 });
+    service.handleVillageEvent("u", RELIEF);
+    await settle("u");
+    const told = (name: string): string => model.calls.find((c) => speaker(c.system) === name)?.user ?? "";
+    expect(told("Leif")).toContain("tu es pres de Olaf (a 3 m). Personne ne dit rien pour l'instant. Tu viens relever Olaf a ce poste (le poste de droite devant la grande porte) : son service ici se termine, le tien commence.");
+    expect(told("Olaf")).toContain("Leif vient te relever a ce poste (le poste de droite devant la grande porte) : ton service ici se termine, le sien commence.");
+    expect(sent.filter((m) => m.type === "village_act" && m.act === "relieved")).toEqual([{ type: "village_act", act: "relieved", npc: "olaf" }]);
+  });
+
+  test("the one relieved is released only once the words of the relief are said", async () => {
+    const other = (system: string): string => (speaker(system) === "Olaf" ? "leif" : "olaf");
+    const model = llm((system, user) => {
+      if (user.includes("Bonne garde.")) return [];
+      if (user.includes("vient de te parler a voix haute.")) return [{ verb: "say_aloud", to: other(system), text: "Rien a signaler. Bonne garde." }];
+      if (user.includes("Personne ne dit rien pour l'instant.")) return [{ verb: "say_aloud", to: other(system), text: "Je prends la releve." }];
+      return [];
+    });
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "olaf", { ...HEARD_BY(), hour: 12 });
+    service.handleVillageEvent("u", RELIEF);
+    await settle("u");
+    const acts = sent.filter((m) => m.type === "village_act").map((m) => `${m.act} ${m.npc}`);
+    expect(acts.filter((a) => a.startsWith("speak"))).toEqual(expect.arrayContaining(["speak leif", "speak olaf"]));
+    expect(acts[acts.length - 1]).toBe("relieved olaf");
+  });
+
+  test("a relief is said even while one of the two is talking with the player", async () => {
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    service.handleWorldSync("u", "olaf", HEARD_BY());
+    conversation.setRouting("u", { to: "olaf", hearers: [{ id: "olaf", distance: 2 }], at: Date.now() });
+    service.handleVillageEvent("u", RELIEF);
+    await settle("u");
+    expect(model.calls.length).toBeGreaterThan(0);
+    expect(sent.filter((m) => m.act === "relieved")).toHaveLength(1);
+  });
+
+  test("an encounter says nothing of a relief", async () => {
     const model = llm(() => []);
     service.setVillageDecisionDeps({ providers: [model.provider] });
     await service.onTextConnected("u", socket().ws);
     service.handleWorldSync("u", "olaf", { ...HEARD_BY(), hour: 12.2 });
     service.handleVillageEvent("u", { type: "village_event", kind: "encounter", npc: "leif", witnesses: [{ id: "olaf", distance: 3 }] });
     await settle("u");
-    const told = (name: string): string => model.calls.find((c) => speaker(c.system) === name)?.user ?? "";
-    expect(told("Leif")).toContain("Tu viens relever Olaf a ce poste (le poste de droite devant la grande porte) : son service ici se termine, le tien commence.");
-    expect(told("Olaf")).toContain("Leif vient te relever a ce poste (le poste de droite devant la grande porte) : ton service ici se termine, le sien commence.");
+    expect(model.calls.length).toBeGreaterThan(0);
+    expect(model.calls.some((c) => c.user.includes("relever"))).toBe(false);
   });
 
   test("an encounter waits while one of them is talking with the player", async () => {

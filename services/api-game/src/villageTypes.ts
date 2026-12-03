@@ -152,7 +152,7 @@ export interface VillageStateRow {
   revision: number;
 }
 
-export const SCENE_EVENT_KINDS = ["gate_approach", "gate_contact", "gate_crossed", "gate_operated", "sighted", "encounter"] as const;
+export const SCENE_EVENT_KINDS = ["gate_approach", "gate_contact", "gate_crossed", "gate_operated", "sighted", "encounter", "relief"] as const;
 export const QUIET_EVENT_KINDS = ["near"] as const;
 export const VILLAGE_EVENT_KINDS = ["day_started", "night_started", "villager_attacked", "npc_killed", "reached", "seize_ended", ...QUIET_EVENT_KINDS, ...SCENE_EVENT_KINDS] as const;
 export type VillageEventKind = (typeof VILLAGE_EVENT_KINDS)[number];

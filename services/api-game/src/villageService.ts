@@ -88,11 +88,15 @@ const MAX_SCENE_DECIDERS = 6;
 const MAX_ANTICIPATORS = 3;
 const ANTICIPATION_MIN_INTERVAL_MS = 20_000;
 const MAX_SCENE_TURNS = 8;
-// Une releve se dit tant que le service de celui qui arrive a commence depuis moins d'une heure.
-const RELIEF_HOURS = 1;
 const DEFAULT_SCENE_GATHER_MS = 2500;
 const DEFAULT_SPEECH_MS_PER_CHAR = 50;
 const MAX_SPEECH_PAUSE_MS = 12_000;
+
+interface Relief {
+  place: string;
+  arriving: string;
+  relieved: string;
+}
 
 interface SceneContext {
   present: string[];
@@ -100,6 +104,7 @@ interface SceneContext {
   spoken: { lines: number };
   turns: SceneTurn[];
   epoch: number;
+  relief?: Relief;
 }
 
 interface SceneTurn {
@@ -113,6 +118,7 @@ interface GatheredScene {
   side: string | null;
   state: string | null;
   from: string | null;
+  place?: string;
   reacted: Set<string>;
   subjects: string[];
   witnesses: Map<string, number | null>;
@@ -1038,7 +1044,9 @@ const SEIZE_ENDINGS: Record<string, (who: string) => string> = {
   gate_closed: (who) => `tu as retenu ${who} devant la grande porte, mais elle ne s'est pas ouverte, et tu as du le lacher`,
 };
 
-const GATE_FORMS: Record<Exclude<SceneEventKind, "encounter" | "sighted">, { s2: string; p2: string; s3: string; p3: string }> = {
+type GateSceneKind = Exclude<SceneEventKind, "encounter" | "sighted" | "relief">;
+
+const GATE_FORMS: Record<GateSceneKind, { s2: string; p2: string; s3: string; p3: string }> = {
   gate_approach: {
     s2: "arrives de l'exterieur et t'approches de la grande porte",
     p2: "arrivez de l'exterieur et vous approchez de la grande porte",
@@ -1070,7 +1078,7 @@ function formatDistance(distance: number | null): string {
 }
 
 function gateFact(snapshot: VillageSnapshot, world: WorldView, scene: GatheredScene, self: string): string {
-  const forms = GATE_FORMS[scene.kind as Exclude<SceneEventKind, "encounter" | "sighted">];
+  const forms = GATE_FORMS[scene.kind as GateSceneKind];
   const outside = scene.side === "exterieur";
   const others = scene.subjects.filter((id) => id !== self).map((id) => nameIn(snapshot, id));
   const you = scene.subjects.includes(self);
@@ -1101,18 +1109,14 @@ function sightedFact(snapshot: VillageSnapshot, scene: GatheredScene, self: stri
   return lines.join(" ");
 }
 
-function reliefOf(snapshot: VillageSnapshot, world: WorldView, self: string, other: string): string | null {
-  const hour = world.hour;
-  if (hour === null || other === PLAYER_ID) return null;
-  const starting = (id: string) => snapshot.assignments.find((a) => a.npc === id && a.from <= hour && hour < a.to && hour - a.from < RELIEF_HOURS);
-  const leaves = (id: string, slot: { place: string; from: number }) =>
-    snapshot.assignments.some((a) => a.npc === id && a.place === slot.place && a.to % 24 === slot.from % 24);
-  const post = (slot: { place: string }) => world.places.find((p) => p.id === slot.place)?.name || slot.place;
-  const name = nameIn(snapshot, other);
-  const mine = starting(self);
-  if (mine && leaves(other, mine)) return `Tu viens relever ${name} a ce poste (${post(mine)}) : son service ici se termine, le tien commence.`;
-  const theirs = starting(other);
-  if (theirs && leaves(self, theirs)) return `${name} vient te relever a ce poste (${post(theirs)}) : ton service ici se termine, le sien commence.`;
+function reliefFact(snapshot: VillageSnapshot, world: WorldView, relief: Relief, self: string): string | null {
+  const post = world.places.find((p) => p.id === relief.place)?.name || relief.place;
+  if (self === relief.arriving) {
+    return `Tu viens relever ${nameIn(snapshot, relief.relieved)} a ce poste (${post}) : son service ici se termine, le tien commence.`;
+  }
+  if (self === relief.relieved) {
+    return `${nameIn(snapshot, relief.arriving)} vient te relever a ce poste (${post}) : ton service ici se termine, le sien commence.`;
+  }
   return null;
 }
 
@@ -1120,10 +1124,8 @@ function encounterFact(snapshot: VillageSnapshot, world: WorldView, npcId: strin
   const sees = scene.sight.get(npcId) ?? [];
   const around = sees.filter((s) => s.id !== PLAYER_ID).map((s) => `${nameIn(snapshot, s.id)}${formatDistance(s.distance)}`);
   const lines = [`EN CE MOMENT : tu es pres de ${joinNames(around)}.${scene.spoken.lines === 0 ? " Personne ne dit rien pour l'instant." : ""}`];
-  for (const seen of sees) {
-    const relief = reliefOf(snapshot, world, npcId, seen.id);
-    if (relief) lines.push(relief);
-  }
+  const relief = scene.relief ? reliefFact(snapshot, world, scene.relief, npcId) : null;
+  if (relief) lines.push(relief);
   if (sees.some((s) => s.id === PLAYER_ID)) lines.push("Le voyageur est assez pres pour entendre ce qui se dit.");
   return lines.join(" ");
 }
@@ -1191,11 +1193,12 @@ async function runScene(userId: string, villageId: string, gathered: GatheredSce
     sight.set(id, sees);
   }
 
-  const encounter = gathered.kind === "encounter";
+  const encounter = gathered.kind === "encounter" || gathered.kind === "relief";
   const witnessing = present.filter((id) => id !== PLAYER_ID);
   const deciders = [...witnessing.filter((id) => !gathered.reacted.has(id)), ...witnessing.filter((id) => gathered.reacted.has(id))].slice(0, MAX_SCENE_DECIDERS);
   if (encounter) deciders.sort(() => Math.random() - 0.5);
   const scene: SceneContext = { present, sight, spoken: { lines: 0 }, turns: deciders.map((id) => ({ id, spokenBy: [] })), epoch: gathered.epoch };
+  if (gathered.kind === "relief" && gathered.place) scene.relief = { place: gathered.place, arriving: subjects[0], relieved: witnesses[0][0] };
   const factOf = (id: string): string =>
     encounter ? encounterFact(snapshot, world, id, scene) : gathered.kind === "sighted" ? sightedFact(snapshot, gathered, id) : gateFact(snapshot, world, gathered, id);
   const factFor = (id: string): string =>
@@ -1203,6 +1206,38 @@ async function runScene(userId: string, villageId: string, gathered: GatheredSce
       ? `${factOf(id)} Tu viens d'y reagir par reflexe, comme tu l'avais prevu : regarde ce qui se passe vraiment et decide de la suite, ou ne fais rien de plus.`
       : factOf(id);
   await playTurns(userId, villageId, snapshot, scene, encounter, factFor);
+}
+
+// La passation a un poste : le jeu l'annonce quand le remplacant arrive a portee de voix de celui qu'il releve,
+// qui l'attend a son poste jusqu'a ce que le serveur dise qu'elle est faite (geste « relieved »).
+function startRelief(userId: string, villageId: string, event: VillageEvent, epoch: number): void {
+  const relieved = event.witnesses?.[0];
+  const place = typeof event.params.place === "string" ? event.params.place : null;
+  if (!event.npc || !relieved || !place) return;
+  const done = (): void => {
+    pushToUser(userId, { type: "village_act", act: "relieved", npc: relieved.id });
+  };
+  if (!decisionsEnabled() || epoch !== sceneEpoch(userId)) return done();
+  const scene: GatheredScene = {
+    epoch,
+    kind: "relief",
+    side: null,
+    state: null,
+    from: null,
+    place,
+    reacted: new Set(),
+    subjects: [event.npc],
+    witnesses: new Map([[relieved.id, relieved.distance]]),
+  };
+  const queued = enqueue(userId, async () => {
+    try {
+      await runScene(userId, villageId, scene);
+      await floorOf(userId);
+    } finally {
+      done();
+    }
+  });
+  if (!queued) done();
 }
 
 function startTalk(userId: string, villageId: string, speaker: string, to: string, hearers: string[]): void {
@@ -1273,6 +1308,10 @@ async function processEvent(userId: string, villageId: string, event: VillageEve
   if (!directory) return;
   if (event.fired?.length) applyFired(userId, villageId, event);
   if (event.quiet || isQuietEvent(event.kind)) return;
+  if (event.kind === "relief") {
+    startRelief(userId, villageId, event, epoch);
+    return;
+  }
   if (isSceneEvent(event.kind)) {
     if (decisionsEnabled()) gatherScene(userId, villageId, { ...event, kind: event.kind }, epoch);
     return;

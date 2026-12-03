@@ -143,6 +143,9 @@ describe("parseVillageEvent", () => {
       }),
     ).toEqual({ kind: "gate_contact", npc: "player", params: { side: "exterieur" }, witnesses: [{ id: "olaf", distance: 2.5 }, { id: "ulf", distance: null }] });
     expect(parseVillageEvent({ type: "village_event", kind: "encounter", npc: "sten", witnesses: [] })).toEqual({ kind: "encounter", npc: "sten", params: {} });
+    expect(
+      parseVillageEvent({ type: "village_event", kind: "relief", npc: "leif", params: { place: "gate_front_right" }, witnesses: [{ id: "olaf", distance: 8 }] }),
+    ).toEqual({ kind: "relief", npc: "leif", params: { place: "gate_front_right" }, witnesses: [{ id: "olaf", distance: 8 }] });
   });
 
   test("rejects unknown kinds and keeps only plain params", () => {
