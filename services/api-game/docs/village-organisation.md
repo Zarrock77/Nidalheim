@@ -185,6 +185,9 @@ Partie stable d'abord, pour le cache du fournisseur :
 Partie mouvante ensuite :
 
 5. OU TU ES ET CE QUE TU VOIS : jour, heure, jour ou nuit, lieu, porte, qui est à quelle distance, faits mesurés sur lui.
+   Pour la grande porte : s'il peut la manœuvrer d'où il est, et qui d'autre se tient à un poste d'où on la manœuvre.
+   Pour le voyageur : s'il a fait ses preuves, quelle est l'épreuve du village (nom et objectif, connus de tous), et
+   ce qu'une porte fermée lui interdit (dehors, il n'atteint ni le village ni les remparts, treuil compris).
 6. OU TU PEUX ALLER : lieux atteignables, lieux bloqués avec la raison.
 7. TON PLANNING : ses créneaux et ce que le planning attend de lui à cette heure.
 8. CONSIGNES DE TON SUPERIEUR, puis MESSAGES RECUS (les non traités marqués `[nouveau]`).
@@ -234,7 +237,13 @@ Ce sont les seules actions qu'un LLM peut émettre. `villageVerbs.ts` valide, `v
 
 Texte et voix. Un appel JSON à température 0 extrait les actions que le personnage vient réellement de décider
 dans sa réplique, parmi les verbes qui lui sont permis ; liste vide si rien. L'appel part après l'envoi de la
-réponse au joueur et ne la bloque jamais.
+réponse au joueur et ne la bloque jamais. Ce qu'il annonce faire lui-même dans l'instant (« j'ouvre », « je vais
+appeler Untel ») est une action à exécuter ; ce qu'il dit au voyageur n'en est jamais une. Celui qu'il interpelle
+ainsi a son tour de décision, même s'il écoutait la conversation du voyageur.
+
+Toute réplique passe par `villageLanguage.ts` : un texte en anglais est refusé et le modèle le redit en français.
+Les réflexes ne sont préparés que par le moment `anticipate`, en arrière-plan ; les décisions en direct (`scene`,
+`arrived`) ne les écrivent pas, ce qui doublait leur durée.
 
 ### Aux moments de décision, sans le joueur
 
