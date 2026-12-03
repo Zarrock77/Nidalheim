@@ -88,7 +88,7 @@ export function allowedVerbsFor(kind: DecisionKind, view: VillageView): VerbName
   const atWinch = gateOperators(view).some((v) => v.id === view.self.id);
   const present = (verbs: VerbName[]): VerbName[] => (atWinch ? verbs : verbs.filter((v) => v !== "set_gate"));
   if (kind === "turn") return present([...permitted.filter((v) => v !== "note"), "seize"]);
-  if (kind === "scene" || kind === "arrived") return present([...permitted, "say_aloud", "seize", "reflex"]);
+  if (kind === "scene" || kind === "arrived") return present([...permitted, "say_aloud", "seize"]);
   return permitted;
 }
 

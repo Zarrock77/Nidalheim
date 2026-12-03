@@ -152,8 +152,8 @@ describe("runDecision", () => {
 describe("scene and memory moments", () => {
   test("a witness may speak aloud or seize, a memory only takes notes", () => {
     const view = makeView("olaf");
-    expect(allowedVerbsFor("scene", view)).toEqual(["say_to", "approach", "go_to", "note", "say_aloud", "seize", "reflex"]);
-    expect(allowedVerbsFor("scene", makeView("ulf"))).toEqual(["say_to", "set_gate", "approach", "go_to", "note", "say_aloud", "seize", "reflex"]);
+    expect(allowedVerbsFor("scene", view)).toEqual(["say_to", "approach", "go_to", "note", "say_aloud", "seize"]);
+    expect(allowedVerbsFor("scene", makeView("ulf"))).toEqual(["say_to", "set_gate", "approach", "go_to", "note", "say_aloud", "seize"]);
     expect(allowedVerbsFor("anticipate", view)).toEqual(["reflex"]);
     expect(allowedVerbsFor("arrived", view)).toEqual(allowedVerbsFor("scene", view));
     expect(allowedVerbsFor("memory", view)).toEqual(["note"]);
@@ -188,9 +188,10 @@ describe("getting ready for what may happen", () => {
     expect(winch).toContain(`- {"verb":"set_gate"`);
   });
 
-  test("in a scene the gestures are already listed, so they are not repeated", () => {
-    const { user } = buildDecisionMessages({ kind: "scene", view: makeView("olaf"), scene: ["EN CE MOMENT : rien."] });
-    expect(user).toContain(`{"verb":"reflex"`);
+  test("in a scene he decides what he does now: reflexes are prepared apart, not there", () => {
+    const { user, allowed } = buildDecisionMessages({ kind: "scene", view: makeView("olaf"), scene: ["EN CE MOMENT : rien."] });
+    expect(allowed).not.toContain("reflex");
+    expect(user).not.toContain(`{"verb":"reflex"`);
     expect(user).not.toContain("ACTIONS QU'UN REFLEXE PEUT CONTENIR DANS then :");
     expect(user.split(`- {"verb":"seize"`)).toHaveLength(2);
   });
