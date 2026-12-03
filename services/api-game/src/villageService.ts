@@ -445,7 +445,9 @@ async function viewOf(userId: string, villageId: string, npcId: string): Promise
 
 function travellerOf(userId: string): Traveller | null {
   const missions = travellerMissions.get(userId);
-  return missions ? { recognized: missions.all().some((m) => m.completed) } : null;
+  if (!missions) return null;
+  const all = missions.all();
+  return { recognized: all.some((m) => m.completed), trials: all.map((m) => ({ name: m.name, objective: m.objectiveDescription.trim() })) };
 }
 
 export async function loadVillageView(userId: string, member: VillageMembership | null): Promise<VillageView | null> {

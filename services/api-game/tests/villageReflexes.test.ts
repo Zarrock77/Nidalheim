@@ -132,11 +132,11 @@ describe("when a villager has reason to prepare", () => {
 
   test("his situation changes with where the traveller is, the gate, and whether the village knows him", () => {
     const near = [{ id: "player", distance: 20, view: true, voice: false }];
-    const base = watchSignature(seeing(near), "olaf", { recognized: false });
-    expect(watchSignature(seeing([{ id: "player", distance: 6, view: true, voice: true }]), "olaf", { recognized: false })).toBe(base);
-    expect(watchSignature(seeing(near, { player: { place: null, zone: "village", hears: null, audible: null } }), "olaf", { recognized: false })).not.toBe(base);
-    expect(watchSignature(seeing(near, { gate: "open" }), "olaf", { recognized: false })).not.toBe(base);
-    expect(watchSignature(seeing(near, { gate: "opening" }), "olaf", { recognized: false })).toBe(base);
-    expect(watchSignature(seeing(near), "olaf", { recognized: true })).not.toBe(base);
+    const base = watchSignature(seeing(near), "olaf", { recognized: false, trials: [] });
+    expect(watchSignature(seeing([{ id: "player", distance: 6, view: true, voice: true }]), "olaf", { recognized: false, trials: [] })).toBe(base);
+    expect(watchSignature(seeing(near, { player: { place: null, zone: "village", hears: null, audible: null } }), "olaf", { recognized: false, trials: [] })).not.toBe(base);
+    expect(watchSignature(seeing(near, { gate: "open" }), "olaf", { recognized: false, trials: [] })).not.toBe(base);
+    expect(watchSignature(seeing(near, { gate: "opening" }), "olaf", { recognized: false, trials: [] })).toBe(base);
+    expect(watchSignature(seeing(near), "olaf", { recognized: true, trials: [] })).not.toBe(base);
   });
 });

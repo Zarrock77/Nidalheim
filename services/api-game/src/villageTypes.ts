@@ -250,8 +250,14 @@ export interface Errand {
   at: number;
 }
 
+export interface Trial {
+  name: string;
+  objective: string;
+}
+
 export interface Traveller {
   recognized: boolean;
+  trials: Trial[];
 }
 
 export interface VillageView {

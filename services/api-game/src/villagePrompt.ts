@@ -241,6 +241,9 @@ function whereLines(view: VillageView): string[] {
         ? "- Le voyageur a accompli l'epreuve du village : il est reconnu comme l'un des notres."
         : "- Le voyageur n'a pas accompli l'epreuve du village : pour le village, c'est un inconnu.",
     );
+    for (const trial of view.traveller.trials) {
+      lines.push(`- L'epreuve que le village fait passer aux voyageurs qui veulent entrer : « ${trial.name} »${trial.objective ? ` (${trial.objective})` : ""}.`);
+    }
   }
   const perception = world.perception;
   const around = aroundOf(world, self.id);

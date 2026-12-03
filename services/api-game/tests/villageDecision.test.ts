@@ -229,12 +229,13 @@ describe("what a villager perceives around him", () => {
       npcs: [worldNpc("olaf", "gate_front_right", { zone: "exterieur", around: [{ id: "player", distance: 12, view: true, voice: false }] })],
       player: { place: null, zone: "village", hears: null, audible: null },
     });
-    const stranger = { ...makeView("olaf", { world }), traveller: { recognized: false } };
+    const stranger = { ...makeView("olaf", { world }), traveller: { recognized: false, trials: [{ name: "Le lingot", objective: "rapporter le lingot d'or de la chambre forte" }] } };
     const { system } = buildDecisionMessages({ kind: "day", view: stranger });
     expect(system).toContain("- Tu vois plus loin, hors de portee de voix : le voyageur (a 12 m), dans le village.");
     expect(system).toContain("- Le voyageur se trouve dans le village.");
     expect(system).toContain("- Le voyageur n'a pas accompli l'epreuve du village : pour le village, c'est un inconnu.");
-    const known = buildDecisionMessages({ kind: "day", view: { ...stranger, traveller: { recognized: true } } });
+    expect(system).toContain("- L'epreuve que le village fait passer aux voyageurs qui veulent entrer : « Le lingot » (rapporter le lingot d'or de la chambre forte).");
+    const known = buildDecisionMessages({ kind: "day", view: { ...stranger, traveller: { recognized: true, trials: [] } } });
     expect(known.system).toContain("- Le voyageur a accompli l'epreuve du village : il est reconnu comme l'un des notres.");
     const unseen = { ...makeView("olaf", { world: makeWorld({ npcs: [worldNpc("olaf", "gate_front_right", { around: [] })] }) }), traveller: null };
     const blind = buildDecisionMessages({ kind: "day", view: unseen }).system;

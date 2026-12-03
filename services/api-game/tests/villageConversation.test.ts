@@ -261,6 +261,14 @@ test("speaking to a sleeping villager lets another hearer answer, if one has a r
   expect(said(sent)[0]).toBe("olaf: Reponse de Olaf.");
 });
 
+test("spoken to nobody in particular and heard by one villager only: he answers, without any arbiter", async () => {
+  const { calls, sent } = setup(() => ({ speaker: null }));
+  await conversation.handleSay(channel(), { type: "say", to: null, text: "Il y a quelqu'un ?", hearers: [{ id: "olaf", distance: 18 }] });
+  await settle();
+  expect(calls).toHaveLength(0);
+  expect(said(sent)[0]).toBe("olaf: Reponse de Olaf.");
+});
+
 test("what was said elsewhere, out of earshot, is neither shown to the arbiter nor to those who did not hear it", async () => {
   const { calls } = setup(() => ({ speaker: null }));
   await conversation.handleSay(channel(), { type: "say", to: "ragnvald", text: "Knut dort pendant sa garde.", hearers: [{ id: "ragnvald", distance: 3 }] });

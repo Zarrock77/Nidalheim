@@ -982,12 +982,13 @@ describe("speech reaches only those within earshot", () => {
     expect((await service.loadVillageView("u", member))?.traveller).toBeNull();
     const state = new MissionState();
     await service.onTextConnected("u", socket().ws, "nidalheim", state);
-    expect((await service.loadVillageView("u", member))?.traveller).toEqual({ recognized: false });
-    const mission = { id: "m1", name: "Epreuve", objectiveItemId: "x", objectiveDescription: "", missionPrompt: "", hasObjectiveItem: false, started: true, completed: false };
+    expect((await service.loadVillageView("u", member))?.traveller).toEqual({ recognized: false, trials: [] });
+    const mission = { id: "m1", name: "Epreuve", objectiveItemId: "x", objectiveDescription: " rapporter le lingot ", missionPrompt: "", hasObjectiveItem: false, started: true, completed: false };
+    const trials = [{ name: "Epreuve", objective: "rapporter le lingot" }];
     state.replaceAll([mission]);
-    expect((await service.loadVillageView("u", member))?.traveller).toEqual({ recognized: false });
+    expect((await service.loadVillageView("u", member))?.traveller).toEqual({ recognized: false, trials });
     state.replaceAll([{ ...mission, completed: true }]);
-    expect((await service.loadVillageView("u", member))?.traveller).toEqual({ recognized: true });
+    expect((await service.loadVillageView("u", member))?.traveller).toEqual({ recognized: true, trials });
   });
 
   test("telling someone while already on the way to him keeps the way and carries the words", async () => {

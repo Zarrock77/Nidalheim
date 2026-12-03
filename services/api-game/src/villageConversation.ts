@@ -533,6 +533,7 @@ export async function decideFloor(userId: string, mode: "answer" | "interject", 
   });
   if (views.length === 0) return null;
   const fallback = mode === "answer" ? nearest(views) : null;
+  if (fallback && exclude === null && views.length === 1) return fallback;
   const providers = deps.providers ?? defaultProviders();
   if (!decisionsEnabled() || providers.length === 0) return fallback;
   const heard = heardBy(userId, views.map((v) => v.view.self.id));
