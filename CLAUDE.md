@@ -153,7 +153,7 @@ Source de vérité : `infra/.env` (copié depuis `infra/.env.example`, gitignore
 | `QUEST_LLM_API_KEY` / `QUEST_LLM_BASE_URL` / `QUEST_LLM_MODEL` | api-game | Surcharges du générateur de quêtes, sinon retombe sur les `LLM_*` |
 | `DUNGEON_LLM_MODEL` | api-game | Modèle Groq de secours pour l'extension de donjon |
 | `IKHDEV_API_KEY` / `IKHDEV_BASE_URL` | api-game | Clé et adresse d'ikhdev.net, revendeur compatible OpenAI (default `https://api.ikhdev.net/v1`) : troisième fournisseur, après Groq. **Pas transmis par `docker-compose`** : développement local seulement |
-| `IKHDEV_CHAT_MODEL` / `IKHDEV_VILLAGE_MODEL` | api-game | Modèles demandés à ikhdev pour le chat et pour les décisions du village (default : les mêmes noms que chez OpenAI) |
+| `IKHDEV_CHAT_MODEL` / `IKHDEV_VILLAGE_MODEL` | api-game | Modèles demandés à ikhdev pour le chat et pour les décisions du village (default : les mêmes noms que chez OpenAI). ikhdev ne sert pas `gpt-5.4-mini` (catalogue lu le 2026-12-04) : sans `IKHDEV_CHAT_MODEL`, chaque réplique y échoue avant de passer au fournisseur suivant |
 | `LLM_PROVIDER_ORDER` | api-game | Fournisseurs à essayer en premier (`openai`, `groq`, `ikhdev`, séparés par des virgules) ; les autres suivent dans l'ordre par défaut. `ikhdev` en développement local, **jamais posé en production** |
 | `VILLAGE_DECISIONS` | api-game | `0` coupe tous les appels LLM du village (default : activé) |
 | `VILLAGE_DECISIONS_PER_DAY` | api-game | Plafond d'appels LLM du village par jour de jeu et par joueur (default `60`) |
