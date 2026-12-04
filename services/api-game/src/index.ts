@@ -10,7 +10,7 @@ import { GlossaryStore, loadGlossaryEvent } from "./glossaryStore.js";
 import { HttpRouter, sendJson } from "./httpRouter.js";
 import { getNpc } from "./npcStore.js";
 import { ChatEngine } from "./providers/chatEngine.js";
-import { resolveChatModels } from "./chatModels.js";
+import { chatProviders } from "./chatModels.js";
 import { buildSystemPrompt } from "./systemPrompt.js";
 import { applyDeterministicMissionActions } from "./missionTool.js";
 import { acquireMissionState, releaseMissionState, parseMissionSync, parseInventorySync, parsePlayerSync, type MissionState } from "./missionState.js";
@@ -36,8 +36,6 @@ config({ path: "../../infra/.env" });
 
 assertJwtSecretConfigured();
 
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
-
 // Generation d'extension en cours par joueur (une seule a la fois, l'appel LLM prend plusieurs secondes).
 const expansionInFlight = new Set<string>();
 // Sans etat : une seule instance pour tous les joueurs (le glossaire se lit en base a chaque demande).
@@ -56,18 +54,10 @@ function startHeartbeat(ws: WebSocket): void {
   }, 30000);
 }
 
-// Moteur de chat unifie texte + vocal : OpenAI en primaire, Groq en secours (ordre fixe dans
-// ChatEngine.respond(), pas ici). Les deux canaux resolvent leurs modeles par resolveChatModels(npc),
-// seul endroit ou npcs.llm_model est consomme.
+// Moteur de chat unifie texte + vocal : les deux canaux prennent fournisseurs et modeles de
+// chatProviders(npc), seul endroit ou npcs.llm_model est consomme.
 function makeChatEngine(npc: Npc): ChatEngine {
-  const models = resolveChatModels(npc);
-  return new ChatEngine({
-    groqApiKey: process.env.LLM_API_KEY,
-    groqBaseUrl: process.env.LLM_BASE_URL,
-    groqModel: models.groqModel,
-    openaiApiKey: OPENAI_API_KEY,
-    openaiModel: models.openaiModel,
-  });
+  return new ChatEngine(chatProviders(npc));
 }
 
 async function handleTextConnection(
@@ -316,12 +306,6 @@ function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc
     cartesiaVoiceId: npc.voiceId || process.env.CARTESIA_VOICE_ID,
     cartesiaModel: npc.ttsModel || process.env.CARTESIA_MODEL || "sonic-3.6",
     ttsLanguageCode: process.env.TTS_LANGUAGE_CODE || "fr",
-
-    openaiKey: OPENAI_API_KEY,
-    llmApiKey: process.env.LLM_API_KEY || process.env.GROQ_API_KEY,
-    llmModel: resolveChatModels(npc).groqModel,
-    openaiModel: resolveChatModels(npc).openaiModel,
-    llmBaseUrl: process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1",
 
     villageMember: member,
   });

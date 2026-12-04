@@ -1,4 +1,5 @@
-import OpenAI from "openai";
+import { resolveChatModels } from "./chatModels.js";
+import { llmProviders } from "./providers/llmProviders.js";
 
 /**
  * Generation LLM de l'EXTENSION du donjon : les pilleurs creusent de nouvelles salles DERRIERE les
@@ -217,23 +218,9 @@ export async function generateDungeonExtension(planRaw: unknown, items: CatalogI
   const wave = asArray(plan.missions).length + 1;
   const prompt = buildPrompt(plan, items, anchors, wave);
 
-  // Providers : OpenAI (primaire, fiable sur le schema) puis Groq (secours), comme le chat.
-  const providers: Array<{ client: OpenAI; model: string; label: string }> = [];
-  if (process.env.OPENAI_API_KEY) {
-    providers.push({
-      client: new OpenAI({ apiKey: process.env.OPENAI_API_KEY }),
-      model: process.env.OPENAI_FALLBACK_MODEL || "gpt-5.4-mini",
-      label: "openai",
-    });
-  }
-  const groqKey = process.env.LLM_API_KEY || process.env.GROQ_API_KEY;
-  if (groqKey) {
-    providers.push({
-      client: new OpenAI({ apiKey: groqKey, baseURL: process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1" }),
-      model: process.env.DUNGEON_LLM_MODEL || process.env.CHAT_LLM_MODEL || "openai/gpt-oss-120b",
-      label: "groq",
-    });
-  }
+  const chat = resolveChatModels(null);
+  const models = { ...chat, groq: process.env.DUNGEON_LLM_MODEL || chat.groq };
+  const providers = llmProviders().map((p) => ({ client: p.client, model: models[p.id], label: p.id }));
   if (providers.length === 0) return { ok: false, error: "aucune cle LLM configuree" };
 
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

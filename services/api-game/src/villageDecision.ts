@@ -1,5 +1,5 @@
-import OpenAI from "openai";
 import { resolveChatModels } from "./chatModels.js";
+import { llmProviders, type ProviderId } from "./providers/llmProviders.js";
 import { FRENCH_ONLY } from "./villageLanguage.js";
 import { de, formatHour, placeName, villageDecisionContextLines } from "./villagePrompt.js";
 import type { VillageView } from "./villageTypes.js";
@@ -60,24 +60,18 @@ const CALL_TIMEOUT_MS = 30_000;
 export const JSON_ONLY = "Tu generes UNIQUEMENT du JSON strict conforme au schema demande. Aucun texte hors JSON.";
 const GATE_FR: Record<string, string> = { open: "ouverte", closed: "fermee", opening: "en train de s'ouvrir", closing: "en train de se fermer" };
 
-let cachedProviders: { key: string; providers: DecisionProvider[] } | null = null;
-
 export function defaultProviders(): DecisionProvider[] {
-  const models = resolveChatModels(null);
-  const openaiKey = process.env.OPENAI_API_KEY || "";
-  const groqKey = process.env.LLM_API_KEY || process.env.GROQ_API_KEY || "";
-  const groqBase = process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1";
-  const openaiModel = process.env.VILLAGE_LLM_MODEL || models.openaiModel;
+  const chat = resolveChatModels(null);
+  const village = process.env.VILLAGE_LLM_MODEL || "";
   const reasoning = process.env.VILLAGE_LLM_REASONING?.trim() || "";
   const tier = process.env.VILLAGE_LLM_SERVICE_TIER?.trim() || "";
-  const key = [openaiKey, groqKey, groqBase, openaiModel, reasoning, tier, models.groqModel].join("|");
-  if (cachedProviders && cachedProviders.key === key) return cachedProviders.providers;
-  const providers: DecisionProvider[] = [];
-  const params = { ...(reasoning ? { reasoning_effort: reasoning } : FIXED_SAMPLING), ...(tier ? { service_tier: tier } : {}) };
-  if (openaiKey) providers.push({ client: new OpenAI({ apiKey: openaiKey }), model: openaiModel, label: "openai", params });
-  if (groqKey) providers.push({ client: new OpenAI({ apiKey: groqKey, baseURL: groqBase }), model: models.groqModel, label: "groq" });
-  cachedProviders = { key, providers };
-  return providers;
+  const sampling = reasoning ? { reasoning_effort: reasoning } : FIXED_SAMPLING;
+  const settings: Record<ProviderId, Pick<DecisionProvider, "model" | "params">> = {
+    openai: { model: village || chat.openai, params: { ...sampling, ...(tier ? { service_tier: tier } : {}) } },
+    groq: { model: chat.groq },
+    ikhdev: { model: process.env.IKHDEV_VILLAGE_MODEL || village || chat.ikhdev, params: sampling },
+  };
+  return llmProviders().map((p) => ({ client: p.client, label: p.id, ...settings[p.id] }));
 }
 
 export function allowedVerbsFor(kind: DecisionKind, view: VillageView): VerbName[] {

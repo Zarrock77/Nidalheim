@@ -10,6 +10,7 @@ import {
   type VoiceTurnSessionMessages,
   type AudioConfigMessage,
 } from "nidalheim-voice-turn-pipeline";
+import { chatProviders } from "./chatModels.js";
 import { ChatEngine } from "./providers/chatEngine.js";
 import { buildSystemPrompt } from "./systemPrompt.js";
 import { ConversationStore } from "./conversationStore.js";
@@ -44,12 +45,6 @@ export interface VoicePipelineConfig {
   cartesiaModel?: string;
   ttsLanguageCode?: string;
   voiceId?: string;
-
-  openaiKey?: string;
-  llmApiKey?: string;
-  llmModel?: string;
-  openaiModel?: string;
-  llmBaseUrl?: string;
 
   villageMember?: VillageMembership | null;
 }
@@ -215,13 +210,7 @@ export class VoicePipeline {
     this.missionKey = member?.missionKey ?? npc.id;
     this.missionState = acquireMissionState(user.id, this.missionKey);
 
-    const engine = new ChatEngine({
-      groqApiKey: config.llmApiKey,
-      groqBaseUrl: config.llmBaseUrl,
-      groqModel: config.llmModel,
-      openaiApiKey: config.openaiKey,
-      openaiModel: config.openaiModel,
-    });
+    const engine = new ChatEngine(chatProviders(npc));
     const conversationStore = new ConversationStore({ maxHistory: 20 });
     this.pool = new VoicePool(config, npc);
     this.speaker = npc;

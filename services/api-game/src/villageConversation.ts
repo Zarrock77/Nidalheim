@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { SpeechTurn, type StreamingTTS } from "nidalheim-voice-turn-pipeline";
-import { resolveChatModels } from "./chatModels.js";
+import { chatProviders } from "./chatModels.js";
 import { ConversationStore } from "./conversationStore.js";
 import { applyDeterministicMissionActions } from "./missionTool.js";
 import type { MissionState } from "./missionState.js";
@@ -160,14 +160,7 @@ function stageOf(userId: string): Stage {
 
 export function replierFor(npc: Npc): Replier {
   if (deps.replier) return deps.replier(npc);
-  const models = resolveChatModels(npc);
-  return new ChatEngine({
-    groqApiKey: process.env.LLM_API_KEY || process.env.GROQ_API_KEY,
-    groqBaseUrl: process.env.LLM_BASE_URL,
-    groqModel: models.groqModel,
-    openaiApiKey: process.env.OPENAI_API_KEY,
-    openaiModel: models.openaiModel,
-  });
+  return new ChatEngine(chatProviders(npc));
 }
 
 export function parseRouting(raw: unknown, now: number = Date.now()): Routing | null {
