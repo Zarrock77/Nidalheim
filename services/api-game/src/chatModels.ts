@@ -8,11 +8,9 @@ export const DEFAULT_OPENAI_CHAT_MODEL = "gpt-5.4-mini";
 export const DEFAULT_GROQ_CHAT_MODEL = "openai/gpt-oss-120b";
 
 export function resolveChatModels(npc?: Pick<Npc, "llmModel"> | null): ChatModels {
-  const openai = npc?.llmModel?.trim() || process.env.OPENAI_FALLBACK_MODEL || DEFAULT_OPENAI_CHAT_MODEL;
   return {
-    openai,
+    openai: npc?.llmModel?.trim() || process.env.OPENAI_FALLBACK_MODEL || DEFAULT_OPENAI_CHAT_MODEL,
     groq: process.env.CHAT_LLM_MODEL || DEFAULT_GROQ_CHAT_MODEL,
-    ikhdev: process.env.IKHDEV_CHAT_MODEL || openai,
   };
 }
 

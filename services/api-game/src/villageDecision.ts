@@ -62,14 +62,12 @@ const GATE_FR: Record<string, string> = { open: "ouverte", closed: "fermee", ope
 
 export function defaultProviders(): DecisionProvider[] {
   const chat = resolveChatModels(null);
-  const village = process.env.VILLAGE_LLM_MODEL || "";
   const reasoning = process.env.VILLAGE_LLM_REASONING?.trim() || "";
   const tier = process.env.VILLAGE_LLM_SERVICE_TIER?.trim() || "";
-  const sampling = reasoning ? { reasoning_effort: reasoning } : FIXED_SAMPLING;
+  const params = { ...(reasoning ? { reasoning_effort: reasoning } : FIXED_SAMPLING), ...(tier ? { service_tier: tier } : {}) };
   const settings: Record<ProviderId, Pick<DecisionProvider, "model" | "params">> = {
-    openai: { model: village || chat.openai, params: { ...sampling, ...(tier ? { service_tier: tier } : {}) } },
+    openai: { model: process.env.VILLAGE_LLM_MODEL || chat.openai, params },
     groq: { model: chat.groq },
-    ikhdev: { model: process.env.IKHDEV_VILLAGE_MODEL || village || chat.ikhdev, params: sampling },
   };
   return llmProviders().map((p) => ({ client: p.client, label: p.id, ...settings[p.id] }));
 }

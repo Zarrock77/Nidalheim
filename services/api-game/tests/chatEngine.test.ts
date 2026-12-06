@@ -36,28 +36,28 @@ afterEach(() => {
 
 describe("ChatEngine", () => {
   test("asks the first provider, with its own model, and leaves the others alone when it answers", async () => {
-    const first = provider("ikhdev", says("Bonjour."));
-    const second = provider("openai", says("Autre."));
+    const first = provider("first", says("Bonjour."));
+    const second = provider("second", says("Autre."));
     await expect(new ChatEngine([first, second]).respond(MESSAGES)).resolves.toBe("Bonjour.");
-    expect([first.asked, second.asked]).toEqual([["ikhdev-model"], []]);
+    expect([first.asked, second.asked]).toEqual([["first-model"], []]);
   });
 
   test("moves on to the next provider, in the order given, when one fails", async () => {
-    const first = provider("ikhdev", fails("503"));
-    const second = provider("openai", fails("429"));
-    const third = provider("groq", says("Me voila."));
+    const first = provider("first", fails("503"));
+    const second = provider("second", fails("429"));
+    const third = provider("third", says("Me voila."));
     await expect(new ChatEngine([first, second, third]).respond(MESSAGES)).resolves.toBe("Me voila.");
-    expect([first.asked, second.asked, third.asked]).toEqual([["ikhdev-model"], ["openai-model"], ["groq-model"]]);
+    expect([first.asked, second.asked, third.asked]).toEqual([["first-model"], ["second-model"], ["third-model"]]);
   });
 
   test("gives the last error when every provider fails", async () => {
-    const engine = new ChatEngine([provider("ikhdev", fails("503")), provider("openai", fails("429"))]);
+    const engine = new ChatEngine([provider("first", fails("503")), provider("second", fails("429"))]);
     await expect(engine.respond(MESSAGES)).rejects.toThrow("429");
   });
 
   test("does not move on once words have been streamed", async () => {
-    const first = provider("ikhdev", () => stream(["Bon"], "coupure"));
-    const second = provider("openai", () => stream(["Autre."]));
+    const first = provider("first", () => stream(["Bon"], "coupure"));
+    const second = provider("second", () => stream(["Autre."]));
     const heard: string[] = [];
     const reply = new ChatEngine([first, second]).respond(MESSAGES, { stream: true, onDelta: (delta) => heard.push(delta) });
     await expect(reply).rejects.toThrow("coupure");

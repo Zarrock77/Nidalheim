@@ -295,8 +295,8 @@ s'enchaînent donc sans blanc tant qu'une décision prend moins de temps qu'une 
 - Deux files par joueur, vingt-quatre travaux en attente au plus dans chacune : celle de ce qui se passe (scènes,
   suites d'un tour de parole, aube et soir) et celle des notes de mémoire, qui ne retarde donc jamais la première.
   Un appel en vol au plus par file. Une remise à zéro abandonne les notes encore en attente.
-- Le modèle vient de `resolveChatModels` (OpenAI en premier, puis Groq, puis ikhdev ; `LLM_PROVIDER_ORDER` change
-  l'ordre) ; `VILLAGE_LLM_MODEL` surcharge le modèle OpenAI des décisions.
+- Le modèle vient de `resolveChatModels` (OpenAI en premier, Groq en secours) ; `VILLAGE_LLM_MODEL` surcharge
+  le modèle OpenAI des décisions.
 
 ## Le fait `attendance`
 
@@ -343,8 +343,6 @@ donne deux mesures partielles, une par jour.
 | `VILLAGE_SPEECH_MS_PER_CHAR` | `50` | temps compté pour dire une réplique, par caractère (12 s au plus) |
 
 Les clés (`OPENAI_API_KEY`, `LLM_API_KEY`) et le modèle Groq de secours (`CHAT_LLM_MODEL`) sont ceux du chat.
-ikhdev.net (`IKHDEV_API_KEY`), troisième fournisseur, reçoit le modèle et l'effort de raisonnement des décisions
-(`IKHDEV_VILLAGE_MODEL` pour un autre nom de modèle), jamais le niveau de service.
 
 ## Déployer
 

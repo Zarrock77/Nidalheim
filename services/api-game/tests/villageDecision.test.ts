@@ -354,9 +354,6 @@ describe("decision prompts", () => {
 
 describe("defaultProviders", () => {
   const saved = { ...process.env };
-  beforeEach(() => {
-    for (const name of ["IKHDEV_API_KEY", "IKHDEV_CHAT_MODEL", "IKHDEV_VILLAGE_MODEL", "LLM_PROVIDER_ORDER"]) delete process.env[name];
-  });
   afterEach(() => {
     process.env = { ...saved };
   });
@@ -381,29 +378,6 @@ describe("defaultProviders", () => {
     process.env.VILLAGE_LLM_REASONING = "medium";
     process.env.VILLAGE_LLM_SERVICE_TIER = "priority";
     expect(defaultProviders().map((p) => p.params)).toEqual([{ reasoning_effort: "medium", service_tier: "priority" }, undefined]);
-  });
-
-  test("gives ikhdev the decision model and the reasoning effort of OpenAI, never the service tier", () => {
-    process.env.OPENAI_API_KEY = "sk-test";
-    process.env.LLM_API_KEY = "gsk-test";
-    process.env.IKHDEV_API_KEY = "sk-ikh";
-    process.env.CHAT_LLM_MODEL = "fallback-from-env";
-    process.env.VILLAGE_LLM_MODEL = "decision-model";
-    process.env.VILLAGE_LLM_REASONING = "medium";
-    process.env.VILLAGE_LLM_SERVICE_TIER = "priority";
-    const settings = (): unknown[][] => defaultProviders().map((p) => [p.label, p.model, p.params]);
-    expect(settings()).toEqual([
-      ["openai", "decision-model", { reasoning_effort: "medium", service_tier: "priority" }],
-      ["groq", "fallback-from-env", undefined],
-      ["ikhdev", "decision-model", { reasoning_effort: "medium" }],
-    ]);
-    process.env.LLM_PROVIDER_ORDER = "ikhdev";
-    process.env.IKHDEV_VILLAGE_MODEL = "ikhdev-decision-model";
-    expect(settings().map((s) => [s[0], s[1]])).toEqual([
-      ["ikhdev", "ikhdev-decision-model"],
-      ["openai", "decision-model"],
-      ["groq", "fallback-from-env"],
-    ]);
   });
 
   test("has no provider without any key", () => {

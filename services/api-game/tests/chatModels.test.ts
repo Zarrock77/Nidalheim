@@ -2,16 +2,7 @@ import { describe, expect, test, beforeEach, afterEach } from "@jest/globals";
 import { chatProviders, resolveChatModels, DEFAULT_OPENAI_CHAT_MODEL, DEFAULT_GROQ_CHAT_MODEL } from "../src/chatModels.js";
 
 const saved = { ...process.env };
-const VARIABLES = [
-  "OPENAI_FALLBACK_MODEL",
-  "CHAT_LLM_MODEL",
-  "IKHDEV_CHAT_MODEL",
-  "OPENAI_API_KEY",
-  "LLM_API_KEY",
-  "GROQ_API_KEY",
-  "IKHDEV_API_KEY",
-  "LLM_PROVIDER_ORDER",
-];
+const VARIABLES = ["OPENAI_FALLBACK_MODEL", "CHAT_LLM_MODEL", "OPENAI_API_KEY", "LLM_API_KEY", "GROQ_API_KEY"];
 beforeEach(() => {
   for (const name of VARIABLES) delete process.env[name];
 });
@@ -24,7 +15,6 @@ describe("resolveChatModels", () => {
     expect(resolveChatModels({ llmModel: null })).toEqual({
       openai: DEFAULT_OPENAI_CHAT_MODEL,
       groq: DEFAULT_GROQ_CHAT_MODEL,
-      ikhdev: DEFAULT_OPENAI_CHAT_MODEL,
     });
   });
 
@@ -53,23 +43,13 @@ describe("resolveChatModels", () => {
     process.env.CHAT_LLM_MODEL = "groq-env";
     expect(resolveChatModels({ llmModel: "gpt-npc" }).groq).toBe("groq-env");
   });
-
-  test("ikhdev sert le modele OpenAI du PNJ, sauf si le sien est donne", () => {
-    expect(resolveChatModels({ llmModel: "gpt-npc" }).ikhdev).toBe("gpt-npc");
-    process.env.IKHDEV_CHAT_MODEL = "ikh-env";
-    expect(resolveChatModels({ llmModel: "gpt-npc" }).ikhdev).toBe("ikh-env");
-  });
 });
 
 describe("chatProviders", () => {
-  test("donne a chaque fournisseur qui a une cle son modele, dans l ordre demande", () => {
+  test("donne a chaque fournisseur qui a une cle son modele, OpenAI en premier", () => {
     process.env.OPENAI_API_KEY = "sk-test";
     process.env.LLM_API_KEY = "gsk-test";
-    process.env.IKHDEV_API_KEY = "sk-ikh";
     process.env.CHAT_LLM_MODEL = "groq-env";
-    const order = (): string[][] => chatProviders({ llmModel: "gpt-npc" }).map((p) => [p.label, p.model]);
-    expect(order()).toEqual([["openai", "gpt-npc"], ["groq", "groq-env"], ["ikhdev", "gpt-npc"]]);
-    process.env.LLM_PROVIDER_ORDER = "ikhdev";
-    expect(order()).toEqual([["ikhdev", "gpt-npc"], ["openai", "gpt-npc"], ["groq", "groq-env"]]);
+    expect(chatProviders({ llmModel: "gpt-npc" }).map((p) => [p.label, p.model])).toEqual([["openai", "gpt-npc"], ["groq", "groq-env"]]);
   });
 });
