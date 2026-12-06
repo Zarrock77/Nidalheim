@@ -146,7 +146,7 @@ La clé `JWT_SECRET` est partagée entre `api-auth` et `api-game` via `infra/.en
 | JWT **HS256** (vs RS256) | 2 services contrôlés en interne → la symétrique est suffisante et simplifie l'opérationnel (pas de PEM à gérer) |
 | Monorepo **non-workspace** | Chaque service a sa propre lifecycle ; pas de besoin de sharing de code cross-service |
 | **Drizzle** (vs Prisma) | Plus léger, génération SQL explicite, type-safe sans codegen runtime |
-| **OpenAI** en LLM primaire | tool-calling et suivi de consignes fiables, `temperature: 0` + seed supportés (déterminisme démo) ; Groq Llama 70B en secours (rapide et quasi gratuit). Modèle : `gpt-5.4-mini` en vocal et sur le donjon, `gpt-4o-mini` sur le chat écrit (voir [api-game](/docs/backend/services/api-game)) |
+| **OpenAI** en LLM primaire | tool-calling et suivi de consignes fiables, `temperature: 0` + seed supportés (déterminisme démo) ; Groq `openai/gpt-oss-120b` en secours (rapide et quasi gratuit). Modèle : `gpt-5.4-mini` en vocal, sur le chat écrit et sur le donjon (voir [api-game](/docs/backend/services/api-game)) |
 | **Cartesia** (vs ElevenLabs) TTS par défaut | Latency first-chunk < 400ms, connexion WS persistante → pas de handshake par tour |
 | **Registry-based deploy** (vs build-on-VPS) | Build parallèle sur GH runners, rollback par SHA, pas de charge CPU pendant le deploy |
 | Convention **Lyra-style** côté UE5 | Reconnaissable par tout dev UE5, scalable par domaine fonctionnel — sans adopter les patterns lourds (GameFeatures, ExperienceDefinitions). Détails [Client UE5 → Conventions](/docs/unreal-engine/conventions) |

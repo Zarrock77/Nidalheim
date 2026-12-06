@@ -1,4 +1,4 @@
-import OpenAI from "openai";
+import type OpenAI from "openai";
 
 export type ChatPromptMessage = { role: "system" | "user" | "assistant"; content: string };
 
@@ -6,17 +6,13 @@ type SdkMessage = OpenAI.Chat.Completions.ChatCompletionMessageParam;
 type SdkTool = OpenAI.Chat.Completions.ChatCompletionTool;
 type SdkToolCall = OpenAI.Chat.Completions.ChatCompletionMessageToolCall;
 
-export interface ChatEngineConfig {
-  groqApiKey?: string | null;
-  groqBaseUrl?: string;
-  groqModel?: string;
-  openaiApiKey?: string | null;
-  openaiModel?: string;
+export interface ChatProvider {
+  label: string;
+  client: OpenAI;
+  model: string;
 }
 
 export interface ChatRespondOptions {
-  /** Surcharge ponctuelle du modele Groq pour cet appel (ex. npc.llmModel). */
-  model?: string;
   /** Streaming token par token (utilise par la voie vocale pour alimenter le TTS). */
   stream?: boolean;
   onDelta?: (delta: string) => void;
@@ -78,8 +74,8 @@ function normalizeToolCalls(text: string, structured: SdkToolCall[]): { text: st
 
 /**
  * Moteur de chat unifie pour le texte ET le vocal.
- * OpenAI en primaire, bascule sur Groq si OpenAI echoue (cle absente, erreur, rate-limit).
- * Attention : `OPENAI_FALLBACK_MODEL` nomme le modele PRIMAIRE malgre son nom — voir respond().
+ * Les fournisseurs sont essayes dans l'ordre recu (providers/llmProviders.ts) : le suivant prend
+ * le relais quand le precedent echoue (cle refusee, erreur, rate-limit).
  * Function-calling en DEUX phases : un appel "decision" (tools, interne, texte ignore) puis un
  * appel "dialogue" SANS tool -> le texte montre au joueur ne peut pas contenir de fuite d'outil.
  *
@@ -87,32 +83,13 @@ function normalizeToolCalls(text: string, structured: SdkToolCall[]): { text: st
  * secours (sinon le TTS recevrait la reponse en double) — on remonte l'erreur.
  */
 export class ChatEngine {
-  private readonly groq: OpenAI | null;
-  private readonly openai: OpenAI | null;
-  private readonly groqModel: string;
-  private readonly openaiModel: string;
-
-  constructor(cfg: ChatEngineConfig) {
-    this.groq = cfg.groqApiKey
-      ? new OpenAI({ apiKey: cfg.groqApiKey, baseURL: cfg.groqBaseUrl })
-      : null;
-    this.openai = cfg.openaiApiKey ? new OpenAI({ apiKey: cfg.openaiApiKey }) : null;
-    this.groqModel = cfg.groqModel || "llama-3.1-8b-instant";
-    this.openaiModel = cfg.openaiModel || process.env.OPENAI_FALLBACK_MODEL || "gpt-5.4-mini";
-    if (!this.groq && !this.openai) {
-      throw new Error("ChatEngine: aucun provider LLM configure (ni Groq ni OpenAI)");
-    }
+  constructor(private readonly providers: ChatProvider[]) {
+    if (providers.length === 0) throw new Error("ChatEngine: aucun provider LLM configure");
   }
 
   async respond(messages: ChatPromptMessage[], opts: ChatRespondOptions = {}): Promise<string> {
-    // OpenAI en PRIMAIRE (tool-calling fiable, pas de rate-limit agressif, temperature 0 + seed
-    // supportes) ; Groq en secours (rapide mais Llama flanche sur les outils et le tier rate-limite).
-    const providers: Array<{ label: string; client: OpenAI; model: string }> = [];
-    if (this.openai) providers.push({ label: "openai", client: this.openai, model: this.openaiModel });
-    if (this.groq) providers.push({ label: "groq", client: this.groq, model: opts.model || this.groqModel });
-
     let lastErr: unknown;
-    for (const p of providers) {
+    for (const p of this.providers) {
       let emittedAny = false;
       const onDelta = opts.onDelta
         ? (d: string) => { emittedAny = true; opts.onDelta!(d); }
