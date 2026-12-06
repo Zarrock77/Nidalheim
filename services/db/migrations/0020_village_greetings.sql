@@ -1,0 +1,2 @@
+UPDATE "villages" SET "customs" = "customs" || E'\n' || $$- Entre gens du village on se parle comme entre camarades : on se salue quand on se croise, et à la relève celui qui arrive et celui qui s'en va échangent un mot (un salut, bonne garde, ce qu'on a vu pendant sa veille). C'est bref, chacun à sa façon, et jamais deux fois pareil. La retenue demandée plus haut vaut pour les conversations des autres, pas pour ces mots de tous les jours.$$, "updated_at" = now()
+WHERE "id" = 'nidalheim' AND "customs" NOT LIKE '%on se salue quand on se croise%';

@@ -59,8 +59,8 @@ Pipeline `STT → LLM → TTS` streaming bout-en-bout (voir **[Voice pipeline](/
 
 Moteur unifié texte + vocal :
 
-- **Providers** : **OpenAI en primaire**, **Groq en secours** (`llama-3.3-70b-versatile`). Bascule automatique sur erreur — sauf en plein stream (éviter un doublon TTS).
-- ⚠️ **Le modèle OpenAI n'est pas le même sur les deux canaux.** `ChatEngine` est instancié deux fois : `index.ts` (canal `/text`) lui passe un `openaiModel`, qui vaut `gpt-4o-mini` tant que `OPENAI_FALLBACK_MODEL` n'est pas défini — le cas en prod. `audioPipeline.ts` (canal `/audio`) ne le passe pas, donc le default interne de `chatEngine.ts` s'applique : `gpt-5.4-mini`. **Le vocal et l'écrit ne répondent donc pas avec le même modèle**, alors qu'ils partagent l'historique.
+- **Providers** : **OpenAI en primaire**, **Groq en secours** (`openai/gpt-oss-120b`). Bascule automatique sur erreur — sauf en plein stream (éviter un doublon TTS).
+- **Le même modèle OpenAI sur les deux canaux** (depuis le 2026-10-15) : `index.ts` (canal `/text`) passe un `openaiModel` valant `gpt-5.4-mini`, qui est aussi le default interne de `chatEngine.ts` dont hérite `voicePipeline.ts` (canal `/audio`). Avant cette date `/text` répondait en `gpt-4o-mini` alors que les deux canaux partageaient l'historique.
 - ⚠️ La colonne `llm_model` de la table `npcs` est **lue mais jamais consommée** : `npcStore` la remonte, `ChatRespondOptions.model` existe pour elle, mais aucun appelant ne la passe à `respond()`. Changer `llm_model` en base n'a aujourd'hui aucun effet.
 - **Déterminisme** : tous les appels à `temperature: 0` + `seed` fixe — mêmes entrées → mêmes sorties (fiabilité démo).
 - **Aucun tool exposé** : les décisions de gameplay sont prises par le code (voir ci-dessous), le texte du LLM ne peut donc pas fuiter de nom d'outil.
@@ -103,7 +103,7 @@ Le même serveur répond en HTTP à côté du WebSocket : `GET /health` → `{ s
 | `JWT_SECRET` | Secret HS256 partagé avec `api-auth` |
 | `DATABASE_URL` | Postgres (`chat_messages`, `npcs`, quêtes REST) |
 | `OPENAI_API_KEY` | **LLM primaire** (chat + expansion) |
-| `OPENAI_FALLBACK_MODEL` | Modèle OpenAI **primaire**, malgré son nom. Non défini : `/text` prend `gpt-4o-mini`, `/audio` et le donjon `gpt-5.4-mini` |
+| `OPENAI_FALLBACK_MODEL` | Modèle OpenAI **primaire**, malgré son nom. Non défini : `gpt-5.4-mini` sur `/text`, `/audio` et le donjon |
 | `LLM_API_KEY` | Clé Groq — LLM de **secours** (fallback `GROQ_API_KEY`) |
 | `LLM_BASE_URL` | Default `https://api.groq.com/openai/v1` |
 | `CHAT_LLM_MODEL` / `DUNGEON_LLM_MODEL` | Modèles Groq de secours |

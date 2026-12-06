@@ -24,7 +24,7 @@ export class QuestGenerator {
           baseURL: process.env.QUEST_LLM_BASE_URL || process.env.LLM_BASE_URL || undefined,
         })
       : null;
-    this.model = process.env.QUEST_LLM_MODEL || process.env.LLM_MODEL || "llama-3.1-8b-instant";
+    this.model = process.env.QUEST_LLM_MODEL || process.env.LLM_MODEL || "openai/gpt-oss-20b";
   }
 
   async generateStructuredQuest(input: QuestGenerationInput): Promise<QuestData> {
@@ -62,6 +62,9 @@ export class QuestGenerator {
             "Utilise seulement les itemTags fournis pour params.itemTag.",
             "Tu peux utiliser les locationTags uniquement dans le texte narratif ou en params.suggestedLocationTag.",
             "Format Collect params: { itemTag, count, suggestedLocationTag? }.",
+            'Un beat narratif est un OBJET { type, text?, npcId? } ou type est une chaine non vide, par exemple "dialogue" ou "narration". Jamais une chaine seule.',
+            "narrativeBeats et outroBeats sont des tableaux de ces objets ; un tableau vide est accepte.",
+            "Les valeurs entre chevrons du requiredShape sont des exemples de FORME, jamais du contenu : remplace-les par du texte propre a cette quete.",
           ].join("\n"),
         },
         {
@@ -80,14 +83,14 @@ export class QuestGenerator {
               questId: "q_short_unique_id",
               kind: "structured",
               evaluationStrategy: "client",
-              title: "Titre court en francais",
-              summary: "Resume court en francais",
+              title: "<titre court en francais>",
+              summary: "<resume court en francais>",
               issuer: { type: input.issuerNpcId ? "npc" : "board", npcId: input.issuerNpcId },
               rewards: { xp: 100, items: [] },
               stages: [
                 {
                   stageId: "s1",
-                  narrativeBeats: [],
+                  narrativeBeats: [{ type: "dialogue", npcId: input.issuerNpcId ?? "olaf", text: "<replique du PNJ qui confie la quete>" }],
                   objectives: [
                     {
                       objectiveId: "o1",
@@ -99,7 +102,7 @@ export class QuestGenerator {
                   completion: { mode: "all" },
                 },
               ],
-              outroBeats: [],
+              outroBeats: [{ type: "dialogue", npcId: input.issuerNpcId ?? "olaf", text: "<replique du PNJ une fois la quete rendue>" }],
             },
           }),
         },
