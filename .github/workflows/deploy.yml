@@ -124,6 +124,8 @@ jobs:
             LLM_API_KEY=${{ secrets.LLM_API_KEY }}
             LLM_BASE_URL=https://api.groq.com/openai/v1
             LLM_MODEL=openai/gpt-oss-20b
+            VILLAGE_LLM_MODEL=gpt-6-luna
+            VILLAGE_LLM_REASONING=medium
             TTS_PROVIDER=cartesia
             CARTESIA_API_KEY=${{ secrets.CARTESIA_API_KEY }}
             CARTESIA_VOICE_ID=${{ secrets.CARTESIA_VOICE_ID }}
@@ -142,9 +144,9 @@ jobs:
             cd infra
             # Pas de `docker compose pull` : les images sont déjà là, chargées
             # par les jobs de build. Un pull irait chercher un registre absent.
+            docker compose run --rm db-migrate
             docker compose up -d --remove-orphans
             docker compose restart nginx
-            docker compose run --rm db-migrate
 
             # Purge : ne garder que les KEEP_VERSIONS dernières versions de
             # chaque service. `latest` et la version déployée sont épargnés.
@@ -213,6 +215,8 @@ jobs:
             LLM_API_KEY=${{ secrets.LLM_API_KEY }}
             LLM_BASE_URL=https://api.groq.com/openai/v1
             LLM_MODEL=openai/gpt-oss-20b
+            VILLAGE_LLM_MODEL=gpt-6-luna
+            VILLAGE_LLM_REASONING=medium
             TTS_PROVIDER=cartesia
             CARTESIA_API_KEY=${{ secrets.CARTESIA_API_KEY }}
             CARTESIA_VOICE_ID=${{ secrets.CARTESIA_VOICE_ID }}
