@@ -3,10 +3,12 @@ import http from "http";
 import { config } from "dotenv";
 import type { IncomingMessage } from "http";
 import type { Duplex } from "stream";
+import { parseAudioClientMessage } from "./audioMessage.js";
 import { VoicePipeline } from "./voicePipeline.js";
 import { assertJwtSecretConfigured, userFromJwtPayload, verifyToken } from "./auth.js";
 import { ConversationStore } from "./conversationStore.js";
 import { GlossaryStore, loadGlossaryEvent } from "./glossaryStore.js";
+import { startHeartbeat } from "./heartbeat.js";
 import { HttpRouter, sendJson } from "./httpRouter.js";
 import { getNpc } from "./npcStore.js";
 import { ChatEngine } from "./providers/chatEngine.js";
@@ -40,19 +42,6 @@ assertJwtSecretConfigured();
 const expansionInFlight = new Set<string>();
 // Sans etat : une seule instance pour tous les joueurs (le glossaire se lit en base a chaque demande).
 const glossaryStore = new GlossaryStore();
-
-function startHeartbeat(ws: WebSocket): void {
-  let interval: NodeJS.Timeout;
-  ws.on("close", () => clearInterval(interval));
-
-  interval = setInterval(() => {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.ping();
-    } else {
-      clearInterval(interval);
-    }
-  }, 30000);
-}
 
 // Moteur de chat unifie texte + vocal : les deux canaux prennent fournisseurs et modeles de
 // chatProviders(npc), seul endroit ou npcs.llm_model est consomme.
@@ -319,29 +308,10 @@ function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc
   });
 
   clientWs.on("message", (message) => {
-    const str = message.toString();
-    if (str === "COMMIT" || str.includes("COMMIT")) {
-      pipeline.onClientCommit();
-      return;
-    }
-    if (str.startsWith("{")) {
-      try {
-        const ctrl = JSON.parse(str) as { type?: string };
-        if (ctrl && typeof ctrl.type === "string") {
-          if (ctrl.type === "audio_config") {
-            void pipeline.onClientAudioConfig(ctrl as { sample_rate?: number; device?: string; bluetooth_hfp?: boolean });
-            return;
-          }
-        }
-      } catch { /* fall through — treat as audio */ }
-    }
-    if (str.length < 100) return;
-    try {
-      const pcm = Buffer.from(str, "base64");
-      if (pcm.length > 0) pipeline.onClientAudio(pcm);
-    } catch (err) {
-      console.warn(`[pipeline ${user.username}] audio decode error:`, (err as Error)?.message ?? err);
-    }
+    const parsed = parseAudioClientMessage(message.toString());
+    if (parsed.kind === "commit") pipeline.onClientCommit();
+    else if (parsed.kind === "audio_config") void pipeline.onClientAudioConfig(parsed.config);
+    else if (parsed.kind === "audio") pipeline.onClientAudio(parsed.pcm);
   });
 
   clientWs.on("close", () => {
@@ -372,7 +342,7 @@ function main(): void {
 
       const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
       if (url.pathname === "/text" || url.pathname === "/audio") {
-        console.log(`[http ${ip}] ${req.method} ${req.url} - not a WebSocket upgrade, rejecting`);
+        console.log(`[http ${ip}] ${req.method} ${url.pathname} - not a WebSocket upgrade, rejecting`);
         res.writeHead(426, { "Content-Type": "text/plain", "Upgrade": "websocket" });
         res.end("Upgrade Required");
         return;
@@ -398,7 +368,8 @@ function main(): void {
     const token = url.searchParams.get("token");
     const npcIdParam = url.searchParams.get("npc");
 
-    console.log(`[upgrade ${clientIp}] ${request.method} ${request.url} (host=${request.headers.host})`);
+    // Jamais request.url en clair : sa query porte le JWT du joueur.
+    console.log(`[upgrade ${clientIp}] ${request.method} ${path} npc=${npcIdParam ?? "-"} (host=${request.headers.host})`);
 
     if (!token) {
       console.log(`[auth ${clientIp}] REJECTED ${path}: missing token`);
@@ -454,13 +425,18 @@ function main(): void {
     console.log(`/audio`);
   });
 
-  process.on("SIGINT", () => {
+  // Docker arrete un conteneur par SIGTERM. Sans fermer les clients, server.close() attend leurs
+  // connexions sans fin et le conteneur finit tue (SIGKILL) au bout du delai de grace.
+  const shutdown = (): void => {
     console.log("Stopping WebSocket server.");
+    for (const client of wss.clients) client.close(1001, "server shutting down");
     server.close(() => {
       console.log("Server stopped.");
       process.exit(0);
     });
-  });
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
 }
 
 main();

@@ -1,0 +1,213 @@
+# Checklist de publication sur Fab : plugin NidalheimVoiceTurnPipeline
+
+Date : 2026-10-15 (mise à jour le 2026-10-23 : licences Fab, Distribution Agreement et EULA Unreal)
+Plugin : `NidalheimVoiceTurnPipeline` (clone : `C:\Users\jj\NidalheimVoiceTurnPipelinePluginUE5`, copie Perforce : `client\Plugins\NidalheimVoiceTurnPipeline`)
+Statut du document : préparation. Rien n'a été soumis à Fab.
+
+Légende : `[x]` fait, `[ ]` à faire, `[!]` bloqué par une décision d'équipe, `non confirmé` = source officielle non obtenue.
+
+## 0. Limites de la recherche
+
+- Les pages officielles `fab.com/technical-requirements`, `fab.com/o/technical-requirements` et `fab.com/eula` ont répondu **403** au fetch ; `support.fab.com` a échoué sur une erreur de certificat. Les exigences issues de ces pages ne sont donc connues que par les extraits de résultats de recherche (marqués « extrait de recherche »). Elles sont à relire dans le navigateur avant soumission.
+- Mise à jour du 2026-10-23 : le Fab Distribution Agreement (23 février 2026) et l'EULA Unreal ont été lus dans le navigateur le 2026-10-22 (voir la note `Nidalheim_Tech5_Open_Licence_Dependances.md`), et la page officielle des licences Fab le 2026-10-23. La Fab EULA (acheteur) n'a pas été relue ce jour.
+- Les règles Fab changent : cette checklist reflète l'état constaté le 2026-10-15, pas une garantie.
+- L'état du plugin a été lu dans le clone local (`.uplugin`, `Build.cs`, README, CHANGELOG, LICENSE, arborescence, tags git). La copie Perforce n'a pas été re-comparée dans cette passe (la parité des `Source` est annoncée par la demande, non revérifiée ici).
+
+## 1. Exigences Fab constatées (avec source)
+
+| # | Exigence | Source | Confiance |
+|---|---|---|---|
+| E1 | Un plugin de code doit contenir au moins un module de code et offrir une fonctionnalité de base utile par lui-même. | https://dev.epicgames.com/documentation/en-us/fab/asset-file-format-and-structure-requirements-in-fab | lu |
+| E2 | Un plugin de code doit contenir un `.uplugin` et les dossiers `Source`, `Content` et `Config`. Exemple de structure : `Config`, `Content`, `Resources`, `Source/<Module>/{Private,Public,*.build.cs,ThirdParty}`. | même page | lu |
+| E3 | Le projet/plugin est livré en `.zip`, un seul plugin par archive ; lien d'hébergement (Drive, Dropbox, OneDrive) sans authentification, disponible jusqu'à la mise en ligne ; mot de passe éventuel à donner dans les Version Notes. | même page | lu |
+| E4 | Documentation : « thorough documentation » obligatoire pour Tools & Plugins ; carte de démo non requise sauf éléments démontrables. | même page | lu |
+| E5 | Code tiers : doit respecter sa licence et être clairement documenté dans la soumission. | même page | lu |
+| E6 | Nettoyage : noms de fichiers/dossiers en anglais, alphanumériques ; pas de dossiers ou assets inutilisés ; Redirectors nettoyés ; taille &lt; 15 Go ; documentation liée ou dans l'éditeur si nécessaire. | même page | lu |
+| E7 | Chaque version du moteur supportée exige son propre upload du projet `.uplugin` pour un plugin de code (même si le plugin fonctionne sur la dernière version). | https://dev.epicgames.com/documentation/fab/publishing-assets-for-sale-or-free-download-in-fab | lu |
+| E8 | Métadonnées : titre précis (idéalement 30 caractères ou moins), description (quoi, comment, détails techniques ; pas d'identifiants ni de données non publiques), catégorie + sous-catégories, tags, prix de base en USD, déclaration de contenu mature, FAQ optionnelle, fil de forum optionnel. | même page | lu |
+| E9 | Médias : vignette claire ; captures ; le média ne doit pas montrer ce qui n'est pas inclus sans le dire. | même page | lu |
+| E10 | Galerie : images >= 1920 x 1080, &lt; 3 Mo, JPEG/PNG, total 2D &lt; 25 Mo ; vidéos 1920 x 1080, &lt;= 300 Mo, MP4/MOV/WEBM. | https://dev.epicgames.com/documentation/fab/asset-file-format-and-structure-requirements-in-fab (version localisée, résultat de recherche) | extrait de recherche |
+| E11 | Plateformes cibles et déclaration d'usage de l'IA : champs présents dans le formulaire de mise à jour, mais le contenu à déclarer n'est pas détaillé. Décrire plateformes, logiciels et prérequis dans la description. | https://dev.epicgames.com/documentation/fab/publishing-assets-for-sale-or-free-download-in-fab | lu (partiel) |
+| E12 | Revue par Fab (contenu + technique) ; issues : approuvé, modifications demandées, refusé (nouvelle fiche). Les changements de titre/description/médias/fichiers repassent en revue. | même page | lu |
+| E13 | Liens externes autorisés (vidéo promo, bibliothèque de code, page de support EDC) ; le contenu des pages liées peut influer sur la classification « contenu mature ». | même page | lu |
+| E14 | Compte vendeur : compte Fab, acceptation du Fab Distribution Agreement, Creator Code, prestataire de paiement tiers (taxes/versements), étape « Trader Verification » (contenu non détaillé). Part vendeur 88 %, seuil de versement 100 USD. | https://dev.epicgames.com/documentation/en-us/fab/publisher-get-started-in-fab | lu |
+| E15 | Licences proposées au vendeur : deux seulement, CC-BY (gratuit) et Standard (gratuit ou payant). Standard : tiers Personal et Professional obligatoires (le vendeur doit offrir les deux, même prix ou non) ; l'acheteur choisit selon ses revenus (Personal : pas plus de 100 000 USD de revenu brut sur 12 mois ; Professional : plus). Reference Only est une version du tier Personal réservée au contenu UEFN, pas une licence séparée. La licence Marketplace héritée est abandonnée (aucun nouveau produit). CC-BY : gratuit seulement, balise NoAI interdite ; NoAI exige la Standard. Prix : liste prédéfinie en USD, tous terminés en .99 sauf 0,00 ; au-delà de 1500 USD, contacter le support. MIT / open source / licence personnalisée / « Tools & Plugins » : **non mentionnés** par la page. Les droits exacts de l'acheteur sous Standard sont dans la Fab EULA, non relue le 2026-10-23. | https://dev.epicgames.com/documentation/en-us/fab/licenses-and-pricing-in-fab | lu le 2026-10-23 ; MIT sur cette page : absent |
+| E19 | Alternative License (Fab Distribution Agreement) : seule voie pour proposer du contenu open source (donc MIT) sur Fab ; fiche à 0,00 USD et accord d'Epic requis. | Fab Distribution Agreement, 2026-02-23 | lu le 2026-10-22 ; accord d'Epic : non obtenu |
+| E20 | Parité des mises à jour (§3(b)) : une version publiée ailleurs (GitHub, par exemple) doit aussi être mise à jour sur Fab. | Fab Distribution Agreement, §3(b) | lu le 2026-10-22 |
+| E21 | Garantie de droits (§3(a), §13) : le vendeur certifie détenir tous les droits sur le contenu. Indemnisation d'Epic en cas de litige (§16(b)). Lié au blocage #130 (titulaires des droits). | Fab Distribution Agreement | lu le 2026-10-22 |
+| E16 | Le vendeur ne doit pas inclure de contenu, marque ou nom dont il n'est pas propriétaire ou licencié. Sanctions possibles (retrait, suspension). | https://www.fab.com/o/technical-requirements (extrait de recherche) | extrait de recherche |
+| E17 | Epic compile les plugins des vendeurs sur les trois dernières versions majeures du moteur ; les versions plus anciennes sur demande. Chaque module du `.uplugin` doit porter `PlatformAllowList` ou `PlatformDenyList`. | https://support.fab.com/s/article/Fab-Plugin-Compilation-Environment?language=en_US (extrait de recherche) | extrait de recherche |
+| E18 | Retirer `Binaries` et `Intermediate` du plugin avant soumission ; le `.uplugin` doit être un JSON valide. | https://support.fab.com/s/article/Fab-Plugin-Compilation-Troubleshooting?language=en_US (extrait de recherche) | extrait de recherche |
+
+### Non confirmé
+
+- Liste exacte des champs `.uplugin` attendus par Fab (`FriendlyName`, `Description`, `MarketplaceURL`, `DocsURL`, `SupportURL`, `Installed`, `Version`, `VersionName`) : aucune source officielle lue ne les impose ; seuls `PlatformAllowList`/`PlatformDenyList` (E17) sont cités. Le champ `EngineVersion` n'est pas mentionné non plus.
+- Quelles sont « les trois dernières versions majeures » à la date du jour, et si UE 5.8 en fait partie : non confirmé.
+- Tranché par la lecture du 2026-10-22 : MIT sur Fab n'est possible que par l'Alternative License (fiche gratuite, accord d'Epic) ; sinon la fiche est en Standard et l'acheteur reçoit les droits de la Standard, pas ceux du MIT. Reste non confirmé : si Epic accepte en pratique MIT pour un plugin gratuit (question au support Fab). Un message de forum évoquait que le MIT ne s'appliquerait plus une fois la Standard acquise, ce n'est pas une règle d'Epic. Pas un avis juridique.
+- Règles sur un dépôt GitHub public contenant le même code que le produit vendu : non confirmé (E13 autorise les liens vers une « bibliothèque de code », sans plus).
+- Exigence d'une validation/test automatisé par le vendeur (au-delà de « fonctionne comme décrit ») : non confirmé ; la page lue n'impose aucun test propre aux plugins de code.
+- Contenu exact de la déclaration « plateformes cibles » et « usage de l'IA » du formulaire : non confirmé.
+- Prise en charge de Win64 seul : rien ne l'interdit dans les pages lues, mais aucune politique explicite « plateformes minimales » n'a été trouvée. Non confirmé.
+
+## 2. État du plugin et checklist
+
+### 2.1 Structure et `.uplugin`
+
+- [x] Un module de code Runtime (`NidalheimVoiceTurnPipeline`) avec `Private/`, `Public/`, `.Build.cs`, `ThirdParty/` : conforme à la structure type (E1, E2).
+- [x] `PlatformAllowList: ["Win64"]` sur le module (E17).
+- [x] JSON valide, `FileVersion` 3, `CanContainContent: false`, `Installed: false`.
+- [x] `Binaries/` et `Intermediate/` absents du clone (E18) ; à recontrôler juste avant le zip.
+- [ ] **Écart : dossiers `Config/` et `Content/` absents.** E2 annonce `Content` et `Config` obligatoires. Plugin C++ pur : soit créer des dossiers (avec un fichier utile, un dossier vide n'est pas versionné par git), soit demander au support Fab si l'absence est tolérée. Non confirmé que Fab rejette leur absence.
+- [ ] **Écart : pas de `Resources/Icon128.png`.** Aucun dossier `Resources`. L'exemple E2 le liste ; l'icône est la vitrine du plugin dans l'éditeur.
+- [ ] **Écart : `DocsURL` et `MarketplaceURL` vides** dans le `.uplugin`. À renseigner (page de doc ; URL de la fiche Fab après publication). `SupportURL` pointe sur le dépôt GitHub : à confirmer comme canal de support voulu.
+- [ ] `Version` / `VersionName` absents du `.uplugin` alors que le CHANGELOG annonce 0.1.0 : à ajouter (champs standards du descripteur ; exigence Fab non confirmée) et à garder synchrones avec le CHANGELOG.
+- [ ] `CreatedBy: "Zarrock77"` : décider si le nom vendeur Fab (Creator Code) doit apparaître à la place ou en plus.
+- [ ] `EngineVersion: 5.8.0` : confirmer que 5.8 est une version que Fab compile (E17). Le README dit « other versions are untested » : pour publier sur plusieurs versions il faut un upload par version (E7) donc un test par version.
+- [ ] Description du `.uplugin` : longue ; vérifier qu'elle tient dans l'affichage de l'éditeur et reste factuelle.
+
+### 2.2 Code et dépendances
+
+- [x] miniaudio vendorisé sous `ThirdParty/miniaudio` ; licence (domaine public ou MIT-0, à la fin de `miniaudio.h`) mentionnée dans le README (E5).
+- [ ] Documenter le code tiers dans la soumission Fab (champ description / notes) : miniaudio, version et licence, comme l'exige E5.
+- [ ] Vérifier que le plugin compile sur la chaîne de build de Fab : `miniaudio.c` en `.c` avec `MINIAUDIO_IMPLEMENTATION`, Win64 seulement. Aucun test réel sur l'environnement Fab possible avant soumission (non confirmé).
+- [x] Pas de chemins codés en dur ni secrets : `.gitleaks.toml` et hook pre-commit présents ; refaire un scan sur l'archive finale.
+- [ ] Déclarer clairement le prérequis : le plugin n'a de valeur qu'avec un backend implémentant le protocole (paquet Node.js `nidalheim-voice-turn-pipeline`). E1 exige une « fonctionnalité de base » autonome : le client WebSocket + capture/lecture audio la fournit, mais la fiche doit expliquer le prérequis serveur, sinon risque de refus « ne fonctionne pas comme décrit » (E4/E12).
+
+### 2.3 Documentation
+
+- [x] README détaillé (installation, démarrage rapide C++, propriétés, protocole, tests).
+- [ ] Documentation destinée à l'acheteur Fab, hors dépôt Git (E4, E13) : guide de mise en route, exemple de bout en bout, FAQ, procédure de dépannage. Le README est en anglais et renvoie à un backend externe sans hébergement fourni.
+- [ ] Les liens du README (dépôt backend, projet GitHub) doivent rester valides après la publication.
+- [ ] `CHANGELOG.md` : la section `[Unreleased]` contient la voix 3D (non publiée) ; décider si la première version Fab est 0.1.0 ou 0.2.0 et dater en conséquence. Le tag `v0.1.0` existe déjà dans le clone (daté 2026-10-01).
+
+### 2.4 Tests et validation
+
+- [x] Tests d'automatisation présents (`NidalheimVoiceTurnPipeline.*` : routage, spatialiseur, buffer de lecture, composant).
+- [ ] Tests lancés et verts sur la version exacte soumise (rapporter « écrit, non lancé » tant que ce n'est pas fait, conformément à la règle du workspace).
+- [ ] Validation réelle de bout en bout (micro, backend, login) : le CHANGELOG indique qu'elle « still has to be validated in a host project ». À faire avant de promettre « fonctionne comme décrit » (E12).
+- [ ] Test d'installation propre : copier le zip dans un projet vide, activer le plugin, compiler (Development Editor + packaging Win64).
+- [ ] Build de packaging (Shipping) du plugin dans un projet hôte, en plus de l'éditeur.
+
+### 2.5 Fiche Fab (médias et métadonnées)
+
+- [ ] Titre &lt;= 30 caractères idéalement (E8) : « Voice Turn Pipeline » convient.
+- [ ] Vignette, 3 à 6 captures >= 1920 x 1080 (E9, E10), vidéo de démonstration optionnelle.
+- [ ] Catégorie/sous-catégories, tags, description (prérequis : UE 5.8, Win64 seul, backend requis), FAQ.
+- [ ] Prix de base (E8) et déclaration « contenu mature » : non.
+- [ ] Déclaration des plateformes cibles (Win64) et de l'usage de l'IA dans le formulaire (E11 : contenu non confirmé). Le code a été produit avec assistance IA dans cette équipe : vérifier la définition exacte de la déclaration avant de cocher.
+- [ ] Hébergement du zip sans authentification, un seul plugin dans l'archive, sans `Binaries`/`Intermediate`/`.git` (E3, E18).
+
+### 2.6 Compte vendeur
+
+- [!] Qui publie : compte personnel (Zarrock77) ou structure d'équipe ? Le Fab Distribution Agreement, la vérification « Trader Verification », la fiscalité et le versement dépendent du titulaire (E14). Décision d'équipe.
+- [ ] Création du compte Fab, acceptation du Distribution Agreement, Creator Code, paiement/taxes (E14).
+
+## 3. Décisions d'équipe qui bloquent
+
+- [!] **Modèle de licence et de distribution** : le dépôt est MIT et public (README, LICENSE, `CONTRIBUTING`). Fab propose Standard (Personal et Professional obligatoires, payant ou gratuit) ou CC-BY (gratuit) (E15) ; MIT seulement par l'Alternative License (E19). Décision (2026-10-23, Zarrock77) : **(a) Standard** sur Fab, dépôt MIT public inchangé. CC-BY est écartée : faite pour du contenu, pas du logiciel, et gratuite seulement. Variantes écartées : (b) ne pas publier sur Fab, (d) Alternative License. Respecter la parité des mises à jour (E20) et trancher #130 (E21). À confirmer par l'équipe jeudi.
+- [!] **Payant ou gratuit** : l'acheteur de la version gratuite sur Fab retrouve le même code gratuitement sur GitHub ; la proposition de valeur Fab (confort, mises à jour, support) est à définir.
+- [!] **Versions du moteur supportées** : UE 5.8 seul, ou plusieurs versions (un upload et un test par version, E7). Dépend du budget de test.
+- [!] **Plateformes** : Win64 seul (miniaudio/WASAPI). Acceptable pour Fab ? non confirmé. Décider si un support Linux/macOS (autres backends miniaudio) est visé avant publication.
+- [!] **Canal de support** : GitHub Issues (actuel) ou autre ; engagement de réponse.
+- [!] **Position vis-à-vis du backend** : fiche Fab autonome (client seul) ou accompagnée d'un lien vers le paquet Node.js ; impact sur « fonctionne comme décrit » et sur la perception de valeur.
+- [!] **Périmètre « beta » du workspace** : le CLAUDE.md du workspace liste la sauvegarde, le crafting, etc. hors scope ; ce plugin n'est pas listé dans le périmètre beta F01-F24. Confirmer que sa publication Fab est un objectif équipe distinct (Tech5) et non du périmètre beta.
+
+## 4. Ordre de travail proposé
+
+1. Relire dans le navigateur les pages Fab inaccessibles (technical-requirements, EULA, Distribution Agreement, Compilation Environment) et lever les « non confirmé ».
+2. Poser la question licence MIT/Standard au support Fab ; trancher en équipe.
+3. Corriger les écarts du `.uplugin` et de la structure (Resources, Config/Content, Version, URLs).
+4. Lancer les tests, valider un aller-retour vocal réel, packager un projet hôte.
+5. Produire documentation acheteur, médias, fiche ; construire le zip propre.
+6. Soumettre, puis renseigner `MarketplaceURL` après publication (nouvelle version).
+
+
+## Mise à jour du 2026-10-15 : exigences lues sur les pages officielles
+
+Les pages qui répondaient 403 à l'outil de récupération ont été lues dans un navigateur. Sources :
+« Fab Technical Requirements » (https://www.fab.com/o/technical-requirements, « Last Updated: September 21,
+2026 »), le Fab EULA (https://www.fab.com/eula, « Last updated: October 1st, 2024 »), la documentation
+« Licenses and Pricing in Fab » et l'article « (Fab) Plugin Compilation Environment » (daté du 24 janvier 2025).
+Cette section **remplace** les lignes « non confirmé » correspondantes ci-dessus.
+
+### Confirmé (numéros de la page « Technical Requirements »)
+
+| Réf. | Exigence | État du plugin |
+|---|---|---|
+| 4.3.6.a | `EngineVersion` présent dans le `.uplugin` | ✅ `5.8.0` |
+| 4.3.6.b | `PlatformAllowList` ou `PlatformDenyList` dans **chaque module** | ✅ `["Win64"]` |
+| 4.3.6.c | Clé **`FabURL`** dans le `.uplugin`, à renseigner avec l'identifiant du produit une fois soumis | ❌ absente, **impossible avant la création du produit** |
+| 4.3.6.d | Pas de dépendance à un autre plugin créé par un utilisateur | ✅ aucune |
+| 4.3.6.1.a | Code non « closed-source » dès qu'il dépend du code source d'Unreal ; DLL externes autorisées seulement sans référence à Unreal | ✅ tout est en source (miniaudio compilé depuis `miniaudio.c`) |
+| 4.3.6.1.c | Au moins un module C++ | ✅ |
+| 4.3.6.1.d | Doit intégrer UE à des systèmes tiers, exposer de la logique à Blueprint ou ajouter des fonctions éditeur | ✅ intègre UE à un backend WebSocket et à l'audio ; **à défendre dans la description** |
+| 4.3.6.2.a | Aucune erreur ni avertissement conséquent à la compilation | voir « Compilation » ci-dessous |
+| 4.3.6.2.b | Test par `RunUAT BuildPlugin -Plugin=… -Package=… -Rocket`, plugin **hors** du dossier moteur | voir « Compilation » ci-dessous |
+| 4.3.6.2.c | `PCHUsage = UseExplicitOrSharedPCHs` (IWYU) | ✅ dans `Build.cs` |
+| 4.3.6.2.d | Epic ne compile que les **trois dernières versions majeures** du moteur | ⚠️ 5.8 en fait-elle partie ? Non confirmé par une liste d'Epic |
+| 4.2.2.d | **Une version de projet par version de moteur supportée**, chacune avec son propre lien de fichier | à faire par version |
+| 4.2.5 | Déclaration du logiciel tiers + formulaire détaillé pour un plugin de code | à faire : miniaudio 0.11.25, domaine public ou MIT-0 |
+| 4.3.7.3.a | Dossier du plugin **sans dossier inutile ni local** (`Binaries`, `Build`, `Intermediate`, `Saved`) | à faire au packaging |
+| 4.3.7.3.b | Un dossier autre que `Content`, `Resources`, `Source` (ex. `Docs`) exige `Config/FilterPlugin.ini` | sans objet si on ne livre que `Source/` et le `.uplugin` |
+| 4.3.7.3.c | Chemins de fichiers de **170 caractères ou moins** depuis le dossier du plugin | à vérifier au packaging |
+| 4.3.7.3.d | Dépendances tierces dans `Source/<Module>/ThirdParty`, avec preuve d'autorisation | ✅ emplacement conforme ; licence de miniaudio en tête de `miniaudio.h` |
+| 4.3.8 | Documentation en anglais, qui explique l'installation et les prérequis, y compris les logiciels tiers non redistribuables | ✅ README ; **à renforcer** : le backend est requis |
+| 1.8.8.a | Les produits doivent indiquer si des outils d'IA générative ont été utilisés pour les créer | à déclarer (voir la décision à prendre) |
+
+### Ce qui change dans la checklist d'origine
+
+- **`Config/` et `Content/` ne sont pas obligatoires.** L'écart « dossiers absents » de la section 2.1 tombe : la page
+  décrit seulement la structure d'un plugin et n'impose pas d'y mettre des dossiers vides. `Config/FilterPlugin.ini`
+  n'est exigé que si le paquet contient un dossier supplémentaire (4.3.7.3.b).
+- **`MarketplaceURL` n'est pas la clé attendue : c'est `FabURL`** (4.3.6.c). `MarketplaceURL` reste à vide.
+- **Le dépôt Git n'est pas le paquet.** Sa racine contient `.github/`, `.githooks/`, `scripts/`, `CHANGELOG.md`, etc.
+  Le zip à soumettre doit être construit à part : `Source/`, `NidalheimVoiceTurnPipeline.uplugin`, et au plus
+  `LICENSE`, `README.md`, `CHANGELOG.md`.
+
+### Tests
+
+`NidalheimVoiceTurnPipeline.*` lancé le 2026-10-15 avec UE 5.8 en headless (`-nullrhi`), projet du client :
+**7 tests trouvés, 7 réussis, 0 échec** (`Routing`, `Spatializer`, `Speech.BurstPreservesEverySample`,
+`Speech.ConcurrentProducerAndConsumer`, `Speech.PrefillRebufferAndFinalTail`, `Speech.ResetLegacyAndLimits`,
+`Speech.ShortAndConsecutiveReplies`). Le test `Routing` journalise un avertissement attendu (connexion audio
+refusée faute de jeton). Ces tests ne couvrent pas un aller-retour micro → backend → voix : celui-là reste à
+vérifier à la main en PIE.
+
+### Compilation (4.3.6.2.a et 4.3.6.2.b)
+
+`RunUAT.bat BuildPlugin -Plugin=…\NidalheimVoiceTurnPipeline.uplugin -Package=C:\fabpkg -Rocket
+-TargetPlatforms=Win64` lancé le 2026-10-15 avec UE 5.8, le plugin pris dans son clone Git (hors dossier moteur) :
+**BUILD SUCCESSFUL**, cibles `UnrealEditor` (Development) et `UnrealGame` (Shipping), 6 unités compilées dont
+`miniaudio.c`. Les journaux d'UnrealBuildTool ne contiennent **aucun avertissement ni erreur** de compilation ;
+UnrealHeaderTool tourne avec `-WarningsAsErrors`.
+
+Le paquet produit contient `Source/` (dont `ThirdParty/miniaudio`), le `.uplugin` et `Binaries/Win64`
+(**à retirer avant soumission**, 4.3.7.3.a). Les chemins les plus longs du plugin livrable font 86 caractères
+(limite : 170).
+
+Une première tentative avait échoué sur des chemins de plus de 260 caractères parce que le dossier de sortie
+était trop profond : ce n'était pas une erreur du plugin. Compiler vers un chemin court (`C:\fabpkg`).
+
+### Ce qui reste, par ordre
+
+1. **Titulaires des droits (#130) et position d'Epitech** : prérequis de toute publication (voir la note de licence).
+2. Créer le produit dans le portail vendeur, puis ajouter `FabURL` au `.uplugin` (4.3.6.c).
+3. Construire le zip (sans `Binaries`, `Intermediate`, `.github`, `.githooks`, `scripts`) et déclarer miniaudio
+   dans le formulaire de logiciel tiers (4.2.5).
+4. Choisir les versions de moteur supportées : un upload et une version de projet par version (4.2.2.d).
+5. Rédiger la fiche : prérequis (UE 5.8, Win64, backend requis), déclaration d'usage de l'IA (1.8.8.a).
+
+## Mise à jour du 2026-10-23 : paquet prêt, fiche à créer
+
+Décisions de l'équipe (rapportées par Zarrock77 le 2026-10-23) : modèle « GitHub MIT, Fab Standard » validé, fiche **gratuite**, position d'Epitech réglée. Titulaires des droits : les quatre membres (LICENSE et `CreatedBy` des deux dépôts). Conversation vocale de bout en bout : testée en jeu par l'équipe (non revérifiée dans cette passe).
+
+Fait :
+- Icône `Resources/Icon128.png` et installation depuis Fab dans le README (plugin PR #29).
+- Version **0.2.1** (plugin PR #30), release GitHub `v0.2.1` avec le zip `NidalheimVoiceTurnPipeline-0.2.1-UE5.8.zip` (677 513 octets, SHA-256 `493ae279…9244`), téléchargeable sans authentification (HTTP 200 vérifié).
+- Zip : `.uplugin`, `Source/`, `Resources/`, `LICENSE`, `README.md`, `CHANGELOG.md` ; aucun `Binaries`/`Intermediate`/`.git` ; chemin le plus long 113 caractères (limite 170) ; séparateurs `/`.
+- `RunUAT BuildPlugin -Rocket -TargetPlatforms=Win64` sur le contenu exact du zip, UE 5.8.3 : **BUILD SUCCESSFUL, aucun avertissement**.
+- Médias 1920 x 1080 (vignette + 3 visuels explicatifs) et texte de la fiche préparés hors dépôt.
+
+Versions du moteur : **5.8 seulement**. UE 5.6 est installé mais incomplet sur la machine de build (pas de `RunUAT.bat`) : non compilé, donc non proposé.
+
+Reste (humain, compte vendeur Fab) : créer la fiche, envoyer le zip, déclarer miniaudio et l'usage de l'IA, soumettre. Puis ajouter `FabURL` au `.uplugin` (4.3.6.c) dans une 0.2.2.

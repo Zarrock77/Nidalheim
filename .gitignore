@@ -12,3 +12,6 @@
 *.p12
 *.pfx
 keys/
+
+# Rapports de couverture (jest --coverage)
+coverage/

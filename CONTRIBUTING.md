@@ -30,6 +30,22 @@ Chaque service a son propre `.env.example`. Aucun `.env` réel ne doit être
 versionné : `.gitignore` les exclut, le hook `pre-commit` refuse le commit s'il
 détecte un secret, et la CI rescanne tout l'historique.
 
+## Suivi des tâches : le GitHub Project
+
+Ces règles sont **les mêmes** dans le `CONTRIBUTING.md` du dépôt Epitech, de ce dépôt et du client. Celui du
+dépôt Epitech (https://github.com/EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz/blob/main/CONTRIBUTING.md) fait foi ; ce dépôt n'ajoute que ce qui concerne le code (branches, commits, PR,
+qualité). Le tracker est le **GitHub Project « Nidalheim »** (https://github.com/orgs/EpitechPromo2027/projects/1988) : **aucune issue ne se crée sur ce dépôt**.
+
+- **Toute tâche a son issue**, créée avec un formulaire du tracker (issues vierges désactivées) **avant** de commencer.
+- **Méthode Scrum (depuis le 2026-10-28)** : champ de Project `ScrumType` (Epic, User-Story, Task, Bug) et sous-issues natives Epic → User-Story → Task. Une epic regroupe des user stories (« En tant que… je veux… afin de… » + critères d'acceptation) ; **chaque story est découpée en une liste de tâches**. Titres préfixés `Epic:` et `US:` (exception à la règle du titre impératif) ; le Type natif d'une epic ou d'une story est Feature.
+- **Sprints de 2 semaines, jeudi à jeudi**, champ `Sprint` du Project (Sprint 1 = 16–30 oct 2025 ; Sprint 28 = 29 oct–12 nov 2026). Le `Sprint` se pose sur la **story**, pas sur ses tâches, et **une story tient dans un seul sprint**. Point d'équipe chaque jeudi.
+- **Jeudi à jeudi** : une issue commence un jeudi et finit un jeudi (une semaine ou un multiple). Une date externe qui n'est pas un jeudi → échéance interne le jeudi d'avant.
+- **Board** : Backlog → To Do (= cette semaine, assigné et dates obligatoires) → In Progress → In Review → Done. **Pas de milestones.** Une seule Priority (Urgent, High, Medium, Low), celle de l'issue ; Priority, Effort et dates sont des champs natifs de l'issue.
+- **Un Type natif** (Feature, Bug ou Task ; `docs` et `research` sont des labels posés sur une Task) + **au moins un label `area:`** (gameplay, world, ui, art, voice, ai, backend, infra, web, project). Drapeaux : `security`, `extension`, `blocked`.
+- **Titre** en anglais, à l'impératif, sans emoji ni préfixe de périmètre, 70 caractères au plus ; un « Done when » vérifiable.
+- **Clôture** : backend = PR relue par un autre membre, avec `Closes EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#N` ; client (Perforce) = aucune fermeture automatique, l'URL de l'issue va dans la description du changelist et l'issue se ferme à la main avec le numéro de CL (`CL 347`).
+- **Issues closes : archivées, jamais supprimées.** Failles de sécurité : jamais dans une issue, voir `SECURITY.md`.
+
 ## Branches
 
 | Branche | Rôle |
@@ -62,8 +78,8 @@ docs(unreal): documenter les maladies
 
 Une PR est **petite, ciblée, testée et expliquée**. Concrètement :
 
-1. Une issue ou une discussion précède tout changement structurant (schéma DB,
-   protocole WebSocket, format JWT, architecture d'un service).
+1. Une issue du tracker précède tout changement (créée avant de commencer) ; une discussion suffit en plus pour un changement structurant (schéma DB,
+   protocole WebSocket, format JWT, architecture d'un service). La PR cite l'issue (`Closes EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#N`).
 2. La CI doit être verte : typecheck, tests, lint, build, scan de secrets.
 3. Un mainteneur relit avant fusion. On ne fusionne pas sa propre PR sans relecture.
 4. Un changement qui modifie le comportement utilisateur met à jour la doc
@@ -90,6 +106,30 @@ cd services/db       && pnpm i   && pnpm exec tsc --noEmit
 Limites connues, à ne pas aggraver : ESLint ne couvre que `site` et `docs`,
 il n'y a pas de Prettier, et les fins de ligne sont mixtes (LF/CRLF).
 
+## Tests
+
+- **Où** : `services/<service>/tests/<module>.test.ts`, un fichier par module testé
+  (`chatEngine.test.ts` pour `src/providers/chatEngine.ts`). Jest avec ts-jest, en ESM.
+- **Nommage** : `describe` = le module ou la route ; `it` = le comportement attendu, en une phrase
+  (« refuse un compte banni »), pas le nom d'une fonction.
+- **Quand** : toute modification de comportement apporte ses tests **dans la même PR**. Une correction de bug
+  commence par un test qui échoue, puis le correctif le fait passer.
+- **Quoi en premier** : le chemin critique, c'est-à-dire ce dont la panne rend le jeu injouable : la voie vocale
+  (authentification du WebSocket, moteur de chat, pipeline STT puis LLM puis TTS) et le parcours d'authentification
+  (inscription, connexion, refresh, déconnexion).
+- **Sans réseau ni clé** : aucun test n'appelle OpenAI, Groq, Deepgram ou Cartesia. On injecte des clients factices,
+  et un faux Postgres à état quand le test traverse plusieurs requêtes. Ce que ces faux ne couvrent pas (le SQL
+  lui-même, un vrai aller-retour micro vers voix) se vérifie à la main, et la PR le dit.
+- **Couverture** : `npm run test:coverage` ou `pnpm test:coverage`. Les **planchers** de `jest.config.cjs` (globaux,
+  et par fichier pour le chemin critique) font échouer la CI s'ils ne sont plus tenus. Ils sont fixés au niveau mesuré
+  le 2026-10-17 : on les **relève** quand on ajoute des tests, on ne les baisse jamais pour faire passer une PR.
+  Le « global » de Jest ne compte pas les fichiers qui ont leur propre plancher.
+- **Un test qui n'a jamais échoué ne prouve rien** : avant de le fusionner, casser volontairement le code qu'il
+  protège et vérifier qu'il échoue.
+
+Les objectifs de couverture et leur justification sont dans la note de politique de tests du dépôt Epitech
+(`paperase/Objectifs/`) ; ce fichier ne garde que les règles que la CI applique.
+
 ## Migrations de base de données
 
 Une modification de `services/db/src/schema.ts` s'accompagne **toujours** de la
@@ -112,5 +152,4 @@ Voir [SECURITY.md](SECURITY.md).
 ## Décisions
 
 Les décisions techniques se tracent dans les issues et les PR, pas dans les
-messages privés. Une feuille de route courte (Now / Next / Later) vit dans les
-issues jalonnées.
+messages privés. Le plan de travail vit dans les sprints du GitHub Project (voir « Suivi des tâches »).

@@ -16,7 +16,7 @@ services/site/       # Site vitrine + register/login (Next.js 16, React 19, Tail
 services/docs/       # Documentation interne (Nextra 4, admin-only)
 services/admin/      # Console d'administration (Next.js 16, admin-only, lecture seule infra)
 infra/               # Docker Compose, Nginx reverse proxy, .env
-infra/p4d/           # Serveur Perforce (assets UE5) — stack Docker séparé
+infra/p4d/           # Serveur Perforce (assets UE5) + Swarm (revue de code des changelists) — stack Docker séparé
 workspace/           # Copies versionnées de CLAUDE.md et .mcp.json de la RACINE du workspace (voir workspace/README.md)
 ```
 
@@ -24,7 +24,7 @@ workspace/           # Copies versionnées de CLAUDE.md et .mcp.json de la RACIN
 
 ```bash
 # Infra locale
-cd infra && docker compose up -d postgres redis
+cd infra && docker compose up -d postgres
 
 # Migrations
 cd services/db && pnpm migrate
@@ -81,6 +81,13 @@ Règles complètes dans `CONTRIBUTING.md` (qui fait foi) ; gabarit de PR : `.git
 - Branche `main` : auto-deploy production. **Ne jamais pousser directement dessus.**
 - Branche `staging` : auto-deploy staging uniquement (`~/Nidalheim-staging`, scripts lances manuellement)
 - Branches de travail `feat/…`, `fix/…`, `docs/…` ouvertes depuis `staging` ; chemin : PR vers `staging` → validation → PR `staging` → `main`. CI verte et relecture d'un mainteneur avant fusion.
+- **Protection de branche** (depuis le 2026-11-26, issue tracker #238) sur `main` et `staging` : fusion refusée tant que les 7 checks
+  ne sont pas verts (`api-auth — typecheck, tests, build`, `api-game — typecheck, tests, build`, `site — lint, build`, `docs — lint, build`,
+  `admin — lint, build`, `db — typecheck du schéma`, `Scan de l'historique Git`) ; branche à jour avec sa base exigée ; force-push et
+  suppression interdits. **Renommer un job de `ci.yml` ou `gitleaks.yml` bloque toutes les PR** (GitHub attend l'ancien nom) : mettre la
+  protection à jour dans le même temps (`gh api -X PUT repos/Zarrock77/Nidalheim/branches/<branche>/protection`).
+  Pas encore exigés : une relecture approuvée (à ajouter avec le check `Relecture par un autre membre` de la PR #37) ; les admins ne sont
+  pas soumis à la règle (`enforce_admins: false`), donc le propriétaire peut encore forcer avec `gh pr merge --admin`.
 - Commits : conventional commits `<type>(<portée>): <description à l'impératif, en minuscule>` (`feat`, `fix`, `refactor`, `docs`, `chore`, `test`, `style`, `perf` ; portée = le service touché)
 - Ne pas committer : `.env`, `keys/`, `node_modules/`, `dist/`, `.next/`, `.claude/`
 - Ne jamais committer de secret : le hook `.githooks/pre-commit` (gitleaks) refuse le commit,
@@ -94,20 +101,26 @@ Règles complètes dans `CONTRIBUTING.md` (qui fait foi) ; gabarit de PR : `.git
 
 ## Suivi du travail — GitHub Project, une issue par tâche
 
-Règle complète dans le `CLAUDE.md` de la racine du workspace. **Toute la gestion des tâches
-passe par le GitHub Project de l'équipe.** Toute tâche a son issue, créée avant de commencer,
-fermée par le commit ou la PR.
+Règle complète dans le `CLAUDE.md` de la racine du workspace. La référence est le `CONTRIBUTING.md` du dépôt Epitech ;
+celui de ce dépôt la reprend à l'identique et ajoute branches, commits, PR et qualité.
+
+- **Le GitHub Project « Nidalheim » #1988** (https://github.com/orgs/EpitechPromo2027/projects/1988) est le **seul tracker**, client et backend, rattaché au dépôt `EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz`.
+- **Le `CONTRIBUTING.md` du dépôt Epitech** (https://github.com/EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz/blob/main/CONTRIBUTING.md) **fait foi** pour la norme du tracker. `client/CONTRIBUTING.md` et `backend/CONTRIBUTING.md` la reprennent à l'identique et n'ajoutent que ce qui est propre à leur dépôt (Perforce pour le client ; branches, commits, PR et qualité pour le backend). Ne pas la réinventer.
+- **Formulaires d'issue** : ceux du dépôt Epitech (`.github/ISSUE_TEMPLATE/`, issues vierges désactivées). **Gabarit de PR** du backend : `backend/.github/PULL_REQUEST_TEMPLATE.md`, à remplir à chaque PR.
+
+- **Toute tâche a son issue**, créée avec un formulaire du tracker (issues vierges désactivées) **avant** de commencer.
+- **Méthode Scrum (depuis le 2026-10-28)** : champ de Project `ScrumType` (Epic, User-Story, Task, Bug) et sous-issues natives Epic → User-Story → Task. Une epic regroupe des user stories (« En tant que… je veux… afin de… » + critères d'acceptation) ; **chaque story est découpée en une liste de tâches**. Titres préfixés `Epic:` et `US:` (exception à la règle du titre impératif) ; le Type natif d'une epic ou d'une story est Feature.
+- **Sprints de 2 semaines, jeudi à jeudi**, champ `Sprint` du Project (Sprint 1 = 16–30 oct 2025 ; Sprint 28 = 29 oct–12 nov 2026). Le `Sprint` se pose sur la **story**, pas sur ses tâches, et **une story tient dans un seul sprint**. Point d'équipe chaque jeudi.
+- **Jeudi à jeudi** : une issue commence un jeudi et finit un jeudi (une semaine ou un multiple). Une date externe qui n'est pas un jeudi → échéance interne le jeudi d'avant.
+- **Board** : Backlog → To Do (= cette semaine, assigné et dates obligatoires) → In Progress → In Review → Done. **Pas de milestones.** Une seule Priority (Urgent, High, Medium, Low), celle de l'issue ; Priority, Effort et dates sont des champs natifs de l'issue.
+- **Un Type natif** (Feature, Bug ou Task ; `docs` et `research` sont des labels posés sur une Task) + **au moins un label `area:`** (gameplay, world, ui, art, voice, ai, backend, infra, web, project). Drapeaux : `security`, `extension`, `blocked`.
+- **Titre** en anglais, à l'impératif, sans emoji ni préfixe de périmètre, 70 caractères au plus ; un « Done when » vérifiable.
+- **Clôture** : backend = PR relue par un autre membre, avec `Closes EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#N` ; client (Perforce) = aucune fermeture automatique, l'URL de l'issue va dans la description du changelist et l'issue se ferme à la main avec le numéro de CL (`CL 347`).
+- **Issues closes : archivées, jamais supprimées.** Failles de sécurité : jamais dans une issue, voir `SECURITY.md`.
 
 **Les issues vivent sur le dépôt Epitech, pas ici.** Le tracker de l'équipe est
-`EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz` ; il couvre client **et** backend
-(les tâches d'infra du backend y sont, #129 à #140 depuis le 2026-09-18).
+`EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz` ; il couvre client **et** backend.
 `Zarrock77/Nidalheim` ne porte que le code, la CI et les pull requests.
-
-Les règles de contribution sont **déjà définies dans ce dépôt** et font foi : `CONTRIBUTING.md`
-(branches, commits, PR, norme du tracker), formulaires d'issue dans `.github/ISSUE_TEMPLATE/`
-(blank issues désactivées), gabarit de PR. Norme du tracker : un Type natif (Feature, Bug, Task)
-+ au moins un label `area:`, une seule Priority, dates en jeudis, pas de milestones ni de
-sous-issues, titre en anglais à l'impératif.
 
 Une issue ouverte ici n'est pas vue par l'équipe, et **ne pourra pas être déplacée** :
 GitHub refuse le transfert entre un compte personnel et une organisation. Il faudrait la
@@ -115,8 +128,6 @@ recréer à la main. Donc : vérifier le dépôt avant de créer.
 
 Pour fermer une issue du tracker depuis un commit de ce dépôt :
 `Closes EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#N`.
-
-Failles de sécurité : jamais en issue publique, voir `SECURITY.md`.
 
 ## Variables d'environnement
 
@@ -126,7 +137,6 @@ Source de vérité : `infra/.env` (copié depuis `infra/.env.example`, gitignore
 |----------|-------------|-------------|
 | `POSTGRES_USER` / `PASSWORD` / `DB` | postgres, services | Credentials DB |
 | `DATABASE_URL` | api-auth, api-game, db-migrate | Connexion Postgres (construit depuis `POSTGRES_*` dans le compose) |
-| `REDIS_URL` | api-auth | Connexion Redis (default `redis://localhost:6379`) |
 | `JWT_SECRET` | api-auth, api-game | Secret HS256 partagé entre les deux services |
 | `JWT_ACCESS_TOKEN_EXPIRY` / `REFRESH_TOKEN_EXPIRY` | api-auth | Durées tokens (`15m` / `7d` par défaut) |
 | `CORS_ORIGINS` | api-auth | Liste séparée par virgules (default `https://www.nidalheim.com,http://localhost:3000`) |
@@ -198,7 +208,7 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
   - `POST /device/approve` (Bearer auth) → mint un nouveau couple de tokens pour le device
   - `POST /device/deny` (Bearer auth) → refuse l'autorisation
   - `POST /device/token` (no auth) → poll, retourne tokens si approved
-  - State Redis avec TTL 10 min, user_code 8 chars sur alphabet sans I/O/0/1
+  - State en PostgreSQL (`services/devices.ts`), expire après 10 min (`DEVICE_TTL_SEC`) et purgé périodiquement, user_code 8 chars sur alphabet sans I/O/0/1
 - Routes de facteurs forts — passkeys et TOTP :
   - `POST /mfa/verify` (no auth) → deuxième temps du login : `mfaToken` + code → tokens
   - `GET /mfa/status`, `POST /mfa/totp/{setup,activate,disable}`, `POST /mfa/backup-codes` (Bearer)
@@ -221,7 +231,7 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
   page web `/device` qui exige désormais une connexion forte
 - Login accepte **username ou email** comme identifiant
 - JWT **HS256** avec `JWT_SECRET` partagé (le endpoint JWKS a été retiré)
-- Refresh tokens stockés dans Redis avec rotation (TTL 7 jours)
+- Refresh tokens stockés en **PostgreSQL** (table `refresh_tokens`, `services/sessions.ts`) avec rotation (TTL 7 jours). Redis a été abandonné : plus aucune dépendance ni aucun service dans le compose (corrigé le 2026-10-17, ce fichier le disait encore partout)
 - bcrypt 12 rounds
 - Users et `player_profiles` dans PostgreSQL (schéma partagé avec `services/db`)
 
@@ -229,7 +239,7 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
 - Endpoints WS : `/text` (chat LLM simple) et `/audio` (pipeline voice streaming)
 - Auth par query param `?token=<JWT>` (vérif HS256 avec `JWT_SECRET`)
 - Sélection du PNJ via query param `?npc=<id>` (fallback `default` si absent ou inconnu)
-- Heartbeat ping/pong toutes les 30s
+- Heartbeat ping/pong toutes les 30s ; un client sans `pong` au tick suivant est coupé (`terminate`), ce qui libère sa session (`src/heartbeat.ts`)
 - **`/text`** : OpenAI `gpt-5.4-mini` par défaut, historique persistant (table `chat_messages` scopée par `(user_id, npc_id)`)
 - **`/audio`** : Deepgram STT → OpenAI (streaming) → Cartesia TTS (streaming, persistent WS) ou ElevenLabs (per-turn), orchestré via le package externe **`nidalheim-voice-turn-pipeline`** (dépôt public MIT séparé, `Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs`, installé en dépendance git). Le package est générique (aucune connaissance de `ChatEngine`/`ConversationStore`/quêtes) : `src/voicePipeline.ts` le câble avec la logique Nidalheim via un callback `onUtterance` unique (historique, `buildSystemPrompt`, actions de quête déterministes, appel `ChatEngine.respond`) et `onTurnComplete` (persistance du tour). Voir l'issue de suivi de l'extraction : `EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#152`
 - **Un seul `ChatEngine`** pour le texte et le vocal (`providers/chatEngine.ts`) : **OpenAI en primaire, Groq en secours** si OpenAI manque, échoue ou rate-limit (tool-calling fiable, `temperature: 0` + seed supportés). En streaming, une bascule n'a plus lieu dès que du texte est parti — le TTS recevrait la réponse en double
@@ -239,6 +249,9 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
 - **La colonne `llm_model` de la table `npcs` pilote le modèle PRIMAIRE du PNJ** (2026-10-24, #247) : `resolveChatModels(npc)` la lit pour le modèle OpenAI du `ChatEngine` des deux canaux. Renseignée, elle prime sur `OPENAI_FALLBACK_MODEL` ; à NULL, le PNJ prend le défaut, ce qui est le cas des trois PNJ actuels. Elle ne touche PAS au modèle Groq de secours, qui reste piloté par `CHAT_LLM_MODEL` : un nom de modèle Groq posé dans cette colonne serait envoyé à OpenAI et échouerait
 - **Trois usages LLM distincts, ne pas les confondre** : le chat PNJ (**OpenAI** primaire, Groq secours), le générateur de quêtes (`questGenerator.ts`, `LLM_MODEL`, default `openai/gpt-oss-20b` — donc Groq) et l'extension de donjon (`dungeonExpansion.ts`, **OpenAI `gpt-5.4-mini`** primaire, Groq secours)
 - Client envoie `audio_config` pour régler le sample rate STT, `COMMIT` pour finaliser une utterance
+  - Le tri des messages de `/audio` est dans `src/audioMessage.ts` (`parseAudioClientMessage`, testé). `COMMIT` n'est un ordre que dans un message de moins de 100 caractères : ces six lettres sont du base64 valide, une trame audio qui les contenait par hasard finalisait la phrase du joueur en plein milieu
+- Arrêt : `SIGTERM` (envoyé par Docker) et `SIGINT` ferment les clients WebSocket (code 1001) puis le serveur. Avant, seul `SIGINT` était écouté et `server.close()` attendait les connexions ouvertes : le conteneur était tué au bout du délai de grâce. **Non vérifié sur le VPS** (ni testé automatiquement : le code est dans `main()`)
+- Les journaux de connexion écrivent le chemin et le PNJ, jamais `request.url` : sa query porte le JWT. ⚠️ Le `access_log` de nginx (`infra/nginx/`, format `main`, champ `$request`) écrit encore l'URL complète
 - Historique conversationnel par PNJ partagé entre `/text` et `/audio` via `ConversationStore` (Postgres)
 - Chaque PNJ a son propre `system_prompt` + `voice_id` + `llm_model` dans la table `npcs` (cache mémoire process via `npcStore`)
 - **Les trois PNJ sont seedés par migration depuis le 2026-10-25** (`0011_npc_voices`, #248) : `default` (Olaf, gardien du village, voix Antoine), `olaf` (Olaf le forgeron, voix Joris) et `sigrid` (Sigrid la sorcière, voix narratrice). `olaf` et `sigrid` avaient été **insérés à la main en base de production le 2026-04-25** et n'existaient dans aucune migration : une base reconstruite n'aurait eu que `default`. La migration les fige avec `ON CONFLICT DO NOTHING`, donc elle ne touche pas les lignes déjà en place. Depuis `0012_village_organisation`, `olaf` n'est plus forgeron : il est garde du village (même voix, nom « Olaf », fiche de glossaire réécrite), et onze autres villageois existent ; `default` et `sigrid` ne sont pas touchés
@@ -327,6 +340,15 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
   d'administration : sans lui, un mainteneur ayant armé son TOTP recevrait un challenge
   là où NextAuth attend une session, et serait enfermé hors de la documentation
 - Search désactivée (nécessite build pagefind)
+- **Rubrique « Mentorat (Tech 5) »** (`content/mentorat/`) : les livrables du Track Technique remis au
+  mentor. Ce sont des **copies générées** : la source est le dossier `paperase/` du dépôt du tracker.
+  Ne pas éditer les `.mdx` (sauf `index.mdx` et `_meta.ts`, écrits à la main) : corriger dans `paperase/`,
+  puis `./scripts/sync-mentoring.sh <chemin de paperase/>`. Un nouveau document s'ajoute à la table du
+  script et à `_meta.ts`. Le script réécrit ce que MDX refuse dans du Markdown ordinaire (`<https://…>`,
+  `<` de comparaison) et les liens entre documents
+- ⚠️ La documentation est réservée au rôle `admin`, et **ce même rôle ouvre la console d'administration**
+  (modération des comptes). Donner un compte à une personne extérieure pour lire cette rubrique, le mentor
+  par exemple, lui donnerait donc aussi ce pouvoir : il n'existe pas de rôle « lecteur »
 
 ### services/admin (Next.js 16 + NextAuth) — console d'administration
 - Même garde que les docs (`src/proxy.ts`, refus si `role !== "admin"`), mais
@@ -427,11 +449,14 @@ Les process staging sont lances manuellement et lisent `~/Nidalheim-staging/infr
 
 ## Points d'attention
 
-- Tests Jest : `api-auth` (7 suites, 142 tests au 2026-10-07 : gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn) et `api-game` (17 suites, 205 tests au 2026-11-28, dont 8 suites pour l'organisation du village),
+- Tests Jest : `api-auth` (8 suites, 155 tests au 2026-10-17 — gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn, parcours d'authentification complet) et `api-game` (24 suites, 327 tests au 2026-12-06, dont 8 suites pour l'organisation du village, le moteur de chat et sa bascule d'un fournisseur au suivant, et `heartbeat.test.ts`) —
   `npm test` / `pnpm test`. Les tests `api-game` SIMULENT le pool Postgres : aucun test automatique n'exécute le SQL. Celui du glossaire a été vérifié UNE FOIS à la main le 2026-10-06
   (Postgres 16.13 jetable en Docker, les 11 migrations appliquées, le vrai `ConversationStore` et `GlossaryStore` rejoués sur 15 scénarios : découverte unique,
   PNJ sans fiche, id inconnu, réplique la plus récente, dates UTC, reset, cascades) ; ce n'est pas rejouable en CI.
   Aucun test sur `db`, `site`, `docs`
+- Couverture (`npm run test:coverage` / `pnpm test:coverage`, mesurée le 2026-10-17) : `api-auth` 51,8 % des instructions, `api-game` 29,7 %. Les chiffres
+  sont faibles hors du chemin critique : `api-game/src/index.ts` (serveur WebSocket) et `device.ts` d'`api-auth` sont à 0 %. Des **planchers** dans `jest.config.cjs`
+  (globaux et par fichier du chemin critique) font échouer la CI si la couverture baisse ; les relever quand on ajoute des tests, ne jamais les baisser pour faire passer une PR
 - ESLint sur `services/site`, `services/docs` et `services/admin`, pas sur les backends
 - Pas de Prettier configuré
 - Line endings mixtes (LF/CRLF)

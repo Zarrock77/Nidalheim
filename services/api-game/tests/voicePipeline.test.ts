@@ -198,3 +198,18 @@ test("when nobody answers, nothing is said nor stored", async () => {
   expect(finishRoutedTurn).not.toHaveBeenCalled();
   expect(appendTurn).not.toHaveBeenCalled();
 });
+
+test("what the client sends on the audio channel reaches the voice session", async () => {
+  const { pipeline } = makePipeline();
+  const session = (pipeline as unknown as { session: Record<string, jest.Mock> }).session;
+  await pipeline.start();
+  const pcm = Buffer.from([1, 2, 3, 4]);
+  pipeline.onClientAudio(pcm);
+  pipeline.onClientCommit();
+  const settings = { type: "audio_config", sample_rate: 48000 };
+  await pipeline.onClientAudioConfig(settings as never);
+  expect(session.start).toHaveBeenCalledTimes(1);
+  expect(session.onClientAudio).toHaveBeenCalledWith(pcm);
+  expect(session.onClientCommit).toHaveBeenCalledTimes(1);
+  expect(session.onClientAudioConfig).toHaveBeenCalledWith(settings);
+});
