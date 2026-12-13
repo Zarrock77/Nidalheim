@@ -1,6 +1,6 @@
 # Politique de sécurité
 
-Nidalheim est un projet étudiant (EIP Epitech, promo 2027). Il n'y a **aucun
+Nidalheim est un projet étudiant. Il n'y a **aucun
 engagement de délai ni de support**. Cette politique décrit ce que nous faisons
 réellement, pas ce que nous aimerions promettre.
 

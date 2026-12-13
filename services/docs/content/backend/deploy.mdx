@@ -118,7 +118,7 @@ cd ~
 git clone git@github.com:Zarrock77/Nidalheim.git Nidalheim
 cd ~/Nidalheim/infra
 chmod +x init-letsencrypt.sh
-./init-letsencrypt.sh
+LETSENCRYPT_EMAIL=<adresse> ./init-letsencrypt.sh
 ```
 
 Staging, une seule fois apres que `nginx.conf` contient les blocs staging :
@@ -127,8 +127,10 @@ Staging, une seule fois apres que `nginx.conf` contient les blocs staging :
 ssh vps
 cd ~/Nidalheim/infra
 chmod +x init-letsencrypt-staging.sh
-./init-letsencrypt-staging.sh
+LETSENCRYPT_EMAIL=<adresse> ./init-letsencrypt-staging.sh
 ```
+
+`LETSENCRYPT_EMAIL` est l'adresse a qui Let's Encrypt envoie les alertes d'expiration (le depot est public : elle n'est pas ecrite dans les scripts). Sans elle, le compte est cree sans e-mail.
 
 Les scripts staging se lancent ensuite a la main depuis `~/Nidalheim-staging/services/<service>/start-staging.sh`. Les units systemd restent disponibles dans `infra/systemd/` comme option future, mais le workflow ne les restart pas.
 
