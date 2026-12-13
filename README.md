@@ -12,7 +12,7 @@ Backend monorepo du jeu **Nidalheim** (UE5, dark fantasy nordique) : authentific
 | Sécurité | Signalement privé — [SECURITY.md](SECURITY.md) |
 | Versions | [CHANGELOG.md](CHANGELOG.md) |
 
-Projet étudiant (EIP Epitech, promo 2027). Les interfaces peuvent changer sans
+Projet étudiant. Les interfaces peuvent changer sans
 préavis tant que la version `1.0.0` n'est pas publiée.
 
 ## Architecture
