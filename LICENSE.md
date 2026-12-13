@@ -1,13 +1,18 @@
 # Licence
 
-**Copyright (c) 2025-2026 Équipe Nidalheim — EIP Epitech promotion 2027.**
+**Copyright (c) 2025-2026 Équipe Nidalheim.**
 **Tous droits réservés. / All rights reserved.**
 
 ---
 
 ## Titulaires des droits
 
-> *À compléter : nom et prénom de chaque membre de l'équipe.*
+Les membres de l'équipe Nidalheim, coauteurs (par ordre alphabétique du nom) :
+
+- Aymeric Cazals de Fabel
+- Jean-Jacques Delègue
+- Melvyn Gras
+- Merwan Korkmaz
 
 ## Conditions
 
