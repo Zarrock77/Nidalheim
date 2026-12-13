@@ -79,15 +79,17 @@ Production :
 
 ```bash
 chmod +x init-letsencrypt.sh
-./init-letsencrypt.sh
+LETSENCRYPT_EMAIL=<adresse> ./init-letsencrypt.sh
 ```
 
 Staging :
 
 ```bash
 chmod +x init-letsencrypt-staging.sh
-./init-letsencrypt-staging.sh
+LETSENCRYPT_EMAIL=<adresse> ./init-letsencrypt-staging.sh
 ```
+
+`LETSENCRYPT_EMAIL` est l'adresse a qui Let's Encrypt envoie les alertes d'expiration ; elle n'est plus ecrite dans les scripts, le depot etant public. Sans elle, le compte est cree sans e-mail.
 
 Ces scripts creent un certificat dummy pour permettre a nginx de demarrer, demandent ensuite le vrai certificat Let's Encrypt, puis reload nginx.
 
