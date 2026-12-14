@@ -22,11 +22,17 @@ automatique sans preuve d'exploitabilité.
 **N'ouvrez pas d'issue publique.** Une issue est visible de tous et transforme
 un signalement en mode d'emploi.
 
-Deux canaux privés :
+Pour signaler en privé :
 
 1. **GitHub Private vulnerability reporting** — onglet *Security* → *Report a
-   vulnerability*. C'est le canal préféré : le fil reste privé et lié au dépôt.
-2. **Par e-mail** — *à compléter : adresse de contact de l'équipe*.
+   vulnerability*. C'est le canal à utiliser : le fil reste privé et lié au dépôt.
+2. **À défaut** (formulaire indisponible) — contacter un membre de l'équipe via
+   son profil GitHub pour convenir d'un canal privé, **sans décrire la faille** :
+   [WastProd](https://github.com/WastProd),
+   [Zarrock77](https://github.com/Zarrock77),
+   [MelvynGras](https://github.com/MelvynGras),
+   [Merwankorkmaz94](https://github.com/Merwankorkmaz94).
+   L'équipe n'a pas d'adresse e-mail de contact.
 
 ### Ce qu'il nous faut
 
