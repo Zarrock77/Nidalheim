@@ -52,7 +52,7 @@ Tous convergent vers `TryInfect(Disease, Chance, Vector)`.
 
 | Vecteur | Déclencheur | Câblé dans |
 |---------|-------------|------------|
-| `Consumable` | eau croupie, viande crue | `OnConsumedItem()`, appelé par `NidalheimInventoryComponent::UseItemAt` **et** `NidalheimHotbarComponent::ActivateSlot` |
+| `Consumable` | eau croupie, viande crue, baies d'if | `OnConsumedItem()`, appelé par `NidalheimConsumables::Apply` (donc depuis l'inventaire **et** la hotbar) |
 | `Bite` | morsure / griffe d'une créature | `UNidalheimEnemyMeleeAttackAbility`, sur les cibles réellement touchées |
 | `Cold` | exposition loin de tout feu | interne : `UNidalheimFireSubsystem::IsPointNearFire` + `UNidalheimDayNightSubsystem::IsNight` |
 | `Deprivation` | faim / soif à zéro trop longtemps | interne : temps passé sous `Status.Debuff.Starving` / `Dehydrated` |
@@ -73,11 +73,11 @@ if (!Disease->AcceptsVector(Vector))
 
 L'infection est tentée **à l'intérieur de la boucle sur les cibles touchées**, jamais au déclenchement de l'attaque : une morsure esquivée n'infecte pas.
 
-Actuellement câblé : `GA_Wolf_Bite` → `DA_Disease_Infection`, probabilité **0.12**. Une meute enchaîne les morsures et l'infection est la seule maladie létale, d'où une probabilité basse. `GA_Fox_Bite` n'est volontairement pas contagieux : le renard n'est pas un prédateur de meute, en faire un porteur diluerait la menace du loup.
+Actuellement câblé : `GA_Wolf_Bite` → `DA_Disease_Infection`, probabilité **0.12** (valeur lue dans le binaire de l'asset, à confirmer dans l'éditeur). Une meute enchaîne les morsures et l'infection est la seule maladie létale, d'où une probabilité basse. `GA_Fox_Bite` n'est volontairement pas contagieux : le renard n'est pas un prédateur de meute, en faire un porteur diluerait la menace du loup.
 
-### Froid et privation — pas de Blueprint joueur
+### Froid et privation — assets posés en C++
 
-`ANidalheimPlayerCharacter` est instancié **directement en C++** : il n'existe aucun `BP_Player` dans `Content/`. Les deux vecteurs environnementaux n'avaient donc nulle part où être configurés, et leurs assets sont posés dans le constructeur du composant :
+Les maladies des deux vecteurs environnementaux sont posées dans le **constructeur** du composant (`ConstructorHelpers`), pas dans un Blueprint : `BP_NidalheimMetaHumanPlayer` existe mais ne porte que le mesh et les animations du joueur, et les réglages de ses composants vivent dans le code.
 
 ```cpp
 // Source/Nidalheim/Survival/NidalheimDiseaseComponent.cpp
@@ -87,6 +87,22 @@ if (ChillFinder.Succeeded()) { ColdDisease = ChillFinder.Object; }
 ```
 
 Les propriétés restent `EditAnywhere` : un Blueprint dérivé, ou une créature qui porterait ce composant, peut toujours les remplacer.
+
+**L'élixir de résistance au froid vaut un feu** : tant que `Status.Buff.ColdResistance` est actif (buff temporaire, voir [Survie](/docs/unreal-engine/survival)), l'exposition au froid n'avance plus et retombe.
+
+### Réglages du composant
+
+| Propriété | Défaut | Rôle |
+|---|---|---|
+| `TickInterval` | `2.0` | Cadence de la boucle maladie (s), volontairement plus lente que la survie |
+| `ColdDisease` | `DA_Disease_Chill` | Nul = vecteur froid désactivé |
+| `ColdExposureSeconds` | `240` | Exposition continue avant le tirage |
+| `ColdRecoveryRate` | `2` | Vitesse à laquelle le compteur retombe près d'un feu |
+| `bColdOnlyAtNight` | vrai | Le froid ne mord que la nuit |
+| `ColdInfectionChance` | `0.75` | Probabilité au seuil ; le compteur repart à zéro que le tirage passe ou non |
+| `DeprivationDisease` | `DA_Disease_Weakness` | Nul = vecteur privation désactivé |
+| `DeprivationSeconds` | `120` | Temps cumulé sous `Starving` ou `Dehydrated` (les deux à la fois comptent double) |
+| `DeprivationInfectionChance` | `1.0` | Probabilité au seuil |
 
 ## Les quatre voies de guérison
 
@@ -135,14 +151,18 @@ Points qui ne se devinent pas :
 
 ## Les quatre maladies livrées
 
-Assets sous `/Game/Nidalheim/Survival/Diseases/`, un vecteur chacune.
+Assets sous `/Game/Nidalheim/Survival/Diseases/`.
 
 | Asset | Vecteur | Remède | Stades | Létale |
 |-------|---------|--------|--------|--------|
 | `DA_Disease_SwampFever` — Fièvre des marais | consommable douteux | `Cure.Herbal` | 3 | non |
 | `DA_Disease_Infection` — Plaie infectée | morsure | `Cure.Antiseptic` | 3 | **oui** |
 | `DA_Disease_Chill` — Refroidissement | froid sans feu | `Cure.Warmth` | 2 | non |
-| `DA_Disease_Weakness` — Épuisement | privation prolongée | `Cure.Nourishment` | 2 | non |
+| `DA_Disease_Weakness` — Épuisement | privation prolongée, **et** consommable (baies d'if) | `Cure.Nourishment` | 2 | non |
+
+> ⚠️ `DA_Disease_Weakness` sert aussi d'**empoisonnement** aux baies d'if cueillies au village (#512) : son `AllowedVectors` admet `Consumable` depuis le 2026-12-15. Pas de maladie « poison » dédiée : une faiblesse qui se soigne en mangeant suffit. Effet de bord : la guérir, d'où qu'elle vienne, donne la même immunité temporaire.
+
+> ⚠️ `DA_Disease_Infection` n'est référencée par aucun C++ : la morsure ne la transmet que parce que `GA_Wolf_Bite` la porte.
 
 `Cure.Ritual` figure dans les quatre : c'est le soin du PNJ guérisseur, il doit pouvoir traiter n'importe quoi.
 
@@ -163,6 +183,7 @@ Ajoutés au catalogue `UNidalheimItemDatabase` — sans eux, les tags `Cure.*` n
 | Item | Effet |
 |------|-------|
 | `RawMeat` (existant) | infecte à **0.2** — manger cru devient un pari |
+| `YewBerries` | faim +3, inflige `DA_Disease_Weakness` à coup sûr (`InfectionChance` 1.0) |
 | `StagnantWater` | soif +25, infecte à **0.45** — boire ou mourir de soif |
 | `HealingHerbs` | vie +10, `Cure.Herbal` |
 | `Poultice` | vie +15, `Cure.Antiseptic` — le seul recours direct contre la maladie létale |
@@ -194,6 +215,19 @@ Déclarés nativement dans `Core/NidalheimGameplayTags` — un `FGameplayTag` li
 | `OnDiseaseCured` | `(UNidalheimDiseaseDataAsset*)` | Une maladie disparaît |
 
 Le diff passe par le **même code** côté serveur et côté client (`OnRep_ActiveDiseases` appelle `BroadcastDiff`), donc un HUD bindé se comporte identiquement en standalone et en réseau.
+
+## Commandes de test
+
+Absentes d'un build Shipping (`System/NidalheimDevCommands`) :
+
+- `Nidalheim.Infect <maladie>` : `ForceInfect`, sans tirage ni filtre de vecteur, mais **l'incubation s'applique** (30 s par défaut). Sans argument : liste les maladies.
+- `Nidalheim.CureAll` : guérit toutes les maladies.
+
+Les maladies sont trouvées par l'Asset Registry dans leur dossier : dans un build packagé, elles n'y sont que si le dossier est cuit.
+
+## Tests
+
+`Survival/NidalheimDiseaseComponentTests.cpp`, préfixe `Nidalheim.Survival.Disease.*` : validation d'asset, objet consommé, règles d'infection et de guérison, incubation silencieuse, soulagement par le repos, stade selon la progression, pire cas des multiplicateurs.
 
 ## Ce qui reste à faire
 

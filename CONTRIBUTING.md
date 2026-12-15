@@ -51,7 +51,7 @@ qualité). Le tracker est le **GitHub Project « Nidalheim »** (https://github.
 
 | Branche | Rôle |
 |---|---|
-| `main` | Production. Tout push déclenche build GHCR + déploiement VPS |
+| `main` | Production. Tout push déclenche le build des images (sans registre, envoyées au VPS par SSH) + déploiement VPS |
 | `staging` | Préproduction. Tout push met à jour `~/Nidalheim-staging` sur le VPS |
 | `feat/…`, `fix/…`, `docs/…` | Branches de travail, ouvertes depuis `staging` |
 
@@ -101,10 +101,11 @@ cd services/api-auth && npm ci   && npm test  && npm run build
 cd services/api-game && pnpm i   && pnpm typecheck && pnpm test && pnpm build
 cd services/site     && pnpm i   && pnpm lint && pnpm build
 cd services/docs     && pnpm i   && pnpm lint && pnpm build
+cd services/admin    && pnpm i   && pnpm lint && pnpm build
 cd services/db       && pnpm i   && pnpm exec tsc --noEmit
 ```
 
-Limites connues, à ne pas aggraver : ESLint ne couvre que `site` et `docs`,
+Limites connues, à ne pas aggraver : ESLint ne couvre que `site`, `docs` et `admin`,
 il n'y a pas de Prettier, et les fins de ligne sont mixtes (LF/CRLF).
 
 ## Tests

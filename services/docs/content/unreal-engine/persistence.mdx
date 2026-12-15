@@ -10,7 +10,7 @@ Cette page documente les classes système du client UE5 : la sauvegarde par slot
 
 ## `UNidalheimSaveGame` — données sauvegardées
 
-Le `SaveGame` dérive de `USaveGame`. Schéma C++ minimal — il ne sauvegarde que la position du joueur et l'état de l'arbre de talents.
+Le `SaveGame` dérive de `USaveGame`. Il sauvegarde la position du joueur, son niveau et son expérience (`PlayerLevel`, `PlayerExperience`) et l'état de l'arbre de talents. Extrait :
 
 ```cpp
 // Source/Nidalheim/System/NidalheimSaveGame.h
@@ -133,8 +133,8 @@ Deux GameModes dérivent de `AGameModeBase`, un par niveau (jeu vs menu).
 
 | GameMode | Niveau | `DefaultPawnClass` | `PlayerControllerClass` | UI / HUD |
 |----------|--------|--------------------|-------------------------|----------|
-| `ANidalheimGameMode` | Jeu (MainLevel) | `ANidalheimPlayerCharacter` | `ANidalheimPlayerController` | aucun HUD défini dans le GameMode |
-| `ANidalheimMenuGameMode` | Menu (MainMenuLevel) | hérité (`AGameModeBase` par défaut) | hérité (par défaut) | `UNidalheimMainMenuWidget` créé au `BeginPlay` |
+| `ANidalheimGameMode` | Jeu (MainLevel) | `BP_NidalheimMetaHumanPlayer` (repli : `ANidalheimPlayerCharacter`) | `ANidalheimPlayerController` | aucun HUD défini dans le GameMode |
+| `ANidalheimMenuGameMode` | Menu (`/Game/Nidalheim/Menu/Maps/MainMenu`) | hérité (`AGameModeBase` par défaut) | hérité (par défaut) | `UNidalheimMainMenuWidget` créé au `BeginPlay` |
 
 ### `ANidalheimGameMode` (jeu)
 
@@ -144,7 +144,8 @@ Le GameMode principal câble pawn et controller du jeu directement dans son cons
 // Source/Nidalheim/System/NidalheimGameMode.cpp
 ANidalheimGameMode::ANidalheimGameMode()
 {
-    DefaultPawnClass = ANidalheimPlayerCharacter::StaticClass();
+    // charge BP_NidalheimMetaHumanPlayer ; ANidalheimPlayerCharacter n'est qu'un repli
+    DefaultPawnClass = /* BP_NidalheimMetaHumanPlayer_C */ ...;
     PlayerControllerClass = ANidalheimPlayerController::StaticClass();
 }
 ```
@@ -185,6 +186,13 @@ La classe du widget (`MenuWidgetClass`) est exposée `EditDefaultsOnly` et vaut 
 - **Talents niveau 1 au rechargement** : conséquence directe du fait que seuls les noms sont stockés (quirk d'origine conservé).
 - **Index utilisateur fixe `0`** : tous les appels passent par l'index `0` (`UGameplayStatics::*GameToSlot(..., 0)`) — pas de multi-profil.
 - **Il existe un déclencheur automatique** : `ANidalheimSleepPoint` appelle `SaveToSlot(AutoSaveSlotName)` au réveil, et `AutoSaveSlotName` vaut `"Slot1"` **par défaut** — l'auto-save est donc active sans configuration dès qu'un point de sommeil est posé. Cette page affirmait l'inverse. Il n'y a en revanche ni sauvegarde périodique ni checkpoint.
+
+## Autres sauvegardes
+
+- `NidalheimInventory` : sac du joueur (réécrit par le `BeginPlay` du joueur : jamais de vrai joueur dans un test).
+- `NidalheimBestiary` : compteurs du [bestiaire](/docs/unreal-engine/bestiary).
+- `EnhancedInputUserSettings.sav` : touches réassignées (voir [Menus & réglages](/docs/unreal-engine/menus-settings)).
+- Donjon : `slice.json` (voir [Donjon & missions](/docs/unreal-engine/quests)).
 
 ## Voir aussi
 

@@ -9,21 +9,24 @@ Guide pas à pas pour lancer l'ensemble du backend Nidalheim sur ta machine.
 ## Prérequis
 
 - **Node.js 22+**
-- **pnpm 10+** (pour `services/site`, `services/docs`, `services/api-game`, `services/db`)
+- **pnpm 10+** (pour `services/site`, `services/docs`, `services/admin`, `services/api-game`, `services/db`)
 - **npm** (pour `services/api-auth`)
 - **Docker Desktop** (Postgres + nginx + tous les services en prod)
 - Un compte sur les providers IA : [OpenAI](https://platform.openai.com) (LLM primaire), [Deepgram](https://deepgram.com), [Cartesia](https://cartesia.ai), optionnellement [Groq](https://console.groq.com) (LLM de secours) et [ElevenLabs](https://elevenlabs.io)
 
 ## 1 — Cloner + configurer
 
+Le code vit sur le dépôt `Zarrock77/Nidalheim`. Le dépôt Epitech (`EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz`) n'est que le **tracker** (issues, GitHub Project) : on n'y clone pas le backend.
+
 ```bash
-git clone git@github.com:EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz.git
-cd G-EIP-600-PAR-6-1-eip-merwan.korkmaz
+git clone git@github.com:Zarrock77/Nidalheim.git backend
+cd backend
+./scripts/install-git-hooks.sh   # hook gitleaks pre-commit, obligatoire
 
 cp infra/.env.example infra/.env
 ```
 
-Remplir `infra/.env` :
+Remplir `infra/.env` (les commentaires de `infra/.env.example` font foi) :
 
 ```bash
 # Postgres
@@ -32,24 +35,37 @@ POSTGRES_PASSWORD=<mot-de-passe-fort>
 POSTGRES_DB=nidalheim
 
 # Auth
-AUTH_SECRET=$(openssl rand -base64 64)  # NextAuth (docs)
-JWT_SECRET=$(openssl rand -base64 64)   # HS256 partagé api-auth ↔ api-game
+AUTH_SECRET=$(openssl rand -base64 64)        # NextAuth (docs)
+ADMIN_AUTH_SECRET=$(openssl rand -base64 48)  # NextAuth (console admin), distinct d'AUTH_SECRET
+JWT_SECRET=$(openssl rand -base64 64)         # HS256 partagé api-auth ↔ api-game
+
+# Device flow : site qui héberge la page /device
+DEVICE_VERIFICATION_BASE_URL=http://localhost:3000
+
+# Facteurs forts
+MFA_ENCRYPTION_KEY=$(openssl rand -hex 32)    # chiffre les seeds TOTP ; à défaut, dérivée de JWT_SECRET
+MFA_ISSUER=Nidalheim
+WEBAUTHN_RP_ID=                               # vide : déduit de la première origine (localhost) ; nidalheim.com en prod
+WEBAUTHN_RP_NAME=Nidalheim
+WEBAUTHN_ORIGINS=http://localhost:3000
+ADMIN_MFA_REQUIRED=true                       # facteur fort exigé pour /admin/*
 
 # IA
-OPENAI_API_KEY=sk-...       # fallback, rarement utilisé en pratique
-DEEPGRAM_API_KEY=...        # voice STT
 OPENAI_API_KEY=sk-...       # LLM primaire (chat, voice, expansion du donjon)
-LLM_API_KEY=gsk_...         # clé Groq (LLM de secours)
+LLM_API_KEY=gsk_...         # clé Groq (LLM de secours, générateur de quêtes)
+DEEPGRAM_API_KEY=...        # voice STT
 TTS_PROVIDER=cartesia
 CARTESIA_API_KEY=sk_car_...
 CARTESIA_VOICE_ID=...       # voix française recommandée
 ```
 
+> **À vérifier.** `infra/.env.example` porte les valeurs de production (`WEBAUTHN_RP_ID=nidalheim.com`, `DEVICE_VERIFICATION_BASE_URL=https://www.nidalheim.com`) ; les valeurs locales ci-dessus suivent le code (RP ID déduit de la première origine) mais l'enrôlement d'une passkey en local n'a pas été rejoué pour écrire cette page. Changer le RP ID invalide toutes les passkeys déjà enrôlées. Le détail de chaque variable est dans [Variables d'environnement](/docs/backend/env).
+
 ## 2 — Lancer Postgres
 
 ```bash
 cd infra
-docker compose up -d postgres redis
+docker compose up -d postgres
 ```
 
 Vérifier que Postgres accepte les connexions :
@@ -65,7 +81,7 @@ pnpm install
 pnpm migrate
 ```
 
-Crée les tables `users`, `player_profiles` et `chat_messages`. Drizzle crée aussi un schéma `drizzle` avec sa propre table `__drizzle_migrations` pour tracker les migrations déjà appliquées.
+Applique les 21 migrations `0000` → `0020` : comptes et profils, historique de chat, PNJ (dont `default`, `olaf`, `sigrid` et les villageois), glossaire, quêtes, sessions d'auth, modération, facteurs forts, organisation du village. Drizzle crée aussi un schéma `drizzle` avec sa propre table `__drizzle_migrations` pour tracker les migrations déjà appliquées. Liste des tables dans [Base de données](/docs/backend/services/database).
 
 ## 4 — Clés JWT
 
@@ -79,8 +95,9 @@ cd services/api-auth && npm install
 
 # les autres utilisent pnpm
 cd services/api-game && pnpm install
-cd services/site          && pnpm install
-cd services/docs          && pnpm install
+cd services/site     && pnpm install
+cd services/docs     && pnpm install
+cd services/admin    && pnpm install
 ```
 
 ## 6 — Lancer les services
@@ -91,20 +108,25 @@ Chacun dans son propre terminal :
 # API REST Auth (:3001)
 cd services/api-auth && npm run dev
 
-# API WebSocket Game (:3002)
-cd services/api-game && pnpm start
+# API WebSocket Game (:3002) — tsx watch
+cd services/api-game && pnpm dev
 
 # Site vitrine (:3000)
 cd services/site && pnpm dev
 
 # Docs internes (port libre)
 cd services/docs && pnpm dev --port 3004
+
+# Console d'administration (:3005)
+cd services/admin && pnpm dev
 ```
+
+`pnpm start` sur `api-game` lance `dist/index.js` : il exige un `pnpm build` préalable.
 
 ## 7 — Créer ton compte + devenir admin
 
 1. Ouvre http://localhost:3000/register et crée un compte
-2. Passe ton user en `admin` pour accéder aux docs :
+2. Passe ton user en `admin` pour accéder aux docs et à la console :
 
 ```bash
 docker compose -f infra/docker-compose.yml exec postgres psql -U nidalheim -d nidalheim \
@@ -117,6 +139,16 @@ cd services/db && pnpm studio
 ```
 
 3. Login sur http://localhost:3004/login (ou le port où tourne `services/docs`)
+4. Pour la console (http://localhost:3005), il faut en plus un **facteur fort** : enrôle un TOTP ou une passkey depuis http://localhost:3000/settings/security. Sans lui, les routes `/admin/*` répondent `403 admin_mfa_required`. Détail dans [Facteurs forts](/docs/backend/auth-factors).
+
+## 8 — Lancer les tests
+
+```bash
+cd services/api-auth && npm test     # ou npm run test:coverage
+cd services/api-game && pnpm test    # ou pnpm test:coverage
+```
+
+Toujours via `npm test` / `pnpm test`, jamais `npx jest` (les scripts posent `NODE_OPTIONS=--experimental-vm-modules`). Les tests n'appellent aucun provider IA et simulent Postgres. Voir [CI et qualité](/docs/backend/ci-qualite).
 
 ## Structure des ports
 
@@ -126,6 +158,7 @@ cd services/db && pnpm studio
 | 3001 | `api-auth` |
 | 3002 | `api-game` (WebSocket) |
 | 3004 | `services/docs` (Next.js dev, port custom) |
+| 3005 | `services/admin` (Next.js dev) |
 | 5432 | Postgres |
 
 ## Dépannage
@@ -138,7 +171,7 @@ Recréer le volume :
 ```bash
 cd infra
 docker compose down -v
-docker compose up -d postgres redis
+docker compose up -d postgres
 cd ../services/db && pnpm migrate
 ```
 

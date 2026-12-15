@@ -4,7 +4,7 @@ title: Aperçu
 
 # Client UE5 — Aperçu
 
-Le client jeu Unreal Engine 5.8 (`Nidalheim.uproject`) vit dans un **depot Perforce séparé** du monorepo backend (cf [Workflow Perforce](/docs/unreal-engine/perforce)). Il consomme les services backend documentés dans le reste de cette doc :
+Le client jeu Unreal Engine 5.8 (`Nidalheim.uproject`) vit dans un **dépôt Perforce séparé** du monorepo backend (cf [Workflow Perforce](/docs/unreal-engine/perforce)). Il consomme les services backend documentés dans le reste de cette doc :
 
 - **`api-auth`** via REST + Device Authorization Grant pour l'auth joueur ([détails](/docs/unreal-engine/auth))
 - **`api-game`** via WebSocket `/text` et `/audio` pour les PNJ pilotés par IA ([voice pipeline](/docs/backend/voice-pipeline)) et la **génération de quêtes contextuelles** ([Quêtes](/docs/unreal-engine/quests))
@@ -13,101 +13,77 @@ Le module de gameplay est entièrement en **C++** (convention `Nidalheim*`), les
 
 ## Source layout (`Source/Nidalheim/`)
 
-Organisation **Lyra-style** par domaine fonctionnel — pas par classe UE.
+Organisation **Lyra-style** par domaine fonctionnel, pas par classe UE. Arbre résumé : la liste à jour, classe par classe, est dans `client/Source/Nidalheim/CLAUDE.md`.
 
 ```
 Source/Nidalheim/
-├── Nidalheim.h/cpp                  Module + log category (LogNidalheim)
-├── Nidalheim.Build.cs               Dépendances modules + include paths
-│
-├── Auth/                            Device Authorization Grant client
-│   ├── NidalheimAuthTypes.h         Enums + structs Blueprint
-│   ├── NidalheimAuthClient.cpp      HTTP bas niveau
-│   ├── NidalheimAuthStorage.cpp     Persistance tokens
-│   └── NidalheimAuthSubsystem.cpp   UGameInstanceSubsystem — orchestrator
-│
-├── Character/
-│   ├── NidalheimCharacterBase       Base GAS (ASC + Basic/Combat AttributeSets + abilities)
-│   ├── NidalheimPlayerCharacter     Capsule + movement + SurvivalAttributeSet + composant survie
-│   ├── NidalheimEnemyCharacter      Ennemi GAS (cible IA, ability d'attaque, weapons manager)
-│   ├── NidalheimNPCCharacter        PNJ "cerveau" — double WebSocket text+audio (capture miniaudio)
-│   └── NidalheimInGameNPC           PNJ posé en niveau, InteractionSphere → ShowChat
-│
-├── Player/
-│   └── NidalheimPlayerController    IMC mappings (AddMappingContext)
-│
-├── AbilitySystem/                   GAS — convention Nidalheim*
-│   ├── NidalheimAbilitySystemComponent
-│   ├── Abilities/                   Dash, Death, Melee{Attack,Combo,Swing},
-│   │                                ShootProjectile, ReactiveStaminaRegen, WeaponGameplayAbility,
-│   │                                EnemyMeleeAttack, GameplayAbility (base)
-│   ├── Attributes/                  Basic, Combat, Survival (3 attribute sets)
-│   └── Talents/                     NidalheimTalentDataAsset + NidalheimTalentTreeComponent
-│
-├── Weapons/                         WeaponBase → Sword/Bow/Torch, Projectile{Base,Arrow},
-│   │                                WeaponsManagerComponent, NidalheimWeaponTypes.h
-│
-├── Inventory/                       InventoryComponent, HotbarComponent, ItemPickup,
-│   │                                NidalheimItemTypes.h
-│
-├── Survival/                        NidalheimSurvivalComponent (faim/soif, debuffs, Consume/Rest)
-│   │                                NidalheimDisease{Component,DataAsset,Types} (maladies)
-│
-├── AI/                              NidalheimAIController + BTService_CombatUpdate +
-│   │                                BTTask_{ActivateAttackAbility,ClearTarget,FindPatrolPoint}
-│   └── Animals/                     IA animale (pipeline SÉPARÉ) : Wolf/Prey/Bird controllers,
-│                                    WolfPackSubsystem, WolfPackSpawner
-│
-├── Character/Animals/               Faune : Wolf, PackPredator, Prey, DeerStag/Doe, Fox, Pig, Crow
-│
-├── Interaction/                     NidalheimDoorSubsystem, NidalheimSleepPoint,
-│                                    NidalheimSkinnableComponent (depecage), NidalheimInteractable.h
-│
-├── World/                           NidalheimFireSourceComponent + NidalheimFireSubsystem
-│
-├── Settings/                        NidalheimGameUserSettings (source de verite des reglages)
-│
-├── NPC/                             NidalheimNPCRoutineController + NidalheimNPCPointOfInterest
-│
-├── Core/                            NidalheimGameplayTags (tags natifs)
-│
-├── System/                          GameInstance, GameMode, MenuGameMode, QuestSubsystem,
-│   │                                SaveSubsystem + SaveGame, + commandlets éditeur
-│   │                                (AddAimSpinePitch, ResampleBlendSpace, SetMontageSlot,
-│   │                                SetMontageSlot)
-│
-├── UI/
-│   ├── HUD/                         PlayerHUD, HUDWidget, PlayerVitals, AbilitiesBar/Ability,
-│   │                                Crosshair, Status/StatusEffect
-│   ├── Inventory/                   Inventory{Widget,SlotWidget}, Hotbar{Widget,SlotWidget}
-│   ├── Talents/                     TalentTree/Talent/TalentDescription widgets
-│   ├── NidalheimChatSubsystem       ULocalPlayerSubsystem — propriétaire NPC + ChatWidget
-│   ├── NidalheimChatWidget          Slate
-│   ├── NidalheimAuthUISubsystem / NidalheimAuthWidget
-│   ├── NidalheimDeathScreenWidget / NidalheimMainMenuWidget / NidalheimCharacterPreview
-│
-└── ThirdParty/miniaudio/            Header vendored (capture push-to-talk basse latence)
+├── Nidalheim.h/cpp, Nidalheim.Build.cs
+├── Auth/              VIDE depuis le CL 341 : tout est dans Plugins/NidalheimDeviceAuth (ci-dessous)
+├── Audio/             Retours de combat (sons d'impact, secousses, vibrations), rien de la voix
+├── Character/         CharacterBase, PlayerCharacter, EnemyCharacter, NPCCharacter (cerveau du PNJ),
+│   │                  LocomotionAnimInstance
+│   ├── Animals/       Faune : Wolf, PackPredator, Prey, DeerStag/Doe, Fox, Pig, Crow, Dragon
+│   └── NPC/           InGameNPC (corps posé en niveau), apparence et AnimInstance des villageois
+├── Player/            PlayerController, LockOn, actions d'entrée Guard/Kick
+├── AbilitySystem/     ASC, Armor, Guard, Dodge, Stagger, sous-systèmes HitStop/HitReaction/PerfectParry/Riposte
+│   ├── Abilities/     Dash, mêlée, lourde, coup de pied, lance, combos, arc, ennemies, mort…
+│   ├── Attributes/    Basic, Combat, Survival
+│   ├── Progression/   NidalheimLevelComponent (niveau des créatures)
+│   └── Talents/       Arbre de talents + ExperienceComponent
+├── Weapons/           WeaponBase → Sword, Bow, Torch, Axe, DualBlades, Spear, Shield ;
+│                      WeaponsManagerComponent, ExtraWeaponsSubsystem, projectiles
+├── Inventory/         Inventaire, hotbar, placement (TryPlace), catalogue, sauvegarde
+├── Survival/          Survie, maladies, consommables, minuteries de buff
+├── Crafting/          Craft, cuisson au feu (extension)
+├── Glossary/          Glossaire « Personnages » (extension)
+├── Bestiary/          Bestiaire (extension)
+├── Village/           Organisation du village, génération des rues et des maisons, POI
+├── DungeonGen/        Donjon généré (plan JSON du LLM, placement, validation)
+├── NPC/               NidalheimNPCRoutineController (vie autonome des PNJ)
+├── AI/                IA ennemie (Behavior Tree)
+│   └── Animals/       IA animale (pipeline séparé) : loups, proies, oiseaux, dragon
+├── Interaction/       Interface Interactable, portes, dépeçage, point de sommeil
+├── World/             Feu (source, sous-système, feu de camp), remparts, porte, torches murales
+├── Settings/          GameUserSettings (source de vérité des réglages), EnhancedInputUserSettings
+├── Core/              NidalheimGameplayTags (tags natifs)
+├── System/            GameMode, GameInstance, QuestSubsystem, Save, DayNight, DevCommands,
+│                      3 commandlets (AddAimSpinePitch, ResampleBlendSpace, SetMontageSlot)
+└── UI/                Par sous-dossier : Menu/, Menu/Settings/, Auth/, Chat/, HUD/, Inventory/,
+                       Talents/, Crafting/, Glossary/, Rendering/, Accessibility/
 ```
 
-> Le dossier `TP_ThirdPerson/` (template UE5) a été retiré — la logique de prod vit dans les domaines ci-dessus.
+Deux plugins runtime du projet portent le reste du code réseau :
 
-Détails par domaine : [GAS](/docs/unreal-engine/gas), [Armes](/docs/unreal-engine/weapons), [Inventaire](/docs/unreal-engine/inventory), [Survie](/docs/unreal-engine/survival), [Talents](/docs/unreal-engine/talents), [IA ennemie](/docs/unreal-engine/ai-enemy), [Quêtes](/docs/unreal-engine/quests), [HUD](/docs/unreal-engine/hud), [Persistance](/docs/unreal-engine/persistence), [Commandlets](/docs/unreal-engine/commandlets).
+| Plugin | Contenu |
+|---|---|
+| `Plugins/NidalheimDeviceAuth/` | Device Authorization Grant : types, client HTTP, stockage, `UNidalheimAuthSubsystem` et ses tests (voir [Authentification](/docs/unreal-engine/auth)) |
+| `Plugins/NidalheimVoiceTurnPipeline/` | `UNidalheimVoiceTurnPipelineComponent` : WebSockets `/text` + `/audio`, construction de l'URL (`BuildWsUrl`), capture et lecture miniaudio, voix 3D. Plugin MIT, miroir Git `Zarrock77/NidalheimVoiceTurnPipelinePluginUE5` : toute modification faite ici doit y être reportée |
+
+> Les dossiers `TP_ThirdPerson/` (template UE5) et `GameplayAbilitySystem/` (ancienne variante `Base*`) ont été supprimés. `Source/Nidalheim/ThirdParty/miniaudio/` est un dossier vide resté sur disque : miniaudio vit dans le plugin vocal.
+
+Détails par domaine : [GAS](/docs/unreal-engine/gas), [Armes](/docs/unreal-engine/weapons), [Inventaire](/docs/unreal-engine/inventory), [Survie](/docs/unreal-engine/survival), [Talents](/docs/unreal-engine/talents), [IA ennemie](/docs/unreal-engine/ai-enemy), [Quêtes](/docs/unreal-engine/quests), [HUD](/docs/unreal-engine/hud), [Persistance](/docs/unreal-engine/persistence), [Commandlets](/docs/unreal-engine/commandlets), [Village](/docs/unreal-engine/village), [Craft](/docs/unreal-engine/crafting), [Bestiaire](/docs/unreal-engine/bestiary).
 
 ## Build.cs — modules
 
-**Public** : `Core`, `CoreUObject`, `Engine`, `InputCore`, `EnhancedInput`, `AIModule`, `StateTreeModule`, `GameplayStateTreeModule`, `GameplayTasks`, `GameplayTags`, `GameplayAbilities`, `UMG`, `Slate`, `Sockets`, `WebSockets`, `AudioMixer`, `Niagara`, `NiagaraCore`, `ChaosNiagara`, `NetCore`, `NavigationSystem`, `AssetRegistry`, `AnimGraphRuntime`, `CinematicCamera`.
+**Public** : `NidalheimDeviceAuth` et `NidalheimVoiceTurnPipeline` (les deux plugins du projet), `Core`, `CoreUObject`, `Engine`, `InputCore`, `EnhancedInput`, `AIModule`, `StateTreeModule`, `GameplayStateTreeModule`, `GameplayTasks`, `GameplayTags`, `GameplayAbilities`, `UMG`, `Slate`, `Sockets`, `WebSockets`, `AudioMixer`, `Niagara`, `NiagaraCore`, `ChaosNiagara`, `NetCore`, `NavigationSystem`, `AssetRegistry`, `AnimGraphRuntime`, `CinematicCamera`.
 
-**Privé** : `SSL`, `HTTP`, `SlateCore`, `Json`, `JsonUtilities`.
+**Privé** : `SSL`, `HTTP`, `SlateCore`, `Json`, `JsonUtilities`, `HairStrandsCore`, `RenderCore`, `RHI`.
 
-**Éditeur seulement** (`if (Target.bBuildEditor)`) : `UnrealEd`, `AnimGraph`, `BlueprintGraph` — requis par les [commandlets de maintenance d'assets](/docs/unreal-engine/commandlets), jamais linkés en build game/client.
+**Éditeur seulement** (`if (Target.bBuildEditor)`) : `UnrealEd`, `AnimGraph`, `BlueprintGraph`, `Landscape` : pour les [commandlets](/docs/unreal-engine/commandlets) de `System/` et, sous `WITH_EDITOR`, la pose sur le terrain (générateur du village, palissade). Jamais linkés en build game/client.
 
-> ⚠️ Le module `AudioCapture` a été **retiré** : la capture push-to-talk passe désormais par **miniaudio** (header vendored dans `ThirdParty/miniaudio/`, WASAPI uniquement), qui remplace `UAudioCaptureComponent` (latence 150–400 ms via le buffering AudioMixer + USynthComponent).
+> ⚠️ `RenderCore` et `RHI` sont là pour le réglage « Ray tracing » (`IsRayTracingAllowed`, `GIsRHIInitialized`). Un header transmis par `Engine` se compile mais ne se lie pas : appeler une fonction ou lire une globale exportée exige le module en dépendance directe, sinon l'erreur `LNK2019` n'apparaît qu'à l'édition de liens.
 
-`PublicIncludePaths` inclut les sous-dossiers pour permettre les `#include "X.h"` sans préfixe de chemin.
+> ⚠️ Le module `AudioCapture` a été **retiré** : la capture push-to-talk passe par **miniaudio** (WASAPI, Win64 uniquement), qui remplace `UAudioCaptureComponent` (latence 150–400 ms via le buffering AudioMixer). miniaudio n'est plus compilé par le module du jeu : il vit dans le plugin `NidalheimVoiceTurnPipeline`.
 
-> ℹ️ Les include paths morts (`Nidalheim/Audio`, `Nidalheim/Quest`, `Nidalheim/Quest/Objectives`, et le doublon `AbilitySystem/Attributes`) signalés par cette page **ont été nettoyés**. `Build.cs` a depuis gagné `NPC`, `DungeonGen`, `PCG`, `Settings` et `World`.
+`PublicIncludePaths` ajoute la racine et une partie des sous-dossiers (`Character`, `Player`, `UI`, `AbilitySystem`, `AbilitySystem/Attributes`, `AbilitySystem/Abilities`, `System`, `AI`, `Core`, `Weapons`, `Interaction`, `Inventory`, `Survival`, `NPC`, `DungeonGen`, `Settings`, `World`) : leurs `#include "X.h"` marchent sans préfixe. Les autres (`Crafting`, `Glossary`, `Bestiary`, `Village`, `Audio`…) s'incluent avec leur chemin depuis la racine (`#include "Crafting/NidalheimCraftingLogic.h"`).
 
-> ⚠️ Le projet a **deux modules C++**, pas un : `Nidalheim` (runtime) et `NidalheimEditor` (editor-only, ~20 commandlets de maintenance d'assets, jamais linké en build game).
+> ⚠️ Le projet a **deux modules C++** : `Nidalheim` (runtime) et `NidalheimEditor` (editor-only, jamais linké en build game). `NidalheimEditor` porte 15 commandlets de maintenance d'assets (Nanite, mesh et squelette de personnage, retarget, sondes, import de texture, rendu d'icône, matériaux, création des recettes et des fiches du bestiaire…) et des bibliothèques d'outillage (aplanissement du terrain, chemins et maisons du village, récupération du terrain).
+
+## Outillage hors code
+
+- **Plugins MCP** : `ModelContextProtocol` d'Epic (dans l'installation du moteur, `http://127.0.0.1:8000/mcp`) et **Nwiro Integration Kit** (`client/Plugins/NwiroIK_*` et `NwiroPro_*`, versionnés sous Perforce depuis le CL 300, sources seules : le plugin se compile au premier build après sync ; `http://127.0.0.1:5353/mcp`). Les deux ne répondent que si l'éditeur est ouvert.
+- **`.mcp.json` non versionné** : il ne descend pas avec `p4 sync`. S'il manque, le créer à la racine de `client/` avec les deux serveurs ci-dessus (modèle dans `client/CLAUDE.md`).
+- **bluedev** (`../bluedev/`) : décompileur hors ligne des `.uasset`/`.umap` vers JSON, sans éditeur. Utile parce que les assets Perforce sont en lecture seule ou verrouillés par l'éditeur.
 
 ## Configuration runtime
 
@@ -129,9 +105,9 @@ Toute modification de protocole doit être appliquée des **deux côtés** :
 
 | Modification | Côté backend | Côté UE5 |
 |---|---|---|
-| Forme du JWT (claims) | `services/api-auth/src/services/jwt.ts` + `api-game/src/auth.js` | `FNidalheimAuthSubsystem` (lecture des claims) |
-| Query params WebSocket | `services/api-game/src/server.js` | `BuildWsUrl` dans `NidalheimNPCCharacter.cpp` |
-| Endpoints device flow | `services/api-auth/src/routes/device.ts` | `FNidalheimAuthClient` |
+| Forme du JWT (claims) | `services/api-auth/src/services/jwt.ts` + `api-game/src/auth.js` | `UNidalheimAuthSubsystem` (plugin `NidalheimDeviceAuth`) |
+| Query params WebSocket | `services/api-game/src/server.js` | `BuildWsUrl` dans `UNidalheimVoiceTurnPipelineComponent` (plugin `NidalheimVoiceTurnPipeline`) |
+| Endpoints device flow | `services/api-auth/src/routes/device.ts` | `FNidalheimAuthClient` (plugin `NidalheimDeviceAuth`) |
 | Schema `npcs` | `services/db/src/schema/npcs.ts` + migration | `NpcId` UPROPERTY (juste un FString, pas de breaking) |
 | Protocole missions (`mission_sync`, events) | `services/api-game` (`missionState`/`missionTool`) | `ANidalheimNPCCharacter` + `UNidalheimQuestSubsystem` |
 | `JWT_SECRET` rotation | Mettre à jour `infra/.env` sur les deux services | Force re-login (tous les access tokens existants invalidés) |

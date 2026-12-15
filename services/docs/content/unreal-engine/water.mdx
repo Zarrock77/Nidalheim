@@ -1,0 +1,74 @@
+---
+title: Eau (rivières, fleuves, lacs)
+---
+
+# Eau de MainLevel
+
+Rivières, grand fleuve, lacs et étangs de `MainLevel`, posés avec le plugin moteur **Water** (Experimental en UE 5.8,
+activé dans `Nidalheim.uproject`). **Extension, hors périmètre beta** (F01–F24) : c'est de l'habillage, comme la forêt
+et le village (US #517, tâches #518 à #522, CL 507 et 508).
+
+Référence technique (inventaire complet, pièges) : `client/Tools/Environment/Water/CLAUDE.md`. Marche à suivre :
+`client/Tools/Environment/Water/README.md`. Pour Claude Code : skill [`nidalheim-water`](/docs/skills).
+
+## Ce qui est en place
+
+| Élément | Description |
+|---|---|
+| **Grand fleuve** (R2 + R1) | ~5,5 km, de l'étang de source de R2 (ouest du centre) jusqu'à la mer au bord sud, en passant à ~300 m du village. 16 à 72 m de large, 3 à 5 m de fond |
+| **R1, tronçon amont** | Petit affluent de 300 m qui part de l'étang au pied du village et rejoint le fleuve |
+| **R3a, R3b** | Torrents du nord-est qui rejoignent le fleuve |
+| **R4** | Torrent du sud-ouest, rejoint le fleuve près de la mer |
+| **Étang du village** | 90 × 60 m, ~210 m au nord du rempart |
+| **Lac B** | Grand lac du sud-est, 340 × 220 m |
+| **Lac C** | Lac d'altitude à l'est, 140 × 140 m |
+| **Étangs de source** | Un par rivière : chaque cours d'eau part d'un étang, jamais du milieu d'une pente |
+
+Les acteurs sont rangés dans le dossier **`Eau`** de l'Outliner (`Eau_Riviere_*`, `Eau_Lac_*`, `Eau_Etang_*`), avec la
+`WaterZone` et le `Landscape_WaterBrushManager` que le plugin crée à la première pose.
+
+Pas de **pêche**, de **nage** ni de **boisson à la rivière** : ce serait du gameplay (soif, économie) avec sa propre
+issue et ses tests. Le fleuve est placé pour une pêche future (large, près du village).
+
+## Comment c'est construit
+
+- **Tracés calculés sur le relief** (`hydro.py`, hors éditeur) : relevé des altitudes tous les 8 m, remplissage des
+  cuvettes, écoulement D8, surface de bassin versant. On choisit sur une carte, l'outil trace la rivière vers l'aval.
+- **Lit creusé dans le terrain** par le pinceau du plugin (un *Edit Layer* d'eau ajouté au terrain) ; le niveau de
+  l'eau ne remonte jamais vers l'aval.
+- **Formes naturelles** : contour irrégulier des lacs (`shapes.py`, une graine par lac), largeur des rivières qui varie
+  le long du cours, sortie d'étang évasée.
+- **Rendu par maillage statique** : le maillage d'eau normal du plugin ne dessine rien dans ce projet (cause non
+  trouvée) ; chaque corps d'eau utilise son maillage statique.
+- **Couleur** : instances de matériau du projet (`Content/Nidalheim/Environment/Water/`), enfants des matériaux du
+  moteur, qui ne sont jamais modifiés. Bleu-vert sombre, réglé surtout par `Absorption`.
+- **Forêt dégagée** autour de l'eau par des splines de dégagement (voir [Forêt PCG](/docs/unreal-engine/forest-pcg)).
+
+## Modifier l'eau
+
+Tout passe par les scripts de `client/Tools/Environment/Water/`, lancés dans l'éditeur ouvert sur `MainLevel` par le
+serveur MCP de Nwiro :
+
+| Je veux | Fichier ou fonction |
+|---|---|
+| Une nouvelle rivière | `hydro.py trace`, puis `hydro.py pond` (étang de source) et `hydro.py widths` ; déclarer dans `RIVERS` de `place_water.py` |
+| Un lac plus grand, déplacé | demi-axes ou centre dans `LAKES`, puis `place_lake` et `fit_pond_level` |
+| Une forme plus naturelle | graine dans `LAKE_SEEDS` ; amplitudes dans `shapes.HARMONICS` |
+| Une rivière plus large | `width_base` dans `river_<nom>.json`, puis `hydro.py widths` |
+| Une autre couleur | `WATER_COLOR` dans `place_water.py`, puis `set_color()` |
+
+Après chaque pose : contrôles chiffrés (`check_terrain`, `check_water`, `check_forest`), enregistrement de l'eau **et
+du terrain avant** de régénérer la forêt, jamais le terrain après.
+
+## Pièges à connaître
+
+- **Le terrain peut être écrasé** si une rivière est modifiée par script sans prévenir le plugin : fermer l'éditeur
+  **sans enregistrer**. Les outils font l'appel nécessaire et contrôlent le terrain après chaque pose.
+- **Le terrain modifié par le pinceau n'est pas marqué à enregistrer** par le moteur : l'outil le fait (`save(True)`).
+- **Un seul éditeur** ouvert sur le projet, et **au premier plan** pour juger l'eau à l'écran : la texture d'information
+  de l'eau ne se recalcule que pendant le rendu du vrai viewport.
+- **Les 257 morceaux de terrain** entrent dans le changelist à la première pose : le plugin ajoute un calque à tout le
+  terrain, même si les altitudes ne changent qu'autour de l'eau.
+
+**Non vérifié en jeu** : comportement du joueur dans l'eau, sons, coût GPU, navigation des PNJ et des animaux près des
+berges.

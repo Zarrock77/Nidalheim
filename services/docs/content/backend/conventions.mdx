@@ -17,7 +17,7 @@ title: Conventions
 
 ## TypeScript
 
-- **Strict** activé partout (sauf `services/api-game` qui est JS ESM pur)
+- **Strict** activé partout, `services/api-game` compris (migré depuis le JavaScript ESM, compilé par `tsc` vers `dist/`)
 - `noImplicitAny`, `strictNullChecks`, etc. par défaut
 - Import de fichiers locaux : extension `.js` explicite en backend ESM
   ```ts
@@ -34,7 +34,7 @@ title: Conventions
 | Élément | Convention | Exemple |
 |---------|-----------|---------|
 | Variables / fonctions | `camelCase` | `signAccessToken`, `userId` |
-| Classes / composants React | `PascalCase` | `AudioPipeline`, `Navigation` |
+| Classes / composants React | `PascalCase` | `VoicePipeline`, `Navigation` |
 | Constantes | `UPPER_SNAKE_CASE` | `JWT_SECRET`, `KEEPALIVE_INTERVAL_MS` |
 | Fichiers TS (code) | `camelCase.ts` | `jwt.ts`, `loadEnv.ts` |
 | Fichiers composants React | `PascalCase.tsx` | `Navigation.tsx`, `AuthForm.tsx` |
@@ -43,29 +43,50 @@ title: Conventions
 
 ## Git
 
+Le `CONTRIBUTING.md` du dépôt fait foi ; résumé ici.
+
 ### Branches
-- `main` — auto-deploy production
+- `main` — auto-deploy production. **On ne pousse jamais directement dessus.**
 - `staging` — auto-deploy staging uniquement
-- Feature branches : `feat/<short-desc>` ou `fix/<short-desc>` (pas enforced)
+- Branches de travail `feat/…`, `fix/…`, `docs/…`, ouvertes **depuis `staging`**
+- Chemin : PR vers `staging` → validation → PR `staging` → `main`
+
+**Protection de branche** sur `main` et `staging` : fusion refusée tant que les **7 checks** ne sont pas verts
+(`api-auth — typecheck, tests, build`, `api-game — typecheck, tests, build`, `site — lint, build`, `docs — lint, build`,
+`admin — lint, build`, `db — typecheck du schéma`, `Scan de l'historique Git`), branche à jour avec sa base exigée,
+force-push et suppression interdits. Renommer un job de `ci.yml` ou `gitleaks.yml` bloque toutes les PR tant que la
+protection n'est pas mise à jour. Voir [CI et qualité](/docs/backend/ci-qualite).
 
 ### Commits — conventional commits
 
-| Prefix | Usage |
-|--------|-------|
-| `feat:` | Nouvelle fonctionnalité |
-| `fix:` | Bug fix |
-| `refactor:` | Refactor sans changement fonctionnel |
-| `docs:` | Doc uniquement |
-| `chore:` | Maintenance (deps, config, CI) |
-| `ci:` | Changement CI/CD |
-| `perf:` | Optim perf |
-
 Format :
 ```
-<type>: <description courte (impératif, ≤70 chars)>
+<type>(<portée>): <description à l'impératif, en minuscule>
 
 [body optionnel — expliquer le POURQUOI, pas le QUOI]
 ```
+
+| Type | Usage |
+|--------|-------|
+| `feat` | Nouvelle fonctionnalité |
+| `fix` | Bug fix |
+| `refactor` | Refactor sans changement fonctionnel |
+| `docs` | Doc uniquement |
+| `chore` | Maintenance (deps, config, CI) |
+| `test` | Tests uniquement |
+| `style` | Mise en forme sans changement de code |
+| `perf` | Optim perf |
+
+Portée : le service touché (`api-game`, `api-auth`, `db`, `site`, `docs`, `admin`, `infra`). Exemple :
+`fix(api-auth): rejeter un refresh token révoqué`.
+
+Pour fermer une issue du tracker depuis ce dépôt : `Closes EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#N`.
+
+### Secrets
+
+Le hook `.githooks/pre-commit` (gitleaks) refuse un commit qui contient un secret. L'activer une fois après le clone :
+`./scripts/install-git-hooks.sh`. En CI, `gitleaks.yml` rescanne tout l'historique. Règles : `.gitleaks.toml` ;
+exclusions justifiées : `.gitleaksignore`.
 
 ### Ne pas committer
 
@@ -80,6 +101,7 @@ Format :
 | `services/db` | pnpm |
 | `services/site` | pnpm |
 | `services/docs` | pnpm |
+| `services/admin` | pnpm |
 
 Pas de workspace racine — chaque package installe ses deps localement.
 
@@ -119,10 +141,10 @@ Rappel : on est en TypeScript qui compile en ESM, pas en CommonJS.
 - JSDoc uniquement pour les fonctions exportées dont la signature n'est pas évidente
 
 Exemple acceptable :
-```js
-// Buffer incoming PCM until the client has told us its capture sample rate
-// (prevents Deepgram from being fed audio at the wrong rate on the first chunks).
-this._awaitingFirstConfig = true;
+```ts
+// Un ordre est un message court : "COMMIT" est aussi du base64 valide, une trame audio peut le
+// porter par hasard et couperait la phrase du joueur en plein milieu.
+if (str.length < MIN_AUDIO_FRAME_CHARS && str.includes("COMMIT")) {
 ```
 
 ## Logs
@@ -136,16 +158,24 @@ this._awaitingFirstConfig = true;
 
 ## Tests
 
-⚠️ **Aucun test configuré actuellement.** Pas de framework en place (ni Jest, ni Vitest, ni pytest).
+**Jest + ts-jest**, en ESM, sur les deux backends :
 
-Si tu ajoutes des tests :
-- Vitest pour les packages TypeScript
-- Node `--test` pour `api-game` (éviter d'ajouter une dep si possible)
-- Playwright pour les tests e2e web
+| Service | Suites | Lancer |
+|---|---|---|
+| `services/api-auth` | 8 | `npm test` / `npm run test:coverage` |
+| `services/api-game` | 24 | `pnpm test` / `pnpm test:coverage` |
+
+- Toujours passer par `npm test` / `pnpm test`, **jamais `npx jest`** : les scripts posent `NODE_OPTIONS=--experimental-vm-modules`, sans quoi Jest ne charge pas les modules ESM.
+- Fichiers dans `services/<service>/tests/<module>.test.ts`, un fichier par module testé. Aucun test n'appelle OpenAI, Groq, Deepgram ou Cartesia : clients factices et faux Postgres.
+- **Planchers de couverture** dans `jest.config.cjs` (globaux et par fichier du chemin critique) : la CI échoue s'ils ne sont plus tenus. On les relève quand on ajoute des tests, on ne les baisse jamais pour faire passer une PR.
+- Toute modification de comportement apporte ses tests dans la même PR ; une correction de bug commence par un test qui échoue.
+- Pas de tests sur `db`, `site`, `docs`, `admin`.
+
+Détail dans [CI et qualité](/docs/backend/ci-qualite).
 
 ## ESLint / Prettier
 
-- **ESLint** : activé sur `services/site` et `services/docs` uniquement (`eslint-config-next`)
+- **ESLint** : activé sur `services/site`, `services/docs` et `services/admin` (`eslint-config-next`)
 - **Pas d'ESLint** sur les services backend
 - **Pas de Prettier** configuré — relire à l'œil et garder cohérent avec le code existant
 
