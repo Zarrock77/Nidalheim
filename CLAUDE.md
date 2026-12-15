@@ -242,7 +242,7 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
 - Sélection du PNJ via query param `?npc=<id>` (fallback `default` si absent ou inconnu)
 - Heartbeat ping/pong toutes les 30s ; un client sans `pong` au tick suivant est coupé (`terminate`), ce qui libère sa session (`src/heartbeat.ts`)
 - **`/text`** : OpenAI `gpt-5.4-mini` par défaut, historique persistant (table `chat_messages` scopée par `(user_id, npc_id)`)
-- **`/audio`** : Deepgram STT → OpenAI (streaming) → Cartesia TTS (streaming, persistent WS) ou ElevenLabs (per-turn), orchestré via le package externe **`nidalheim-voice-turn-pipeline`** (dépôt public MIT séparé, `Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs`, installé en dépendance git). Le package est générique (aucune connaissance de `ChatEngine`/`ConversationStore`/quêtes) : `src/voicePipeline.ts` le câble avec la logique Nidalheim via un callback `onUtterance` unique (historique, `buildSystemPrompt`, actions de quête déterministes, appel `ChatEngine.respond`) et `onTurnComplete` (persistance du tour). Voir l'issue de suivi de l'extraction : `EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#152`
+- **`/audio`** : Deepgram STT → OpenAI (streaming) → Cartesia TTS (streaming, persistent WS) ou ElevenLabs (per-turn), orchestré via le package externe **`nidalheim-voice-turn-pipeline`** (dépôt public MIT séparé, `Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs`, installé depuis le registre npm : `^0.1.0` dans `package.json`, version `0.1.0` avec empreinte d'intégrité dans `pnpm-lock.yaml`). Le package est générique (aucune connaissance de `ChatEngine`/`ConversationStore`/quêtes) : `src/voicePipeline.ts` le câble avec la logique Nidalheim via un callback `onUtterance` unique (historique, `buildSystemPrompt`, actions de quête déterministes, appel `ChatEngine.respond`) et `onTurnComplete` (persistance du tour). Voir l'issue de suivi de l'extraction : `EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#152`
 - **Un seul `ChatEngine`** pour le texte et le vocal (`providers/chatEngine.ts`) : **OpenAI en primaire, Groq en secours** si OpenAI manque, échoue ou rate-limit (tool-calling fiable, `temperature: 0` + seed supportés). En streaming, une bascule n'a plus lieu dès que du texte est parti — le TTS recevrait la réponse en double
 - **La liste et l'ordre des fournisseurs viennent d'un seul module depuis le 2026-12-04** : `providers/llmProviders.ts` (`llmProviders()`), lu par le chat (`chatProviders(npc)` de `chatModels.ts`), les décisions du village (`defaultProviders()`) et l'extension de donjon. Ordre : OpenAI, puis Groq ; un fournisseur sans clé est ignoré. Le serveur journalise l'ordre retenu (`[llm] fournisseurs, dans l'ordre : …`). Le générateur de quêtes garde son client à part (`QUEST_LLM_*`)
 - ⚠️ **L'ordre des fournisseurs reçus par `ChatEngine` fait foi**, pas le nom de `OPENAI_FALLBACK_MODEL`, qui désigne le modèle *primaire*. Les commentaires de `index.ts` et le docblock de `ChatEngine` ont dit l'inverse (« Groq en primaire ») de `f1cebb3` — qui a inversé l'ordre sans les toucher — jusqu'à leur correction le 2026-09-18
@@ -340,7 +340,7 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
 - Le formulaire de connexion porte un champ « code » toujours visible, comme la console
   d'administration : sans lui, un mainteneur ayant armé son TOTP recevrait un challenge
   là où NextAuth attend une session, et serait enfermé hors de la documentation
-- Search désactivée (nécessite build pagefind)
+- Recherche active : index Pagefind généré par le script `postbuild` (`pnpm build`) dans `public/_pagefind/` ; en `pnpm dev`, elle ne trouve rien tant qu'aucun build n'a tourné
 - **Rubrique « Mentorat (Tech 5) »** (`content/mentorat/`) : les livrables du Track Technique remis au
   mentor. Ce sont des **copies générées** : la source est le dossier `paperase/` du dépôt du tracker.
   Ne pas éditer les `.mdx` (sauf `index.mdx` et `_meta.ts`, écrits à la main) : corriger dans `paperase/`,
@@ -402,7 +402,7 @@ Workflow `.github/workflows/deploy.yml` :
 
 ### Production (`main`)
 
-1. **Job `build`** (matrix sur 5 services) :
+1. **Job `build`** (matrix sur 6 images : site, docs, admin, api-auth, api-game, db-migrate) :
    - `docker build` (load local) puis transfert SSH vers le VPS : `docker save | gzip | docker load`.
      Images nommees `nidalheim-<service>:{sha,latest}`, sans registre.
    - Cache GH Actions (`type=gha`) par service
@@ -410,9 +410,10 @@ Workflow `.github/workflows/deploy.yml` :
    - SSH sur VPS via `appleboy/ssh-action`
    - met `~/Nidalheim` a jour sur `origin/main` en fast-forward
    - ecrit `infra/.env` depuis les GH Secrets, avec `IMAGE_TAG=<sha>`
-   - `docker compose pull && up -d --remove-orphans`
-   - `docker compose run --rm db-migrate`
-   - `docker image prune -f`
+   - `docker compose run --rm db-migrate`, puis `docker compose up -d --remove-orphans` et restart nginx
+     (**pas de `docker compose pull`** : les images sont déjà chargées par le job `build`, il n'y a pas de registre)
+   - purge : ne garde que les `KEEP_VERSIONS` (10) derniers tags de chaque service (hors `latest` et la version
+     déployée), puis `docker image prune -f` ; le rollback n'est possible que vers ces versions
 
 ### Staging (`staging`)
 
@@ -429,7 +430,7 @@ Workflow `.github/workflows/deploy.yml` :
 - `OPENAI_API_KEY`, `DEEPGRAM_API_KEY`, `LLM_API_KEY`, `CARTESIA_API_KEY`, `CARTESIA_VOICE_ID`
 - `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` (optionnels, peuvent être vides)
 - `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`
-- `AUTH_SECRET`, `JWT_SECRET`, `MFA_ENCRYPTION_KEY`
+- `AUTH_SECRET`, `ADMIN_AUTH_SECRET`, `JWT_SECRET`, `MFA_ENCRYPTION_KEY`
 
 ## Domaines (production)
 

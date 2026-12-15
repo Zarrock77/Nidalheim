@@ -4,4 +4,5 @@ export default {
   database: "Base de données",
   site: "site",
   docs: "docs",
+  admin: "admin",
 };

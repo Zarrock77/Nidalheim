@@ -6,19 +6,30 @@ title: Voice pipeline
 
 Le endpoint `/audio` de `api-game` orchestre un pipeline streaming **STT → LLM → TTS** bout-en-bout pour des dialogues PNJ vocaux temps-réel.
 
-**Objectif de latency** : first-audio-chunk client **< 1 seconde** après la fin de l'élocution utilisateur.
+**Objectif de latence** : premier chunk audio côté client le plus tôt possible après la fin de l'élocution (cible beta F06 : bout en bout de moins de 3 s au P95). La latence réelle est **à mesurer** avec `services/api-game/scripts/voice-latency.mjs` ; le serveur journalise aussi chaque tour (`[latency] npc=… stt=… llm=… tts=… total=…`).
+
+## Où vit le code
+
+L'orchestration générique (ouverture STT, file d'attente, tours sérialisés, envoi des frames audio) est dans le paquet externe **`nidalheim-voice-turn-pipeline`** (dépôt public MIT séparé, classe `VoiceTurnSession`, fournisseurs Deepgram, Cartesia et ElevenLabs inclus). Il ne connaît ni `ChatEngine`, ni `ConversationStore`, ni les quêtes.
+
+`services/api-game/src/voicePipeline.ts` (classe `VoicePipeline`) le câble avec la logique Nidalheim par deux callbacks :
+
+- **`onUtterance(userText, onDelta)`** : appelé une fois par tour de parole finalisé. Recharge l'historique, construit le prompt (`buildSystemPrompt`), applique les règles déterministes de missions, puis appelle `ChatEngine.respond(messages, { stream: true, onDelta })`. Chaque delta part au TTS.
+- **`onTurnComplete(userText, full)`** : persiste le tour (`ConversationStore.appendTurn(..., "audio")`) et prévient le village (`afterVillageTurn`).
+
+`voicePipeline.ts` fournit aussi les messages d'erreur en français (le paquet a des messages anglais par défaut) et le tri des messages entrants vit dans `src/audioMessage.ts` (`parseAudioClientMessage`, testé).
 
 ## Providers par défaut
 
 | Stage | Provider | Modèle |
 |-------|----------|--------|
-| STT (speech-to-text) | **Deepgram** | Nova-3 streaming |
-| LLM | **OpenAI** (primaire) | `gpt-5.4-mini` — secours : Groq `openai/gpt-oss-120b` |
-| TTS (text-to-speech) | **Cartesia** | `sonic-3.6`, voix française |
+| STT (speech-to-text) | **Deepgram** | `nova-3` streaming |
+| LLM | **OpenAI** (primaire) | `gpt-5.4-mini` par défaut — secours : Groq `openai/gpt-oss-120b` |
+| TTS (text-to-speech) | **Cartesia** | `sonic-3.6` par défaut (`CARTESIA_MODEL`, ou `npcs.tts_model`), voix française |
 
 Fallback TTS : **ElevenLabs** (activable via `TTS_PROVIDER=elevenlabs`).
 
-Le LLM est le même moteur que le chat texte (`providers/chatEngine.ts`) : appels à `temperature: 0` + seed fixe (déterminisme), règles de missions évaluées par le code à chaque tour, historique partagé — on peut commencer une conversation à l'écrit et la finir à l'oral.
+Le LLM est le même moteur que le chat texte (`providers/chatEngine.ts`), avec le même modèle résolu par `resolveChatModels(npc)` (`src/chatModels.ts`) : `gpt-5.4-mini` est le **défaut**, remplacé par `npcs.llm_model` quand la colonne est renseignée pour le PNJ. Appels à `temperature: 0` + seed fixe (déterminisme), règles de missions évaluées par le code à chaque tour, historique partagé — on peut commencer une conversation à l'écrit et la finir à l'oral.
 
 ## Architecture de flux
 
@@ -30,10 +41,10 @@ Le LLM est le même moteur que le chat texte (`providers/chatEngine.ts`) : appel
       │                                                                 │
       ▼                                                                 │
 ┌────────────┐     ┌────────────┐     ┌────────────┐     ┌────────────┐│
-│ Deepgram   │────▶│ ChatEngine │────▶│  Cartesia  │────▶│  AudioPipe │┘
-│  STT WS    │     │ (OpenAI)   │     │   TTS WS   │     │            │
-│            │     │            │     │ (persistent│     │            │
-└────────────┘     └────────────┘     │   per user)│     └────────────┘
+│ Deepgram   │────▶│ ChatEngine │────▶│  Cartesia  │────▶│ VoiceTurn  │┘
+│  STT WS    │     │ (OpenAI)   │     │   TTS WS   │     │  Session   │
+│            │     │            │     │ (persistant│     │            │
+└────────────┘     └────────────┘     │  par voix) │     └────────────┘
      ▲                                └────────────┘
      │ client PCM                            ▲
      │                                       │
@@ -49,8 +60,8 @@ Le LLM est le même moteur que le chat texte (`providers/chatEngine.ts`) : appel
 | Type | Payload | Description |
 |------|---------|-------------|
 | JSON control | `{ type: "audio_config", sample_rate: 48000, device: "...", bluetooth_hfp: false }` | **Première frame obligatoire**. Permet à Deepgram d'être ouvert au bon sample rate. |
-| PCM base64 | `"<base64>"` (chaîne de plus de 100 caractères) | Chunk audio mono, 16-bit LE. Une frame plus courte qui n'est ni `COMMIT` ni un contrôle connu est **silencieusement ignorée** |
-| Control | `"COMMIT"` | Force la finalisation de l'utterance courante (push-to-talk release) |
+| PCM base64 | `"<base64>"` (chaîne d'au moins 100 caractères) | Chunk audio mono, 16-bit LE. Une frame plus courte qui n'est ni `COMMIT` ni un contrôle connu est **silencieusement ignorée** |
+| Control | `"COMMIT"` | Force la finalisation de l'utterance courante (push-to-talk release). N'est un ordre que dans un message de **moins de 100 caractères** : ces six lettres sont du base64 valide, une trame audio qui les contenait par hasard coupait la phrase du joueur |
 
 ### Server → Client (JSON uniquement)
 
@@ -58,68 +69,66 @@ Le LLM est le même moteur que le chat texte (`providers/chatEngine.ts`) : appel
 |--------|------------------|-------------|
 | `user_transcript_partial` | `"bonj..."` | Transcript interim Deepgram (affichable en typing) |
 | `user_transcript` | `"bonjour"` | Transcript final |
-| `audio_start` | — | Ouvre une réponse vocale : `request_id`, `sample_rate: 24000`, `channels: 1`, `encoding: "pcm_s16le"` |
+| `audio_start` | — | Ouvre une réponse vocale : `request_id`, `sample_rate: 24000`, `channels: 1`, `encoding: "pcm_s16le"`, et **`speaker`** (id du PNJ qui parle) |
 | `audio` | `"<base64-pcm>"` | Chunk audio TTS streaming, porte le `request_id` de son `audio_start` |
 | `audio_end` | — | Clôt la réponse : `request_id`, `status`, `audio_frames`, `audio_chunks` |
-| `text` | `"<full NPC reply>"` | Réponse complète du LLM, envoyée **après** le dernier delta streamé |
+| `text` | `"<full NPC reply>"` | Réponse complète du LLM, envoyée **après** le dernier delta streamé (conversation à un seul PNJ) |
+| `npc_say` | `{ npc, text }` | Réplique d'un villageois en conversation de groupe, à la place de `text` (voir plus bas) |
 | `mission_started` / `mission_validation_result` | — | Events de mission, émis aussi sur ce canal (règles déterministes, cf. [api-game](/docs/backend/services/api-game)) |
 | `error` | `message` | Message en clair, destiné à l'affichage — voir **Gestion d'erreurs** |
 
 ## Déroulement d'un tour
 
-1. **Connexion WS** avec `?token=<JWT>` → auth HS256
-2. **`audio_config`** reçu → ouverture Deepgram au bon sample rate, démarrage TTS Cartesia en parallèle (warm-up)
-3. **Hydration** (parallèle, non-bloquant) : `ConversationStore.loadRecent(userId, 20)` → injecté dans le contexte LLM
-4. **Stream PCM** → Deepgram émet `onInterim` (partial) et `onFinal` (speech_final)
-5. **`COMMIT`** reçu (ou `speech_final` de Deepgram) → accumulation du transcript
-6. **`_flushUtterance`** : applique les règles déterministes de missions puis appelle `chatEngine.respond(messages, { stream: true })`
+1. **Connexion WS** avec `?token=<JWT>&npc=<id>` → auth HS256, puis `pipeline.start()`
+2. **`audio_config`** reçu → ouverture Deepgram au bon sample rate
+3. **Stream PCM** → Deepgram émet les transcripts partiels puis finaux
+4. **`COMMIT`** reçu (ou fin d'élocution détectée par Deepgram) → l'utterance est finalisée par `VoiceTurnSession`
+5. **`onUtterance`** : `conversationStore.loadRecent(user.id, npc.id)`, règles déterministes de missions, prompt, puis `chatEngine.respond(messages, { stream: true })`
    - Chaque delta token → `tts.sendText(delta)` → Cartesia émet du PCM en streaming
-   - À la fin → `tts.flush()` + persist du tour (user + assistant) en transaction Postgres
-7. L'utilisateur peut reparler → retour étape 4
+   - À la fin → `tts.flush()`, puis **`onTurnComplete`** persiste le tour (user + assistant) en transaction Postgres
+6. L'utilisateur peut reparler → retour étape 3
 
-## Latency budget
+## Latence
 
-Sur une utterance courte ("salut") :
+Le budget par étage n'a pas de mesure de référence à jour : la mesure se fait avec `scripts/voice-latency.mjs` et les lignes `[latency]` du serveur (STT, premier token LLM, premier chunk TTS, total depuis le `COMMIT`).
 
-| Step | Latency observée |
-|------|------------------|
-| STT final (Deepgram) | 100-200 ms après fin d'élocution |
-| LLM first token (OpenAI) | 200-400 ms |
-| TTS first chunk (Cartesia persistent) | 200-400 ms |
-| **Total** (fin élocution → first audio) | **~500-900 ms** |
-
-Le gain principal de Cartesia vs ElevenLabs : **connexion WS persistante** pour toute la session. Chaque NPC reply alloue juste un nouveau `context_id` sur le socket déjà ouvert → pas de handshake TLS + WS upgrade de 500-700 ms par tour.
+Le gain principal de Cartesia vs ElevenLabs : **connexion WS persistante**. Chaque réplique alloue juste un nouveau `context_id` sur le socket déjà ouvert → pas de handshake TLS + WS upgrade par tour.
 
 ## Hot path — optimisations
 
 ### 1. Pas d'ouverture Deepgram avant `audio_config`
 
-Le client envoie son `sample_rate` dans la première frame JSON. On attend cette info avant d'ouvrir Deepgram pour éviter un reconfigure au premier chunk audio (qui produit des transcripts vides sur les premiers 200ms).
+Le client envoie son `sample_rate` dans la première frame JSON. On attend cette info avant d'ouvrir Deepgram pour éviter un reconfigure au premier chunk audio.
 
-Pendant l'attente, les chunks PCM reçus sont mis en buffer, capé à **200 chunks** (les plus anciens sont jetés). Une fois le tour en cours, la file d'entrée est capée à **15 s d'audio** au sample rate courant.
+Pendant l'attente, les chunks PCM reçus sont mis en buffer, capé à **200 chunks** (les plus anciens sont jetés). Une fois un `COMMIT` en cours de traitement, l'audio qui arrive est mis en file, capée à **15 s d'audio** au sample rate courant ; au-delà, l'entrée vocale échoue.
 
-### 2. Cartesia persistent WS
+### 2. Cartesia persistant, une connexion par voix
 
-Ouvert une fois dans `pipeline.start()`. Chaque tour :
-```js
+`VoicePipeline` garde un pool de connexions Cartesia, une par couple (voix, modèle). Elle s'ouvre au premier tour qui utilise cette voix, puis est réutilisée :
+```ts
 tts.beginUtterance();      // nouvelle context_id sur le WS existant
 tts.sendText(delta);       // streaming
 tts.flush();               // finalise la synthèse
 ```
+Avec ElevenLabs, une connexion est ouverte par tour.
 
-### 3. Hydrate + TTS warmup en parallèle
+### 3. Historique rechargé à chaque tour
 
-```js
-if (ttsRoute.persistent) {
-  await ttsRoute.instance.start();  // warm Cartesia des pipeline.start()
-}
-```
-
-Le TTS est chauffé au démarrage du pipeline, sans attendre le premier PTT. L'historique, lui, **n'est pas hydraté une fois pour toutes** : `_handleUtterance` appelle `conversationStore.loadRecent(userId, npcId)` à **chaque** tour, pour que le fil reste synchrone avec le canal `/text` du même joueur. Un échec de chargement est journalisé et le tour continue sans historique.
+L'historique **n'est pas hydraté une fois pour toutes** : `onUtterance` appelle `conversationStore.loadRecent(user.id, npc.id)` à **chaque** tour, pour que le fil reste synchrone avec le canal `/text` du même joueur. Un échec de chargement est journalisé et le tour continue sans historique.
 
 ### 4. Audio config mid-session
 
-Si le user switche de micro (Bluetooth HFP ↔ micro intégré), le client renvoie un nouveau `audio_config` avec le nouveau sample rate. `AudioPipeline.onClientAudioConfig` détecte le changement et fait un `stt.reconfigure()` transparent — pas besoin de relancer l'éditeur UE5.
+Si le joueur change de micro (Bluetooth HFP ↔ micro intégré), le client renvoie un nouveau `audio_config` avec le nouveau sample rate. Entre deux phrases, `VoiceTurnSession` fait un `stt.reconfigure()` transparent ; si une phrase est en cours, l'entrée vocale échoue avec « Le format du microphone a change. Reessayez. ».
+
+## Conversation de groupe (village)
+
+Quand le joueur parle à un groupe de villageois, le client a annoncé sur `/text` à qui il s'adresse (`speech_target`, avec `to` et `hearers`). Le tour vocal est alors **routé** : au lieu du PNJ de la connexion, un arbitre choisit le villageois qui répond (ou l'interlocuteur visé), puis le même arbitre décide si un auditeur intervient.
+
+- La réponse est synthétisée avec **la voix de celui qui parle** : `audio_start.speaker` porte son id, et la synthèse attend que la parole soit libre (un seul locuteur à la fois par joueur).
+- Le texte complet arrive en `npc_say` (`{ npc, text }`) au lieu de `text`.
+- La persistance passe par le village (`finishRoutedTurn`), pas par `appendTurn`.
+
+Détail dans [Village](/docs/backend/village).
 
 ## Gestion d'erreurs
 
@@ -127,12 +136,12 @@ Les messages sont rédigés pour être affichés tels quels au joueur, pas pour 
 
 | Situation | `message` | Connexion |
 |---|---|---|
-| Erreur du socket Deepgram | `stt: <détail>` | maintenue |
+| Échec à l'ouverture ou à la reconfiguration de Deepgram | `stt: <détail>` | maintenue |
 | Aucune parole reconnue à la finalisation | `Aucune parole reconnue. Reessayez votre phrase.` | maintenue |
 | Plus de 4 utterances en attente | `Trop de demandes vocales en attente. Attendez la reponse du PNJ.` | maintenue |
 | Tour LLM ou TTS en échec | `Le dialogue vocal a ete interrompu.` | maintenue |
 | Réponse vocale annulée en cours | `La generation vocale a ete interrompue. Vous pouvez reessayer.` | maintenue |
-| Entrée vocale en échec (STT déconnecté) | ex. `La reconnaissance vocale est deconnectee. Reessayez.` | **fermée** (`close(1011)`) |
+| Entrée vocale en échec (erreur du socket Deepgram `speech-to-text: <détail>`, STT déconnecté, transcription qui ne se termine pas, plus de 15 s d'audio en file, changement de micro en pleine phrase) | ex. `La reconnaissance vocale est deconnectee. Reessayez.` | **fermée** (`close(1011)`) |
 | Échec de `pipeline.start()` | `pipeline start: <détail>` | **fermée** |
 
 Les deux derniers cas coupent la socket : une timeline STT cassée ne doit pas laisser des résultats du tour précédent contaminer le suivant. Tous les autres laissent le joueur réessayer.
@@ -143,20 +152,20 @@ Un seul tour vocal est traité à la fois. Pendant qu'un tour est en vol, les ut
 
 ## Historique conversationnel
 
-Le contexte LLM est rechargé à chaque tour avec les 20 derniers échanges du couple `(user_id, npc_id)` (table `chat_messages`, ordre chronologique). Les tours user+assistant sont insérés **en transaction** une fois la réponse complète, en parallèle de la fin du TTS — la latence de la base ne retarde pas le dernier chunk audio.
+Le contexte LLM est rechargé à chaque tour avec les 20 derniers messages du couple `(user_id, npc_id)` (table `chat_messages`, ordre chronologique). Les tours user+assistant sont insérés **en transaction** une fois la réponse complète.
 
 Le même historique est partagé avec l'endpoint `/text` — un utilisateur qui switch text ↔ voice retrouve son fil. Schéma de la table dans [Services / Database](/docs/backend/services/database#chat_messages).
 
 ## Debug
 
-`DEBUG_AUDIO_DUMP=1` → `/tmp/nidalheim-audio-<user>-<timestamp>.raw` contient le PCM16LE mono **16 kHz** reçu du client (le chemin `/tmp` est en dur). Relecture offline :
+`DEBUG_AUDIO_DUMP=1` → `/tmp/nidalheim-audio-<user>-<timestamp>.raw` contient le PCM16LE mono reçu du client, tel quel (le chemin `/tmp` est en dur). Le journal annonce « 16kHz », mais `api-game` ne rééchantillonne rien : le dump est a priori au sample rate annoncé par le client dans `audio_config` (**à vérifier**). Relecture offline :
 
 ```bash
-ffplay -f s16le -ar 16000 -ac 1 /tmp/nidalheim-audio-Zarrock-1714000000.raw
+ffplay -f s16le -ar <sample_rate> -ac 1 /tmp/nidalheim-audio-Zarrock-1714000000.raw
 ```
 
 À ne **jamais** activer en prod (disk usage).
 
 ## System prompt
 
-Construit à chaque tour par `services/api-game/src/systemPrompt.ts` : personnalité de base du PNJ (`npcs.system_prompt` en DB) + missions du donjon et leur état + inventaire fouillé du joueur (avec lore des butins) + règles de style. Identique pour le texte et le vocal — voir [api-game](/docs/backend/services/api-game).
+Construit à chaque tour par `services/api-game/src/systemPrompt.ts` : personnalité de base du PNJ (`npcs.system_prompt` en DB, ou prompt généré par `villagePrompt.ts` pour un villageois) + missions du donjon et leur état + inventaire fouillé du joueur (avec lore des butins) + règles de style. Identique pour le texte et le vocal — voir [api-game](/docs/backend/services/api-game).

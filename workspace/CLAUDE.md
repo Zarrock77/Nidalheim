@@ -6,7 +6,7 @@ Ce fichier guide Claude Code (claude.ai/code) à la racine du workspace **Nidalh
 
 Le workspace se résume à **deux sous-projets**, chacun avec son propre `CLAUDE.md` exhaustif. Ce fichier ne les duplique pas.
 
-**Règle obligatoire (session ouverte depuis la racine)** : avant toute lecture, recherche ou modification dans `client/`, lire d'abord `client/CLAUDE.md` en entier ; idem pour `backend/` avec `backend/CLAUDE.md`. Une tâche qui touche les deux (protocole partagé) exige de lire les deux. Ne pas se fier au chargement automatique : il est paresseux pour les sous-dossiers. Si le fichier a déjà été lu dans la session, ne pas le relire.
+**Règle obligatoire (session ouverte depuis la racine)** : avant toute lecture, recherche ou modification dans `client/`, lire d'abord `client/CLAUDE.md` en entier, puis le `CLAUDE.md` du dossier touché (son index dit lequel : `Source/Nidalheim/`, `Source/Nidalheim/Village/`, `Tools/Environment/PCG/`…) ; idem pour `backend/` avec `backend/CLAUDE.md`. Une tâche qui touche les deux (protocole partagé) exige de lire les deux. Ne pas se fier au chargement automatique : il est paresseux pour les sous-dossiers. Si le fichier a déjà été lu dans la session, ne pas le relire.
 
 ```
 client/    Jeu UE5 (C++/Blueprint)             → Perforce Helix Core   → client/CLAUDE.md
@@ -45,7 +45,7 @@ Le tracker, ses règles et leurs sources de vérité :
 
 ### Le cycle d'une tâche
 
-1. **Avant de commencer** : créer l'issue avec le formulaire du tracker (problème, proposition, services touchés, impact, « Done when » vérifiable).
+1. **Avant de commencer** : créer l'issue avec le formulaire du tracker (problème, proposition, services touchés, impact, « Done when » vérifiable), `ScrumType` = Task, **et la rattacher en sous-issue à une `US:` du sprint en cours** (champ `Sprint` du Project, itération qui contient la date du jour), elle-même sous-issue d'une `Epic:`. Pas de story du sprint en cours qui convienne → la créer (Type Feature, `ScrumType` User-Story, `Sprint` = sprint en cours, « En tant que… je veux… afin de… » + critères d'acceptation = ses tâches) sous l'epic existante la plus proche, ou sous une nouvelle `Epic:` si aucune ne convient. Ne pas rattacher à une story sans sprint ou d'un sprint passé. Quand toutes ses tâches sont closes, fermer la story (Done).
 2. **Pendant** : commenter uniquement ce qui change la donne (hypothèse invalidée, mesure qui oriente la solution, blocage). L'issue porte le **pourquoi** et les alternatives écartées ; le commit porte le **quoi** et le **comment**.
 3. **À la fin** : fermer par la PR ou le commit. Côté `backend/`, un commit ferme l'issue du tracker avec `Closes EpitechPromo2027/G-EIP-600-PAR-6-1-eip-merwan.korkmaz#N`. Côté `client/` (Perforce), il n'y a pas de fermeture automatique : fermer à la main en citant le numéro de changelist.
 
@@ -87,7 +87,7 @@ Cibles mesurables : **F05** ≥ 80 % de quêtes pertinentes sur 10 générations
 - **Logique HTTP / IA → C++ uniquement**, jamais dans un Blueprint.
 - **Blueprints** : callbacks, configuration visuelle, animations. Pont C++ → BP via `UFUNCTION`.
 - **Tous les appels réseau sont asynchrones** : ne jamais bloquer le Game Thread.
-- Naming UE5 standard (`A*` Actors, `U*` UObjects/Components, `F*` structs, `E*` enums, `BP_*`, `WBP_*`). Préfixe projet `Nidalheim` côté code de production (double convention `Nidalheim*` / `Base*` : voir `client/CLAUDE.md`).
+- Naming UE5 standard (`A*` Actors, `U*` UObjects/Components, `F*` structs, `E*` enums, `BP_*`, `WBP_*`). Préfixe projet `Nidalheim` partout côté code de production (l'ancienne variante `Base*` est supprimée : voir `client/Source/Nidalheim/CLAUDE.md`).
 
 ## Documentation : toujours à jour, dans la même unité de travail
 
@@ -95,7 +95,7 @@ Cibles mesurables : **F05** ≥ 80 % de quêtes pertinentes sur 10 générations
 changement : même changelist Perforce côté `client/`, même commit ou même PR côté `backend/`. Une tâche n'est pas terminée tant
 que la doc ne dit pas la vérité ; ne pas la remettre « à plus tard ».
 
-- **Où** : le `CLAUDE.md` du sous-projet touché (`client/CLAUDE.md`, `backend/CLAUDE.md`) — layout, flux, « Tâches courantes »,
+- **Où** : le `CLAUDE.md` du sous-projet touché (`client/CLAUDE.md`, `backend/CLAUDE.md`) ; côté client, celui du dossier du domaine (index dans `client/CLAUDE.md`) — layout, flux, « Tâches courantes »,
   avertissements. Ce fichier-ci aussi si le périmètre ou le protocole partagé change. Un changement qui touche les deux
   côtés met à jour les deux.
 - **Quoi** : ce qui ne se devine pas en lisant le code — pièges, décisions et leur raison, divergences de scope, procédures

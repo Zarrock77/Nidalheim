@@ -12,17 +12,25 @@ Cette doc est réservée aux développeurs et admins du projet.
 Nouveau sur le projet ? **[Démarrage du workspace](/docs/getting-started)** monte le dossier de travail complet : le
 backend (Git), le client Unreal (Perforce) et les deux fichiers de la racine (`CLAUDE.md`, `.mcp.json`).
 
+- **[Suivi des tâches](/docs/suivi-des-taches)** — GitHub Project, issues, sprints : le cycle d'une tâche.
+- **[Skills Claude Code](/docs/skills)** — les skills versionnés du projet.
+
 ## 📦 Backend
 
-Monorepo backend (auth REST, API WebSocket IA, frontends Next.js, infra Docker).
+Monorepo backend (auth REST, API WebSocket IA, frontends Next.js, console d'administration, infra Docker).
 
 - **[Aperçu](/docs/backend/overview)** — carte des services, flux principaux, où aller selon ce que tu veux faire.
 - **[Installation locale](/docs/backend/setup-project)** — prérequis, clone, env, migrations, lancement des services.
+- **[Variables d'environnement](/docs/backend/env)** — toutes les variables de `infra/.env`, service par service.
 - **[Architecture](/docs/backend/architecture)** — vue d'ensemble du monorepo, des services et des flux de données.
-- **[Services](/docs/backend/services)** — détail par service : routes REST, endpoints WebSocket, schéma DB.
+- **[Services](/docs/backend/services/api-auth)** — détail par service : routes REST, endpoints WebSocket, schéma DB.
+- **[Console d'administration](/docs/backend/services/admin)** — `admin.nidalheim.com`, modération des comptes, état de l'infra en lecture seule.
 - **[Authentification](/docs/backend/auth)** — flow complet JWT HS256 (register, login, refresh, logout, Device flow).
+- **[Facteurs forts](/docs/backend/auth-factors)** — TOTP, codes de secours et passkeys.
 - **[Voice pipeline](/docs/backend/voice-pipeline)** — Deepgram STT → OpenAI `gpt-5.4-mini` → Cartesia TTS en streaming.
-- **[Déploiement](/docs/backend/deploy)** — CI/CD registry-based, GHCR, VPS, Let's Encrypt.
+- **[Village](/docs/backend/village)** — organisation du village, décisions LLM, conversation de groupe.
+- **[Déploiement](/docs/backend/deploy)** — CI/CD sans registre (images envoyées au VPS par SSH), VPS, Let's Encrypt.
+- **[CI et qualité](/docs/backend/ci-qualite)** — checks exigés avant fusion, tests Jest, couverture, scan de secrets.
 - **[Conventions](/docs/backend/conventions)** — style de code, commits, arborescence.
 
 ## 🎮 Unreal Engine
@@ -48,18 +56,20 @@ Livrables du Track Technique remis au mentor : ouverture du projet et qualité.
 
 | Couche | Stack |
 |--------|-------|
-| Backend | Node.js 22, Express 5, WebSocket (`ws`) |
+| Backend | Node.js 22, TypeScript strict, Express 5, WebSocket (`ws`) |
 | Frontend | Next.js 16, React 19, Tailwind 4, Nextra 4 |
 | DB | PostgreSQL 16 (Drizzle ORM) |
 | IA | OpenAI `gpt-5.4-mini` (vocal, chat écrit, donjon), secours Groq `openai/gpt-oss-120b`, Deepgram, Cartesia, ElevenLabs |
-| Infra | Docker Compose, Nginx, GitHub Actions, GHCR, Let's Encrypt |
-| Client jeu | Unreal Engine 5.6, C++, Slate, GAS |
+| Infra | Docker Compose, Nginx, GitHub Actions (sans registre d'images), Let's Encrypt |
+| Client jeu | Unreal Engine 5.8, C++, Slate, GAS |
 | VCS client | Perforce (UE5 assets), Git (backend monorepo) |
 
 ## Statut actuel
 
-- ✅ Auth JWT HS256 fonctionnelle (register, login, refresh, logout, Device flow)
+- ✅ Auth JWT HS256 fonctionnelle (register, login, refresh, logout, Device flow), second facteur TOTP et passkeys
+- ✅ Console d'administration `admin.nidalheim.com` (modération, audit, état de l'hôte en lecture seule)
 - ✅ Text chat `/text` avec historique NPC persistant et identité par PNJ
-- ✅ Voice chat `/audio` streaming (STT → LLM → TTS &lt; 1s latency)
-- ✅ CI/CD registry-based (GHCR) avec rollback par SHA
+- ✅ Voice chat `/audio` streaming (STT → LLM → TTS) ; latence de bout en bout **à mesurer** (script `services/api-game/scripts/voice-latency.mjs`)
+- ✅ CI qualité (typecheck, tests Jest, lint, build, gitleaks) exigée avant fusion
+- ✅ CI/CD sans registre, rollback par SHA limité aux 10 versions gardées sur le VPS
 - ✅ TLS direct VPS pour `api-game` via Let's Encrypt (bypass Cloudflare WS cap)

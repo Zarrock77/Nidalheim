@@ -6,7 +6,7 @@ title: Guide RPG (level design)
 
 Documentation des systèmes ajoutés le 31/07/2026, avec le mode d'emploi pour les configurer dans l'éditeur Unreal. Toutes ces fonctionnalités sont **rétrocompatibles** : par défaut (rien de configuré), le comportement reste celui d'avant — aucun risque de casser un niveau existant en synchronisant ce changelist.
 
-Ce guide est centré sur « comment je m'en sers en tant que level designer ». Pour le détail technique (classes, flux, architecture), voir les pages dédiées : [Personnages](/docs/unreal-engine/characters), [IA ennemie & Behavior Tree](/docs/unreal-engine/ai-enemy), [Système de survie](/docs/unreal-engine/survival), [Arbre de talents](/docs/unreal-engine/talents), [Inventaire & hotbar](/docs/unreal-engine/inventory), [Persistance & systèmes de jeu](/docs/unreal-engine/persistence).
+Ce guide est centré sur « comment je m'en sers en tant que level designer ». Pour le détail technique (classes, flux, architecture), voir les pages dédiées : [Personnages](/docs/unreal-engine/characters/player), [IA ennemie & Behavior Tree](/docs/unreal-engine/ai-enemy), [Système de survie](/docs/unreal-engine/survival), [Arbre de talents](/docs/unreal-engine/talents), [Inventaire & hotbar](/docs/unreal-engine/inventory), [Persistance & systèmes de jeu](/docs/unreal-engine/persistence).
 
 ---
 
@@ -19,7 +19,7 @@ Ce guide est centré sur « comment je m'en sers en tant que level designer ». 
 
 1. Poser des acteurs `ANidalheimNPCPointOfInterest` dans le niveau (un par lieu où un PNJ peut « faire quelque chose » : banc, établi, puits, poste de garde...).
 2. Sur chaque point d'intérêt, régler dans les Détails :
-   - `Activity Id` — nom informatif (ex. "Forge"), sans effet gameplay, juste pour s'y retrouver.
+   - `Activity Id` — identifiant du lieu connu du serveur pour l'organisation du village (avec `PlaceName`, `PlaceKind`, `HailRadius`, `bLieDown`) ; voir [Village](/docs/unreal-engine/village).
    - `Activity Montage` — optionnel. Si renseigné, le PNJ joue ce montage en boucle tant qu'il est sur place. Si vide, il reste juste immobile, orienté comme l'acteur, avec de petits regards naturels toutes les 2,5–5 s.
    - `Min Dwell Time` / `Max Dwell Time` — durée (secondes) que le PNJ passe sur ce point avant de repartir.
 3. Sélectionner le PNJ (`ANidalheimInGameNPC` ou son Blueprint), et dans **NPC|Routine**, remplir `Routine POIs` avec les points d'intérêt qu'il doit visiter. Il choisira au hasard parmi eux (jamais le même deux fois de suite, jamais un point déjà pris par un autre PNJ).
@@ -29,7 +29,7 @@ Ce guide est centré sur « comment je m'en sers en tant que level designer ». 
 
 - Le joueur qui entre en conversation avec un PNJ (sphère d'interaction) l'interrompt automatiquement, quel que soit son état — il reprend sa routine à la fin de la conversation.
 - Un PNJ avec `Routine POIs` vide reste figé comme avant (aucun changement de comportement).
-- Si le PNJ ne bouge pas correctement (glisse au lieu de marcher), vérifier `Locomotion Anim Class` dans **NPC|Routine** — doit pointer vers une AnimBP à locomotion pilotée par la vélocité (le défaut `ABP_Unarmed` convient au squelette joueur/ennemi standard).
+- Si le PNJ ne bouge pas correctement (glisse au lieu de marcher), vérifier `Locomotion Anim Class` dans **NPC|Routine** — doit pointer vers une AnimBP à locomotion pilotée par la vélocité (le défaut est `VK_ABP_Unarmed`, retargeté sur le squelette viking).
 
 ---
 
@@ -40,7 +40,7 @@ Ce guide est centré sur « comment je m'en sers en tant que level designer ». 
 ### Réglages (sur l'instance de `UNidalheimDayNightSubsystem`, accessible via les settings du monde ou en debug)
 
 - `Day Length Minutes` (défaut 20) — durée réelle d'un cycle complet de 24h in-game.
-- `Start Hour` (défaut 8) — heure de départ au lancement du niveau.
+- `Start Hour` (défaut 12) — heure de départ au lancement du niveau. Le soleil tourne par crans de 0,25° pour ménager le cache des ombres virtuelles.
 - `Dawn Hour` / `Dusk Hour` (défaut 6 / 20) — bornes jour/nuit, utilisées par `IsNight()`/`IsDay()` (donc aussi par les horaires PNJ).
 - `Sky Light Recapture Interval Seconds` (défaut 10) — fréquence de rafraîchissement de la lumière indirecte. Ne pas descendre trop bas (coûteux).
 - `Max Sun Elevation Degrees` (défaut 85) — élévation max du soleil. Ne pas monter à 90 : le rendu du disque solaire devient instable pile à la verticale (bug corrigé le 31/07, cf. historique Perforce des changelists 278/280).
@@ -122,4 +122,13 @@ Le joueur qui marche dans la sphère déclenche l'effet automatiquement (même l
 
 ## Pour aller plus loin
 
-Tout ce qui précède est fonctionnel côté code mais **n'a pas encore été testé visuellement en jeu** — premier passage recommandé : ouvrir l'éditeur, poser 2-3 points d'intérêt sur un PNJ, tester le sommeil et une riposte en PIE, ajuster les valeurs par défaut selon le ressenti.
+La routine et le retour au lit ont été vus en PIE depuis (voir `client/Source/Nidalheim/Village/CLAUDE.md`) ; le reste **n'a pas encore été testé visuellement en jeu** — premier passage recommandé : ouvrir l'éditeur, poser 2-3 points d'intérêt sur un PNJ, tester le sommeil et une riposte en PIE, ajuster les valeurs par défaut selon le ressenti.
+
+## Mises à jour (2026-12)
+
+- Avec l'organisation du village, `village_state` remplace `RoutinePOIs` par des **créneaux** (`SetDuty`) décidés côté
+  serveur.
+- Les missions du donjon donnent de l'XP.
+- Un Blueprint qui surcharge `LootTable` **masque** le butin défini en C++ (`client/Source/Nidalheim/Crafting/CLAUDE.md`).
+- Le dépeçage déplace la chute du butin à la fin de la dépouille.
+

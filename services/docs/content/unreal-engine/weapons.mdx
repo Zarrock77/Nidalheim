@@ -13,6 +13,12 @@ Le système d'armes vit dans `Source/Nidalheim/Weapons/`. Une arme est un `AActo
 | Épée | `ANidalheimWeaponSword` | `Weapon.Melee.Sword` | abilities de mêlée, gated sur le tag **parent** `Weapon.Melee` | aucun |
 | Arc | `ANidalheimWeaponBow` | `Weapon.Ranged.Bow` | `UNidalheimShootProjectileAbility` | `ANidalheimProjectileArrow` (configurable) |
 | Torche | `ANidalheimWeaponTorch` | `Weapon.Melee.Torch` | mêmes abilities de mêlée (via le tag parent) | aucun |
+| Hache | `ANidalheimWeaponAxe` | `Weapon.Melee.Axe` | combo de hache (`UNidalheimAxeComboAbility`) | aucun |
+| Lames doubles | `ANidalheimWeaponDualBlades` | `Weapon.Melee.DualBlades` | combo des lames (`UNidalheimDualBladesComboAbility`) | aucun |
+| Lance | `ANidalheimWeaponSpear` | `Weapon.Melee.Spear` | arme des gardes du village (`UNidalheimSpearThrustAbility`, côté ennemi/PNJ) | aucun |
+| Bouclier | `ANidalheimWeaponShield` | aucun | aucune : la garde est un composant (`UNidalheimGuardComponent`) | aucun |
+
+Loadout du joueur (constructeur de `ANidalheimPlayerCharacter`) : `DefaultWeapons` = épée (touche 1), arc (2), torche (3) ; `DefaultShields` = bouclier (G). Hache et lames doubles viennent de `UNidalheimExtraWeaponsSubsystem` (voir plus bas). Quelle ability répond au clic gauche selon l'équipement : `UNidalheimComboRouterSubsystem` (voir [Abilities](/docs/unreal-engine/gas/abilities)).
 
 > ⚠️ **La torche déclenche les attaques de mêlée.** Le gating se fait sur `Weapon.Melee`, pas sur `Weapon.Melee.Sword` : `MatchesTag()` étant hiérarchique, toute arme de mêlée active les mêmes abilities. Frapper à la torche est donc voulu, pas un bug.
 
@@ -25,10 +31,16 @@ AActor (Unreal)
 └── ANidalheimWeaponBase            (Abstract — mesh, SpawnPoint, Config, WeaponIdentityTag)
     ├── ANidalheimWeaponSword       (Weapon.Melee.Sword)
     ├── ANidalheimWeaponBow         (Weapon.Ranged.Bow — PoseableMesh corde + flèche encochée)
-    └── ANidalheimWeaponTorch       (Weapon.Melee.Torch — flamme + source de feu pour le monde)
+    ├── ANidalheimWeaponTorch       (Weapon.Melee.Torch — flamme + source de feu pour le monde)
+    ├── ANidalheimWeaponAxe         (Weapon.Melee.Axe — VikingEnv SM_Axe, tenue comme l'épée, invisible rangée)
+    ├── ANidalheimWeaponDualBlades  (Weapon.Melee.DualBlades — deux SM_Seax, la gauche en miroir, invisibles rangées)
+    ├── ANidalheimWeaponSpear       (Weapon.Melee.Spear — lance des gardes, portée dans le dos)
+    └── ANidalheimWeaponShield      (équipement secondaire, sans tag ni ability)
 ```
 
-`ANidalheimWeaponBase` est `UCLASS(Abstract)` : on n'instancie jamais la base, seulement les trois sous-classes concrètes. Chaque sous-classe règle nativement (dans son constructeur) son mesh, ses sockets, son `WeaponIdentityTag` et sa `Config` via `ConstructorHelpers::FObjectFinder` / `FClassFinder`.
+> ⚠️ `Weapon.Melee.Axe` et `Weapon.Melee.DualBlades` ne sont **pas** dans `Core/NidalheimGameplayTags` : ils sont déclarés dans `Weapons/NidalheimMeleeWeaponTags`. Étant sous `Weapon.Melee`, l'attaque légère et les règles « arme de mêlée » les acceptent sans changement.
+
+`ANidalheimWeaponBase` est `UCLASS(Abstract)` : on n'instancie jamais la base, seulement les sous-classes concrètes. Chaque sous-classe règle nativement (dans son constructeur) son mesh, ses sockets, son `WeaponIdentityTag` et sa `Config` via `ConstructorHelpers::FObjectFinder` / `FClassFinder`.
 
 ```cpp
 // Source/Nidalheim/Weapons/NidalheimWeaponSword.cpp
@@ -66,10 +78,12 @@ struct FNidalheimWeaponConfig
 
     bool  bShouldOverrideCameraSettings = false;
     float FieldOfView = 90.f;
-    FVector CameraOffset = FVector::ZeroVector;  // SocketOffset du CameraBoom
+    FVector CameraOffset = FVector::ZeroVector;  // PLUS LU (première personne, plus de CameraBoom)
     bool  bShouldShowCrosshair = false;
 };
 ```
+
+> ⚠️ Depuis le passage en première personne (CL 346), `CameraOffset` n'est plus lu : seul `FieldOfView` reste appliqué par arme. L'arc renseigne encore un `CameraOffset` d'épaule droite, sans effet. `bUseControllerDesiredRotation` ne bascule plus l'orientation du corps non plus : le joueur suit toujours le yaw de la caméra.
 
 Le seul « enum/struct » du module est ce struct ; il n'y a pas d'enum de type d'arme — l'identité passe par le `FGameplayTag` (`Weapon.Melee` et ses enfants `Weapon.Melee.Sword` / `Weapon.Melee.Torch`, `Weapon.Ranged.Bow`, définis dans `Core/NidalheimGameplayTags`). C'est sur le **parent** `Weapon.Melee` que les abilities de mêlée gatent.
 
@@ -139,6 +153,8 @@ Composant d'acteur (`UActorComponent`, `SetIsReplicatedByDefault(true)`) attach�
 | `OnWeaponChanged` (delegate) | diffusé à chaque changement (`nullptr` = désarmé) |
 | `bSwitchAnimClassOnEquip` | bascule l'AnimBP du mesh sur celui de l'arme (faux pour les ennemis) |
 | `UnarmedWeaponConfig` | état « désarmé » restauré au déséquipement |
+| `DefaultShields` | boucliers de départ, équipés à part de l'arme principale |
+| `GetEquippedShield()` / `IsShieldEquipped()` | bouclier en main ; lu par la garde et par le pion (ajout de `IMC_Guard`) |
 
 ### Spawn des armes de départ (autorité)
 
@@ -297,6 +313,20 @@ bool UNidalheimWeaponGameplayAbility::CanActivateAbility(/* ... */) const
 - transporte les dégâts (`Damage = 25.f` par défaut) via un `EffectSpecHandle` (SetByCaller `Data.Damage`) porté par le projectile.
 
 > ⚠️ L'arc tique en continu pour suivre la corde pendant le bandage. Si l'arme change pendant un tir, le character annule l'ability ; `ActiveBow` garantit que le nettoyage (`EndAbility`) vise toujours l'arc du tir en cours, même si l'arme équipée a déjà changé.
+
+## Bouclier
+
+`ANidalheimWeaponShield` est un **équipement secondaire** : pas de tag d'identité, pas d'ability, aucun bonus GAS implicite. Il se sort et se range par `IMC_ShieldEquipment` (G, stick droit). Tant qu'il est équipé, le pion ajoute `IMC_Guard` / `IMC_KeyboardGuard` (clic droit, LT, K) et `UNidalheimGuardComponent` lit le manager pour décider du blocage. Le bouclier ne fait que la présentation : pose de garde, placement différent vu par le joueur (relatif à la caméra) et vu par les autres (relatif à la main), poussée à la parade.
+
+## Hache et lames doubles — `UNidalheimExtraWeaponsSubsystem`
+
+`UWorldSubsystem` qui accorde au joueur (autorité) la hache et les lames doubles en plus du loadout de départ, les ajoute à l'inventaire si elles n'y sont pas, et les équipe par les touches **8** (hache) et **9** (lames doubles). Même bascule que 1-3 : un second appui range l'arme. Les touches 4-7 sont les consommables.
+
+Il ajoute son propre contexte `IMC_ExtraWeapons` (priorité 3). Sur un clavier AZERTY Mac, la rangée des chiffres envoie `&`, `é`, `"`… et jamais `One..Nine` : le contexte mappe aussi ces caractères pour les emplacements 1 à 9.
+
+## Tests
+
+`Nidalheim.Combat.Weapons.AxeAndDualBlades`, `Nidalheim.Weapons.Shield.*` (équipement, transitions, ordre de réplication, `EndPlay` qui annule un équipement différé), `Nidalheim.Combat.Shield.*` (placement vu par le joueur, prise de la poignée) et `Nidalheim.FPS.Combat.*` (vue et visibilité de la mêlée, couverture et impact des projectiles), dans `Weapons/*Tests.cpp`.
 
 ## Voir aussi
 

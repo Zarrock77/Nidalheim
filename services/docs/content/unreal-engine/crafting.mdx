@@ -1,0 +1,97 @@
+---
+title: Craft, élixirs, feu de camp
+---
+
+# Craft, élixirs, feu de camp
+
+Recettes en data assets, craft atomique calculé sur une copie du sac, et cuisson minutée à un feu de camp, seul point
+d'entrée du système.
+
+> ⚠️ Hors périmètre beta : le crafting est explicitement exclu de la beta (`CLAUDE.md` racine). Craft, élixirs,
+> ingrédients de butin et `NidalheimConsumables` (issues #187, #188, #190, #191) sont une extension demandée par l'équipe.
+
+Référence technique : `client/Source/Nidalheim/Crafting/CLAUDE.md`.
+
+## Principe
+
+```
+UNidalheimRecipeDataAsset ─► UNidalheimCraftingComponent::CanCraft / Craft
+                          ─► NidalheimCrafting::TryApply (copie du sac) ─► UNidalheimInventoryComponent::CommitCraft
+```
+
+- **Inerte par défaut** : seul un `ANidalheimCampfire` posé dans le niveau appelle `Craft()`. Pas d'onglet du menu en jeu
+  (décision de #189).
+- **Atomique** : `NidalheimCrafting::TryApply` retire les ingrédients et place le résultat dans une **copie** ; le sac
+  réel n'est écrit qu'en cas de succès. Sac plein = `InventoryFull`, rien de perdu. Les slots libérés par les ingrédients
+  comptent pour placer le résultat.
+- **Cuisson** : `FNidalheimCookSession` porte durée, progression et interruptions (feu éteint, cuisinier trop loin ou
+  disparu), sans monde. La recette ne s'exécute qu'à la **fin** : une cuisson interrompue ne coûte rien, et jamais de
+  `Completed` après un `Interrupted`.
+
+## Feu de camp et écran de craft
+
+- Interaction E : éteint, « Allumer » ; allumé, « Cuisiner » (ouvre l'écran, même sac vide) ; en cuisson, « Annuler ».
+  Le verbe ne disparaît jamais : un interactible sans verbe est ignoré par le joueur.
+- L'écran est un **panneau** ouvert au feu. Chaque ligne montre ses ingrédients avec coche ou croix (pas de signal par la
+  couleur seule) et, bouton grisé, la **raison** (« Il te manque : 1 Tendon », « Sac plein »…).
+- Toutes les recettes se préparent au feu : il sert d'atelier. `DurationSeconds` règle la barre de progression du HUD.
+
+## Recettes et élixirs
+
+| Recette | Ingrédients | Station | Effet |
+|---|---|---|---|
+| `HealthElixir` | 2 `HealingHerbs` + 1 `Sinew` | aucune | +80 vie |
+| `StaminaElixir` | 1 `Mead` + 1 `Antler` | aucune | +60 énergie |
+| `ColdResistanceElixir` | 2 `Hide` + 1 `DragonScale` | aucune | buff froid, 300 s |
+| `Antidote` | 1 `HealingHerbs` + 1 `WolfFang` | aucune | `Cure.Herbal` + `Cure.Antiseptic` |
+| `CookedMeat` | 1 `RawMeat` | Feu | +40 faim, aucun risque d'infection |
+
+- **Un buff ne fait rien seul** : ce sont les systèmes qui lisent le tag. Seul `Status.Buff.ColdResistance` a un effet
+  (la maladie cesse de compter le froid).
+- `HealingHerbs` se cueille au village (#515). **`Mead` n'a aucune source** : l'élixir d'endurance reste infabricable.
+- Ingrédients de faune : dans les constructeurs C++ (`LootTable`) du loup, du cerf, de la biche et du dragon.
+
+## Ajouter une recette
+
+1. Ajouter une entrée à `MakeSpecs()` de `NidalheimCreateRecipesCommandlet`, puis lancer
+   `UnrealEditor-Cmd.exe Nidalheim.uproject -run=NidalheimCreateRecipes` (chemin complet de l'exécutable, il n'est pas dans
+   le PATH). Idempotente ; `-Force` réécrit une recette existante.
+2. Ou créer à la main un `DA_Recipe_<Nom>` sous `/Game/Nidalheim/Crafting/Recipes/`.
+3. Les ItemId doivent exister dans `UNidalheimItemDatabase` : `IsDataValid` refuse le reste.
+4. **L'ajouter à `DefaultRecipes` de `ANidalheimCampfire`**, sinon elle existe mais personne ne peut la lancer.
+5. Ajouter les `.uasset` à Perforce (binary).
+
+Nouvel élixir à buff : item dans `RegisterDefaults()`, `BuffTag` (tag natif) + `BuffDurationSeconds`, puis faire lire le
+tag par le système concerné et lui donner un libellé dans `NidalheimBuffDisplay::GetLabel`.
+
+## Pièges
+
+- **Un seul chemin de consommation** : sac (`UseItemAt`) et hotbar (`ActivateSlot`) appellent tous deux
+  `NidalheimConsumables::Apply`. Un nouvel effet s'ajoute **dans `Apply`**, jamais chez un appelant.
+- **Un Blueprint qui surcharge `LootTable` masque les valeurs C++** : les tests ne voient que les classes C++.
+- **Cooking** : `/Game/Nidalheim/Crafting/` n'est pas dans `DirectoriesToAlwaysCook`. Un build packagé risque un feu
+  sans recette.
+- **Échec muet** : si `TryBeginCooking` refuse, l'écran se ferme et le joueur ne voit rien. Un cuisinier **mort** reste
+  « présent » pour la cuisson (seul un pion détruit l'interrompt).
+- `UNidalheimExtraWeaponsSubsystem` ignore le retour d'`AddItem` : sac plein, la hache est accordée sans apparaître.
+- Les 5 `Waterskin` de départ sont la **seule** source d'eau du jeu.
+
+## Tests
+
+`Nidalheim.Crafting.*` (atomicité, sac plein, ingrédient manquant, session de cuisson, `RecipeView`),
+`Nidalheim.Inventory.Consumables.*` (équivalence sac et hotbar, qui compare ce qui est **demandé**, pas l'effet réel),
+`Nidalheim.Inventory.StartingWater.*`.
+
+## Non vérifié en jeu
+
+- L'écran de craft entier : mise en page, focus visible à la manette, fermeture par Échap ou B, bouton grisé.
+- L'antidote qui guérit réellement la fièvre des marais ; la chute des ingrédients sur un loup.
+- La marge d'eau de départ jusqu'au bout du donjon ; un build packagé.
+
+## Voir aussi
+
+- [Inventaire et hotbar](/docs/unreal-engine/inventory)
+- [Système de survie](/docs/unreal-engine/survival)
+- [Maladies](/docs/unreal-engine/diseases)
+- [Commandlets éditeur](/docs/unreal-engine/commandlets)
+- [Village et remparts](/docs/unreal-engine/village)

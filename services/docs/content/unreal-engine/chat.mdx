@@ -50,13 +50,13 @@ void RequestClearHistory();
 ```
 ANidalheimInGameNPC (sphère d'interaction)
   └─ Joueur entre dans la sphère
-       └─ ChatSubsystem->ShowChatWithNpc(NpcId)
-            ├─ NPCCharacter->SetNpcId(NpcId) si différent (reconnect WebSockets)
-            └─ ChatWidget->SetVisibility(Visible)
+       └─ routage câblé en Blueprint (aucun appel C++ à ShowChatWithNpc à l'entrée ; à vérifier dans BP)
+            └─ avec l'organisation du village (village_state), la connexion n'est jamais rouverte :
+               le chat vise le villageois que le joueur regarde
 
   └─ Joueur sort de la sphère
        └─ ChatSubsystem->HideChat()
-            └─ ChatWidget->SetVisibility(Hidden)
+            └─ retire le focus de la saisie ; les messages s'estompent seuls
 ```
 
 ## Push-to-talk
@@ -98,9 +98,9 @@ void UNidalheimChatSubsystem::OnWorldBeginPlay()
 
 `SetupChat` :
 1. Spawn le `NPCCharacter` (singleton de fait, mais owned par le subsystem)
-2. Crée le `ChatWidget` (`SNew<SNidalheimChatWidget>`)
+2. Crée le `ChatWidget` : `UNidalheimChatWidget` (`UUserWidget`) par `CreateWidget`, ajouté au viewport en Z = 10 ; il construit son Slate dans `RebuildWidget`
 3. Bind les delegates `OnNPCMessageReceived`, `OnUserTranscription` du NPCCharacter sur les handlers du subsystem qui les forwardent au widget
-4. Hide le widget par défaut (ne s'affiche qu'au proximity chat)
+4. Le widget est `SelfHitTestInvisible` dès sa création
 
 ## Slate vs UMG — pourquoi Slate ?
 
@@ -109,7 +109,17 @@ void UNidalheimChatSubsystem::OnWorldBeginPlay()
 - Pas de réflexion UPROPERTY pour les composants internes
 - Plus léger que UMG pour une UI principalement défilante
 
-Les autres UI du projet (menus, settings) restent en UMG (`Content/Nidalheim/UI/`) car elles bénéficient de l'éditeur visuel.
+Les menus sont aussi construits en C++ (`WidgetTree->ConstructWidget`, aucun WBP), à l'exception du menu pause `WB_ResumeMenu` (voir [Menus & réglages](/docs/unreal-engine/menus-settings)).
+
+## Mises à jour (2026-12)
+
+- Ouverture par **Entrée** (`OpenChatForTyping`) ; micro sur **P** ou **LB**, via `IMC_UI` porté par le contrôleur.
+- Un message qui commence par `/` est exécuté comme **commande console**.
+- Le PNJ « cerveau » est gelé (sinon le KillZ le détruit) et reconstruit par `EnsureNPCActor` ; le chat est reconstruit à
+  chaque changement de carte (`OnPostLoadMap`).
+- Conversation de groupe du village : messages `say`, `speech_target` (client) et `npc_say` (serveur), voir
+  [Village](/docs/unreal-engine/village) et le backend `api-game`.
+- miniaudio vit dans le plugin `NidalheimVoiceTurnPipeline`, plus dans le PNJ.
 
 ## Voir aussi
 

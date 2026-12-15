@@ -9,12 +9,12 @@ La production tourne en Docker Compose. La staging tourne en process host, lance
 | Service | Image | Port host | Description |
 |---------|-------|-----------|-------------|
 | `postgres` | `postgres:16-alpine` | `5432` | Postgres partage prod/staging, bases separees |
-| `redis` | `redis:7-alpine` | `6379` | Redis prod + Redis DB 1 pour staging auth |
-| `api-auth` | GHCR | interne `3001` | API d'authentification |
-| `api-game` | GHCR | interne `3002` | API de jeu WebSocket |
-| `nidalheim-site` | GHCR | interne `3000` | Site vitrine |
-| `nidalheim-docs` | GHCR | interne `3000` | Documentation |
-| `db-migrate` | GHCR | run once | Migrations Drizzle |
+| `api-auth` | `nidalheim-api-auth:<sha>` | interne `3001` | API d'authentification |
+| `api-game` | `nidalheim-api-game:<sha>` | interne `3002` | API de jeu WebSocket |
+| `nidalheim-site` | `nidalheim-site:<sha>` | interne `3000` | Site vitrine |
+| `nidalheim-docs` | `nidalheim-docs:<sha>` | interne `3000` | Documentation |
+| `nidalheim-admin` | `nidalheim-admin:<sha>` | interne `3005` | Console d'administration |
+| `db-migrate` | `nidalheim-db-migrate:<sha>` | run once | Migrations Drizzle |
 | `nginx` | `nginx:stable-alpine` | `80`, `443` | Reverse proxy + TLS direct pour api-game |
 | `certbot` | `certbot/certbot` | aucun | Renouvellement Let's Encrypt |
 
@@ -55,13 +55,13 @@ Staging :
 ## Commandes
 
 ```bash
-# Dev local : DB + cache seulement
-docker compose up -d postgres redis
+# Dev local : DB seulement (Redis abandonne)
+docker compose up -d postgres
 
-# Deploiement production manuel
-docker compose pull
-docker compose up -d --remove-orphans
+# Deploiement production manuel : pas de registre, les images sont construites
+# par la CI et chargees sur le VPS (docker save | ssh docker load), pas de pull
 docker compose run --rm db-migrate
+docker compose up -d --remove-orphans
 
 # Logs production
 docker compose logs -f api-auth
@@ -126,6 +126,5 @@ Variables principales :
 ## Volumes persistants
 
 - `postgres-data` : donnees Postgres
-- `redis-data` : donnees Redis
 - `./certbot/conf` : certificats Let's Encrypt et config
 - `./certbot/www` : webroot HTTP-01

@@ -4,7 +4,7 @@ title: api-game
 
 # api-game
 
-Service WebSocket temps-réel pour les PNJ IA (dialogue, missions du donjon, expansion LLM). TypeScript ESM + pnpm.
+Service WebSocket temps-réel pour les PNJ IA (dialogue, missions du donjon, expansion LLM, village). TypeScript strict (ESM, compilé par `tsc` vers `dist/`) + pnpm.
 Écoute sur le port **3002** (prod ; staging : 3012 via `start-staging.sh`).
 
 ## Deux endpoints
@@ -14,7 +14,9 @@ L'auth échoue (destroy socket) si :
 - le token est manquant
 - le JWT ne vérifie pas avec `JWT_SECRET` (HS256)
 
-Le paramètre `npc` sélectionne le PNJ (table `npcs` : `system_prompt`, `voice_id`, `tts_model`, `llm_model`) ; fallback sur `default`, et un `npc` inconnu retombe dessus avec un avertissement. Les PNJ sont mis en cache mémoire par processus (`npcStore`) : une modification en base n'est vue qu'après redémarrage. `voice_id` et `tts_model` surchargent `CARTESIA_VOICE_ID` / `CARTESIA_MODEL` ; `llm_model`, lui, n'est consommé nulle part (voir plus bas).
+Le paramètre `npc` sélectionne le PNJ (table `npcs` : `system_prompt`, `voice_id`, `tts_model`, `llm_model`) ; fallback sur `default`, et un `npc` inconnu retombe dessus avec un avertissement. Les PNJ sont mis en cache mémoire par processus (`npcStore`) : une modification en base n'est vue qu'après redémarrage. `voice_id` et `tts_model` surchargent `CARTESIA_VOICE_ID` / `CARTESIA_MODEL` ; `llm_model` surcharge le modèle OpenAI primaire (voir plus bas).
+
+Les PNJ sont seedés par migration : `default` (Olaf, gardien du village) depuis `0002`, puis `0011_npc_voices` ajoute `olaf` et `sigrid` (Sigrid la sorcière) et donne une voix distincte aux trois ; puis `0012_village_organisation` fait d'`olaf` un garde du village et ajoute **onze autres villageois** (`ragnvald` dirigeant, `gunnar` bras droit, neuf autres gardes). `default` et `sigrid` ne sont pas touchés. Ajouter un PNJ : voir [Base de données](/docs/backend/services/database#ajouter-un-pnj).
 
 ### `/text` — chat + messages de contrôle
 
@@ -28,6 +30,10 @@ Le paramètre `npc` sélectionne le PNJ (table `npcs` : `system_prompt`, `voice_
 | `{"type":"player_sync","level":...,"maxLevel":...}` | niveau du joueur, poussé à la connexion et à chaque montée |
 | `{"type":"clear_history"}` | vide l'historique `chat_messages` du joueur **et ses PNJ rencontrés** (`npc_discoveries`) — **tous PNJ confondus**, la requête ne filtre pas sur `npc_id` |
 | `{"type":"glossary_request"}` | demande la liste des PNJ rencontrés avec leur fiche ; réponse par l'event `glossary` (asynchrone) |
+| `{"type":"world_sync",...}` | village : heure, porte, registre des lieux, position des PNJ, perception du PNJ adressé |
+| `{"type":"village_event",...}` | village : `day_started`, `night_started`, `villager_attacked`, `npc_killed` |
+| `{"type":"say","to":...,"hearers":[...],...}` | village : message tapé adressé à un villageois (`to`, ou `null`) devant des auditeurs |
+| `{"type":"speech_target","to":...,"hearers":[...]}` | village : début du micro, annonce à qui s'adresse le prochain tour vocal de `/audio` |
 
 Un JSON dont le `type` est inconnu est **consommé et journalisé**, jamais transmis au LLM. Un texte qui ne commence pas par `{`, ou un JSON invalide, part au LLM comme une réplique ordinaire.
 
@@ -38,6 +44,8 @@ Un JSON dont le `type` est inconnu est **consommé et journalisé**, jamais tran
 | `{"type":"mission_started","missionId":...}` | épreuve confiée (règle déterministe) |
 | `{"type":"mission_validation_result","missionId":...,"ok":true}` | épreuve validée |
 | `{"type":"dungeon_extension","ok":true,"extension":{...}}` | extension générée (ou `ok:false` + `error`) |
+| `{"type":"village_state",...}` | état du village (révision, jour, PNJ, créneaux, décision sur la porte), envoyé à chaque connexion texte et à chaque changement |
+| `{"type":"npc_say","npc":...,"text":...}` | réplique d'un villageois en conversation de groupe, toujours dite aussi à voix haute (voix du locuteur) |
 | `{"type":"glossary","entries":[...]}` | réponse à `glossary_request` ; chaque entrée : `npcId`, `title`, `description`, `firstMetAt`, `lastReply`, `lastReplyAt` (`null` s'il n'y a pas encore de réplique) ; liste vide et `error` si la base échoue |
 
 #### Glossaire (extension, page Personnages)
@@ -46,22 +54,22 @@ Une entrée = un PNJ **rencontré** par le joueur **et** doté d'une fiche (`npc
 enregistrée à son premier tour de conversation, texte ou vocal, dans `ConversationStore.appendTurn` (même transaction que le tour). Les dates sont des
 chaînes ISO 8601 UTC formatées par SQL ; Postgres est supposé tourner en UTC.
 
-⚠️ La clé est l'identifiant **résolu** du PNJ : un `npc` inconnu retombe sur la ligne `default`, et les migrations ne créent que `default` (qui est Olaf).
-Sans ligne `olaf` en base, les conversations de BP_Olaf sont donc rangées sous `default`.
+⚠️ La clé est l'identifiant **résolu** du PNJ : un `npc` inconnu retombe sur la ligne `default`, et ses conversations sont rangées sous `default`.
 
 ### `/audio` — voice chat streaming
 
-Pipeline `STT → LLM → TTS` streaming bout-en-bout (voir **[Voice pipeline](/docs/backend/voice-pipeline)**). Latency target : **first audio chunk < 1s** après fin d'élocution.
+Pipeline `STT → LLM → TTS` streaming bout-en-bout (voir **[Voice pipeline](/docs/backend/voice-pipeline)**). Latence de bout en bout : **à mesurer** (`scripts/voice-latency.mjs`).
 
-⚠️ **Ce canal n'accepte que `audio_config` et `COMMIT`** ; les contrôles de mission (`mission_sync`, `inventory_sync`, `player_sync`, `dungeon_expand`, `clear_history`) ne sont reconnus que sur `/text`. Ce qui est partagé entre les deux canaux, c'est **l'état** : `missionState.ts` tient un registre par couple (user, npc), donc les épreuves confiées ou validées depuis le texte valent aussi en vocal, et les events `mission_started` / `mission_validation_result` sont bien émis sur les deux.
+⚠️ **Ce canal n'accepte que `audio_config`, `COMMIT` et des trames PCM** (tri dans `src/audioMessage.ts`) ; les contrôles de mission et du village (`mission_sync`, `inventory_sync`, `player_sync`, `dungeon_expand`, `clear_history`, `world_sync`, `speech_target`…) ne sont reconnus que sur `/text`. Ce qui est partagé entre les deux canaux, c'est **l'état** : `missionState.ts` tient un registre par couple (user, npc), donc les épreuves confiées ou validées depuis le texte valent aussi en vocal, et les events `mission_started` / `mission_validation_result` sont bien émis sur les deux.
 
 ## Le moteur de chat — `providers/chatEngine.ts`
 
 Moteur unifié texte + vocal :
 
 - **Providers** : **OpenAI en primaire**, **Groq en secours** (`openai/gpt-oss-120b`). Bascule automatique sur erreur — sauf en plein stream (éviter un doublon TTS).
-- **Le même modèle OpenAI sur les deux canaux** (depuis le 2026-10-15) : `index.ts` (canal `/text`) passe un `openaiModel` valant `gpt-5.4-mini`, qui est aussi le default interne de `chatEngine.ts` dont hérite `voicePipeline.ts` (canal `/audio`). Avant cette date `/text` répondait en `gpt-4o-mini` alors que les deux canaux partageaient l'historique.
-- ⚠️ La colonne `llm_model` de la table `npcs` est **lue mais jamais consommée** : `npcStore` la remonte, `ChatRespondOptions.model` existe pour elle, mais aucun appelant ne la passe à `respond()`. Changer `llm_model` en base n'a aujourd'hui aucun effet.
+- **Liste et ordre des fournisseurs** : un seul module, `providers/llmProviders.ts` (`llmProviders()`), lu par le chat, les décisions du village et l'extension de donjon. Ordre : OpenAI, puis Groq ; un fournisseur sans clé est ignoré. Le serveur journalise l'ordre retenu au démarrage.
+- **Le même modèle sur les deux canaux, par construction** : `resolveChatModels(npc)` (`src/chatModels.ts`) est appelée pour `/text` et pour `/audio`. Modèle OpenAI = `npcs.llm_model` si renseignée, sinon `OPENAI_FALLBACK_MODEL`, sinon `gpt-5.4-mini` ; modèle Groq = `CHAT_LLM_MODEL`, sinon `openai/gpt-oss-120b`.
+- ⚠️ `npcs.llm_model` ne pilote que le modèle **OpenAI** : un nom de modèle Groq posé dans cette colonne serait envoyé à OpenAI et échouerait. Les PNJ actuels l'ont à NULL.
 - **Déterminisme** : tous les appels à `temperature: 0` + `seed` fixe — mêmes entrées → mêmes sorties (fiabilité démo).
 - **Aucun tool exposé** : les décisions de gameplay sont prises par le code (voir ci-dessous), le texte du LLM ne peut donc pas fuiter de nom d'outil.
 - Garde anti-réponse-vide : une réponse vide est relancée une fois avec consigne explicite.
@@ -89,7 +97,23 @@ Les deux endpoints partagent la table `chat_messages` via `ConversationStore` (2
 
 ## Endpoints HTTP
 
-Le même serveur répond en HTTP à côté du WebSocket : `GET /health` → `{ status: "ok", service: "nidalheim-game" }`, plus les routes REST `/quests/*` enregistrées par `questRoutes.ts`.
+Le même serveur répond en HTTP à côté du WebSocket : `GET /health` → `{ status: "ok", service: "nidalheim-game" }`, plus les routes REST `/quests/*` enregistrées par `questRoutes.ts`. Toutes exigent un `Authorization: Bearer <accessToken>` (sinon `401`) :
+
+| Route | Rôle |
+|---|---|
+| `POST /quests/generate` | Génère une quête structurée par LLM (`questGenerator.ts`) et l'enregistre comme proposée |
+| `GET /quests/board` | Tableau des quêtes proposées |
+| `POST /quests/:id/accept` | Accepte une quête |
+| `POST /quests/:id/progress` | Fait avancer un objectif |
+| `POST /quests/:id/complete` | Termine une quête |
+| `GET /quests/active` | Quêtes en cours du joueur |
+| `GET /quests/tags` | Catalogue des tags de quête |
+
+L'en-tête `x-quest-schema-version` est contrôlé (avertissement journalisé s'il diffère). Ce canal REST est séparé du flux des missions du donjon et n'est pas consommé par le client UE5 à ce jour.
+
+## Village
+
+Sur `/text`, le client décrit le monde (`world_sync`) et les événements (`village_event`) ; le serveur renvoie `village_state` et fait parler les villageois en groupe (`say`, `speech_target`, `npc_say`). Les décisions des villageois sont prises par un LLM, à partir de faits et de verbes fournis par le code (`villageVerbs.ts`). Détail du contrat et des règles dans [Village](/docs/backend/village).
 
 ## Heartbeat
 
@@ -101,18 +125,36 @@ Le même serveur répond en HTTP à côté du WebSocket : `GET /health` → `{ s
 |----------|------|
 | `PORT` | Port d'écoute (default `3002`) |
 | `JWT_SECRET` | Secret HS256 partagé avec `api-auth` |
-| `DATABASE_URL` | Postgres (`chat_messages`, `npcs`, quêtes REST) |
-| `OPENAI_API_KEY` | **LLM primaire** (chat + expansion) |
-| `OPENAI_FALLBACK_MODEL` | Modèle OpenAI **primaire**, malgré son nom. Non défini : `gpt-5.4-mini` sur `/text`, `/audio` et le donjon |
-| `LLM_API_KEY` | Clé Groq — LLM de **secours** (fallback `GROQ_API_KEY`) |
+| `DATABASE_URL` | Postgres (`chat_messages`, `npcs`, `npc_discoveries`, quêtes, village) |
+| `OPENAI_API_KEY` | **LLM primaire** (chat + expansion + village) |
+| `OPENAI_FALLBACK_MODEL` | Modèle OpenAI **primaire**, malgré son nom. Non défini : `gpt-5.4-mini` sur `/text`, `/audio` et le donjon ; `npcs.llm_model` le remplace par PNJ |
+| `LLM_API_KEY` | Clé Groq — LLM de **secours** du chat, primaire du générateur de quêtes (fallback `GROQ_API_KEY`) |
 | `LLM_BASE_URL` | Default `https://api.groq.com/openai/v1` |
-| `CHAT_LLM_MODEL` / `DUNGEON_LLM_MODEL` | Modèles Groq de secours |
+| `LLM_MODEL` | Modèle du **générateur de quêtes** uniquement (default `openai/gpt-oss-20b`) |
+| `QUEST_LLM_API_KEY` / `QUEST_LLM_BASE_URL` / `QUEST_LLM_MODEL` | Surcharges du générateur de quêtes |
+| `CHAT_LLM_MODEL` / `DUNGEON_LLM_MODEL` | Modèles Groq de secours (chat, donjon) |
+| `VILLAGE_DECISIONS` | `0` coupe tous les appels LLM du village |
+| `VILLAGE_DECISIONS_PER_DAY` / `VILLAGE_FLOOR_CALLS_PER_DAY` | Plafonds d'appels LLM par jour de jeu et par joueur (défauts `60` / `80`) |
+| `VILLAGE_LLM_MODEL` / `VILLAGE_LLM_REASONING` / `VILLAGE_LLM_SERVICE_TIER` | Modèle, effort de raisonnement et palier de service des décisions du village |
+| `VILLAGE_REFLEXES` | `0` coupe les réflexes du village (voir [Village](/docs/backend/village)) |
 | `DEEPGRAM_API_KEY` | STT |
 | `TTS_PROVIDER` | `cartesia` (default) ou `elevenlabs` |
 | `CARTESIA_API_KEY` / `CARTESIA_VOICE_ID` / `CARTESIA_MODEL` | Cartesia TTS |
 | `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` | ElevenLabs TTS (fallback) |
 | `TTS_LANGUAGE_CODE` | Default `fr` |
 | `DEBUG_AUDIO_DUMP` | Si `1`, dump le PCM reçu (dev only) |
+
+Liste complète, tous services confondus : [Variables d'environnement](/docs/backend/env).
+
+## Arrêt
+
+`SIGTERM` (envoyé par Docker) et `SIGINT` ferment les clients WebSocket (code `1001`) puis le serveur. Avant, seul `SIGINT` était écouté et le conteneur était tué au bout du délai de grâce. **Non vérifié sur le VPS**, et pas couvert par un test (le code est dans `main()`).
+
+## Tests
+
+Jest + ts-jest, **24 suites** dans `tests/` (moteur de chat et bascule de fournisseur, modèles, `audioMessage`, `heartbeat`, `voicePipeline`, prompt système comparé à des sorties figées, quêtes, glossaire, historique, suites du village…). Lancer avec `pnpm test` ou `pnpm test:coverage` (planchers dans `jest.config.cjs`), jamais `npx jest`. Les tests **simulent** le pool Postgres et les clients LLM : aucun test automatique n'exécute le SQL.
+
+Scripts manuels dans `scripts/` : `e2e-missions.mjs`, `e2e-village.mjs`, `voice-latency.mjs`, `resilience.mjs`, `quest-sample.mjs`.
 
 ## Structure du code
 
@@ -123,8 +165,10 @@ services/api-game/src/
 ├── httpRouter.ts             # Routeur HTTP minimal (/health + routes quêtes)
 ├── npcStore.ts               # Chargement des PNJ depuis npcs, cache mémoire process
 ├── types.ts                  # AuthenticatedUser, ChatMessage, Npc
-├── audioPipeline.ts          # Orchestration STT → LLM → TTS pour /audio
-├── speechTurn.ts             # Un tour de parole TTS : audio_start / audio / audio_end
+├── voicePipeline.ts          # Câble nidalheim-voice-turn-pipeline (VoiceTurnSession) avec ChatEngine, historique, missions
+├── audioMessage.ts           # Tri des messages de /audio (COMMIT, audio_config, PCM)
+├── heartbeat.ts              # Ping/pong 30 s, coupe les connexions mortes
+├── chatModels.ts             # resolveChatModels(npc), chatProviders(npc)
 ├── systemPrompt.ts           # Prompt système (personnalité + missions + inventaire + règles)
 ├── missionState.ts           # Registre état missions/inventaire par (user, npc), partagé texte/vocal
 ├── missionTool.ts            # Règles déterministes (confier / valider) + notes système
@@ -133,14 +177,15 @@ services/api-game/src/
 ├── conversationStore.ts      # Persistence chat_messages (loadRecent, appendTurn, clearHistory) + rencontres de PNJ
 ├── glossaryStore.ts          # Entrées du glossaire (PNJ rencontrés + fiche + dernière réplique), event `glossary`
 ├── questGenerator|Store|Routes|Validator|Tags|Types.ts   # Canal REST /quests/* (séparé, non consommé par le client)
+├── village*.ts               # Organisation du village : service, store, verbes, décisions LLM, conversation de groupe, prompt…
 ├── db.ts                     # Pool pg lazy
 └── providers/
     ├── chatEngine.ts         # Moteur LLM unifié (OpenAI primaire, Groq secours, streaming)
-    ├── llm.ts                # Ancien client LLM — plus importé nulle part
-    ├── deepgram.ts           # DeepgramStreamingSTT (nova-3)
-    ├── cartesia.ts           # CartesiaStreamingTTS (WS persistant)
-    └── elevenlabs.ts         # ElevenLabsStreamingTTS
+    ├── llmProviders.ts       # Liste et ordre des fournisseurs (OpenAI puis Groq)
+    └── llm.ts                # Ancien client LLM — plus importé par src/ (seul un test le charge)
 ```
+
+Deepgram, Cartesia et ElevenLabs ne sont plus dans `src/` : leurs clients viennent du paquet `nidalheim-voice-turn-pipeline` (voir [Voice pipeline](/docs/backend/voice-pipeline)).
 
 `missionCatalog.ts` et `providers/llm.ts` ne sont importés par aucun module : ils datent d'une version antérieure du moteur (tools exposés au LLM, client LLM dédié) et n'ont pas été retirés.
 
@@ -148,3 +193,4 @@ services/api-game/src/
 
 - [Donjon & missions](/docs/unreal-engine/quests) — l'IR du donjon, le flux complet côté client.
 - [Voice pipeline](/docs/backend/voice-pipeline) — le détail STT/LLM/TTS.
+- [Village](/docs/backend/village) — organisation du village et conversation de groupe.

@@ -6,6 +6,8 @@ title: Authentification (UE5)
 
 Le flow Device Authorization Grant (RFC 8628) côté serveur est documenté dans [Authentification → Device flow (UE5)](/docs/backend/auth#device-flow-ue5). Cette page couvre l'implémentation côté client.
 
+> 📌 Depuis le CL 341 (2026-10-01), tout le code d'auth vit dans le plugin runtime **`Plugins/NidalheimDeviceAuth/`** (types, client HTTP, stockage, sous-système et tests). `Source/Nidalheim/Auth/` est vide ; seul l'affichage reste dans le jeu (`UI/Auth/`, `UNidalheimAuthUISubsystem`). Le plugin ne livre aucune UI : on branche son propre widget sur `OnAuthStateChanged` / `OnUserCodeReady`.
+
 ## Vue d'ensemble
 
 ```
@@ -32,8 +34,8 @@ Le flow Device Authorization Grant (RFC 8628) côté serveur est documenté dans
 HTTP bas niveau. Wrap `FHttpModule::Get().CreateRequest()`.
 
 ```cpp
-// Source/Nidalheim/Auth/NidalheimAuthClient.h
-class NIDALHEIM_API FNidalheimAuthClient
+// Plugins/NidalheimDeviceAuth/Source/NidalheimDeviceAuth/Public/NidalheimAuthClient.h
+class NIDALHEIMDEVICEAUTH_API FNidalheimAuthClient
 {
 public:
     void RequestDeviceCode(FOnDeviceAuthorizeResult OnComplete);
@@ -53,29 +55,32 @@ Persistance des tokens (disque local). Survit aux relancements du jeu — l'util
 
 ```cpp
 // Public API Blueprint
-UFUNCTION(BlueprintCallable, Category = "Nidalheim|Auth")
+UFUNCTION(BlueprintCallable, Category = "DeviceAuth")
 void StartDeviceAuthorization();
 
-UFUNCTION(BlueprintCallable, Category = "Nidalheim|Auth")
+UFUNCTION(BlueprintCallable, Category = "DeviceAuth")
 void CancelAuthorization();
 
-UFUNCTION(BlueprintCallable, Category = "Nidalheim|Auth")
+UFUNCTION(BlueprintCallable, Category = "DeviceAuth")
 void LogoutAsync();
 
-UFUNCTION(BlueprintPure, Category = "Nidalheim|Auth")
+UFUNCTION(BlueprintPure, Category = "DeviceAuth")
 ENidalheimAuthState GetAuthState() const;
 
-UFUNCTION(BlueprintPure, Category = "Nidalheim|Auth")
+UFUNCTION(BlueprintPure, Category = "DeviceAuth")
 const FNidalheimUser& GetUser() const;
 
-UPROPERTY(BlueprintAssignable, Category = "Nidalheim|Auth")
+UPROPERTY(BlueprintAssignable, Category = "DeviceAuth")
 FOnNidalheimAuthStateChanged OnAuthStateChanged;
 
-UPROPERTY(BlueprintAssignable, Category = "Nidalheim|Auth")
+UPROPERTY(BlueprintAssignable, Category = "DeviceAuth")
 FOnNidalheimAuthUserCodeReady OnUserCodeReady;
+
+// Lecture (BlueprintPure) : GetPendingAuthorization(), GetAccessTokenRaw(), IsAuthenticated()
 
 // API C++ uniquement (FOnTokenReady non-dynamic)
 void EnsureFreshAccessToken(FOnTokenReady OnReady);
+void ResetLocalSessionForExit();
 ```
 
 ## Étapes du flow client
@@ -84,7 +89,7 @@ void EnsureFreshAccessToken(FOnTokenReady OnReady);
 2. `FNidalheimAuthClient::RequestDeviceCode` → `POST /device/authorize` sur `api-auth.nidalheim.com`
 3. Backend renvoie `{ device_code, user_code, verification_uri, interval, expires_in }`
 4. Subsystem broadcast `OnUserCodeReady(user_code)` — l'UI affiche le code
-5. `LaunchURL("https://www.nidalheim.com/link")` ouvre le navigateur
+5. `LaunchURL(VerificationUriComplete)` ouvre le navigateur sur l'URL **complète** renvoyée par le backend (code déjà rempli), pas sur une URL codée en dur
 6. Pendant ce temps, polling : `POST /device/token` toutes les `interval` secondes (jitter optionnel via `interval_ms`)
 7. Au succès : tokens reçus → état `Authenticated`, persistance via `FNidalheimAuthStorage`
 8. Timer de refresh silencieux armé : ~60s avant `accessExpiresAt`, appelle `RefreshAccessToken` automatiquement
@@ -132,18 +137,38 @@ AuthSubsystem->EnsureFreshAccessToken(FOnTokenReady::CreateLambda(
 | Premier lancement du jeu | `StartDeviceAuthorization()` — flow complet |
 | Re-lancement avec tokens valides | Bootstrap automatique au `Initialize()`, pas d'appel UI nécessaire |
 | Joueur clique "Logout" | `LogoutAsync()` — `POST /logout` + clear storage |
-| Backend renvoie 401 | `EnsureFreshAccessToken` détecte expiry et refresh, retry l'appel |
+| Backend renvoie 401 | `EnsureFreshAccessToken` ne juge que la date d'expiration du token (marge de 60 s) : il ne voit pas un 401 et ne rejoue aucun appel. Comportement exact sur 401 à vérifier côté appelant |
 | Refresh token expiré (>7j) | État → `NotAuthenticated`, ré-afficher l'écran de login (`StartDeviceAuthorization`) |
 
 ## Persistance
 
-`FNidalheimAuthStorage` sérialise dans `FPlatformProcess::UserSettingsDir()/Nidalheim/auth.json` — **pas** dans le `Saved/` du projet.
+`FNidalheimAuthStorage` sérialise dans `<UserSettingsDir>/<ProjectName>/auth.json` (`FPlatformProcess::UserSettingsDir()` + `FApp::GetProjectName()`), **pas** dans le `Saved/` du projet. Le chemin est surchargeable à la construction du stockage.
+
+Écriture : le JSON part d'abord dans `auth.json.tmp`, puis remplace `auth.json` (suppression puis déplacement : pas strictement atomique). `Clear()` supprime aussi le `.tmp`, qui peut contenir les mêmes tokens après une écriture interrompue.
+
+Le fichier mémorise l'URL d'auth qui a émis la session. Au démarrage, une session émise pour une autre URL (bascule staging/prod) est purgée et le joueur doit se reconnecter.
 
 > ⚠️ **Les tokens sont écrits en CLAIR sur le disque.** `FFileHelper::SaveStringToFile(..., ForceUTF8WithoutBOM)` écrit du JSON brut ; il n'y a **aucun appel** à `FPlatformMisc::Encrypt` / `Decrypt` dans `NidalheimAuthStorage.cpp`. Quiconque a accès au profil utilisateur de la machine peut lire le refresh token et obtenir un couple de tokens valide.
 >
 > Cette page a longtemps affirmé l'inverse (« chiffrés au repos via les API platform ») — c'était faux, et c'est le genre d'erreur qui fait passer une dette de sécurité pour un point réglé. Chiffrer au repos reste **à faire**.
 
 > Le refresh token est plus sensible que l'access token (TTL 7 jours, donne accès à un nouveau couple). Ne jamais l'exposer en `UPROPERTY` Blueprint — il transite uniquement via le subsystem.
+
+## Résolution de l'URL du backend
+
+Ordre : argument de ligne de commande `-AuthUrl=`, puis `AuthApiUrl` dans la section `[<ProjectName>]` de `DefaultGame.ini` (`[Nidalheim]`), sinon **chaîne vide et erreur dans le log** : aucune URL de repli codée en dur.
+
+## Quitter le jeu
+
+`ResetLocalSessionForExit()` efface la session locale **sans** passer par `SetState` : un passage normal à `NotAuthenticated` notifierait l'UI, qui relancerait aussitôt une autorisation et ouvrirait le navigateur. Les réponses HTTP encore en vol sont ignorées. À n'appeler que juste avant de quitter (seul appelant : `NidalheimDungeonGenerator`).
+
+## Refresh qui échoue
+
+Un échec de refresh transitoire (réseau) garde la session ; au bout de **5 échecs consécutifs**, la session est effacée et une nouvelle connexion est exigée, au lieu de boucler dans un faux « Authenticated ».
+
+## Tests
+
+Dans le plugin, préfixe `NidalheimDeviceAuth.*` : `Storage.*` (aller-retour, fichiers inutilisables, ancien fichier sans URL), `Subsystem.*` dans `NidalheimAuthSubsystemPolicyTests.cpp` (démarrage depuis le stockage, politique d'échec du refresh, polling, fraîcheur du token) et `ResetForExit`. Les tests de politique lisent des membres privés par instanciation explicite d'un modèle, sans `friend`.
 
 ## Voir aussi
 

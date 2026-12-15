@@ -165,47 +165,43 @@ void UNidalheimBasicAttributeSet::PreAttributeChange(const FGameplayAttribute& A
 
 ### Pipeline de dégâts (`PostGameplayEffectExecute`)
 
-Le meta-attribute `Damage` est consommé ici : il est lu, remis à `0`, **mitigé par
-l'armure**, puis absorbé par le `Shield`, le reliquat retombant sur `Health`.
+Le meta-attribute `Damage` est consommé ici : il est lu, remis à `0`, puis passe dans cet ordre :
 
-> ⚠️ **L'armure s'applique AVANT le bouclier.** `NidalheimBasicAttributeSet.cpp` appelle
-> `TotalDamage = Combat->ApplyArmorMitigation(TotalDamage);` entre la lecture de `Damage` et
-> l'absorption par le `Shield`. Cette page a longtemps décrit un pipeline où les dégâts bruts
-> frappaient directement le bouclier — de quoi rendre incompréhensible tout calcul de dégâts
-> observé en jeu. Si l'effet porte le tag
-`Effects.HitReaction` avec une magnitude non nulle, l'ability `GameplayAbility.HitReaction`
-est déclenchée.
+1. **Invulnérabilité d'esquive** (`NidalheimDodge::State_Invulnerable`, posé par le Dash) : le coup est annulé en entier, avant la garde (aucun coût de stamina) et avant l'armure. C'est ce qui déclenche l'esquive parfaite (`OnDamageEvaded`).
+2. **Garde** : `UNidalheimGuardComponent::ResolveIncomingDamage` (blocage frontal, parade) rend le reste et dit si le coup a été gardé.
+3. **Armure** : `CombatAttributeSet::ApplyArmorMitigation`. Un personnage sans set de combat encaisse les dégâts bruts.
+4. **`Shield`** (réserve magique, sans rapport avec le bouclier porté) : absorbe ce qui reste.
+5. **`Health`** : reçoit le reliquat.
+
+Ensuite, si le coup n'a pas été gardé et fait des dégâts : `Guard->NotifyHit(...)` (le composant de garde apprend qu'on a été touché) puis, si le GE porte l'asset tag `Effects.HitReaction`, activation de `GameplayAbility.HitReaction`.
+
+> ⚠️ **L'armure s'applique AVANT le bouclier, et la garde avant l'armure.** Cette page a longtemps décrit un pipeline où les dégâts bruts frappaient directement le bouclier : de quoi rendre incompréhensible tout calcul observé en jeu.
 
 ```cpp
-// Source/Nidalheim/AbilitySystem/Attributes/NidalheimBasicAttributeSet.cpp
+// Source/Nidalheim/AbilitySystem/Attributes/NidalheimBasicAttributeSet.cpp (résumé)
 if (Data.EvaluatedData.Attribute == GetDamageAttribute())
 {
     float TotalDamage = GetDamage();
     SetDamage(0.f);
-
-    const float CurrentShield = GetShield();
-    if (CurrentShield > 0.f)
-    {
-        SetShield(CurrentShield - TotalDamage);
-        float RemainingDamage = TotalDamage - CurrentShield;
-
-        if (RemainingDamage > 0.f)
-        {
-            SetHealth(GetHealth() - RemainingDamage);
-        }
-    } else
-    {
-        SetHealth(GetHealth() - TotalDamage);
-    }
-    // ... HitReaction si tag Effects.HitReaction présent
+    if (TotalDamage > 0.f && ASC->HasMatchingGameplayTag(NidalheimDodge::State_Invulnerable))
+    {   NidalheimDodge::OnDamageEvaded(...); TotalDamage = 0.f; }
+    bool bGuarded = false;
+    if (Guard && TotalDamage > 0.f)
+        TotalDamage = Guard->ResolveIncomingDamage(TotalDamage, Context, bGuarded);
+    TotalDamage = Combat->ApplyArmorMitigation(TotalDamage);
+    // ... Shield puis Health
+    if (Guard && !bGuarded && TotalDamage > 0.f) Guard->NotifyHit(Context);
+    // ... HitReaction si !bGuarded et tag Effects.HitReaction
 }
 ```
+
+Tests : `Nidalheim.Combat.Guard.DamagePipeline` et `Nidalheim.Combat.Dodge.IFramesAndPerfectDodge` (`AbilitySystem/*Tests.cpp`).
 
 ### Mort et cues de bouclier (`PostAttributeChange`)
 
 Seul ce set surcharge aussi `PostAttributeChange` : passage de `Health` à `0` →
 ability `GameplayAbility.Death` ; transitions du `Shield` → gameplay cues
-`GameplayCue.ShieldUp` / `GameplayCue.ShieldDown`.
+`GameplayCue.ShieldUp` / `GameplayCue.ShieldDown`. `Health` ou `Stamina` qui tombe à 0 fait aussi revalider la garde (`Guard->ValidateGuardState()`) : plus de stamina, plus de garde.
 
 ```cpp
 // Source/Nidalheim/AbilitySystem/Attributes/NidalheimBasicAttributeSet.cpp
