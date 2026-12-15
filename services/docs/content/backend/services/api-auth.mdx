@@ -12,8 +12,9 @@ Service REST d'authentification. Express 5 + TypeScript + npm.
 - **Express 5** (routing, middleware)
 - **jsonwebtoken** — signature et vérif HS256
 - **bcrypt** — 12 rounds pour les mots de passe
-- **ioredis** — refresh tokens store (TTL 7 jours)
-- **pg** — driver PostgreSQL natif (pas de Drizzle côté runtime, SQL direct)
+- **pg** — driver PostgreSQL natif (pas de Drizzle côté runtime, SQL direct). Refresh tokens, device codes et challenges MFA vivent en Postgres : Redis a été abandonné
+- **@simplewebauthn/server** — passkeys (WebAuthn)
+- **qrcode** — QR code d'enrôlement TOTP
 - **cors** — origines configurables via `CORS_ORIGINS`
 
 ## Endpoints
@@ -33,7 +34,7 @@ Crée un nouveau compte.
 
 **Réponses** :
 - `201 Created` → `{ accessToken, refreshToken }`
-- `400 Bad Request` → champs manquants ou password < 8 chars
+- `400 Bad Request` → champs manquants ou mot de passe de moins de 8 caractères
 - `409 Conflict` → username ou email déjà utilisé
 
 Crée aussi une ligne dans `player_profiles` avec les valeurs par défaut (xp=0, level=1).
@@ -52,8 +53,11 @@ Identifiant accepté : **username OU email** (le champ s'appelle `username` mais
 
 **Réponses** :
 - `200 OK` → `{ user: { id, username, email, role }, accessToken, refreshToken }`
+- `200 OK` sans tokens si le compte a un TOTP confirmé → `{ mfaRequired: true, mfaToken, expiresIn, methods }` ; le client enchaîne sur `POST /mfa/verify`
 - `401 Unauthorized` → credentials invalides
 - `400 Bad Request` → champs manquants
+- `403 Forbidden` → compte suspendu ou banni : `{ error, status, suspendedUntil }`. Une suspension échue se lève d'elle-même à la connexion suivante
+- `429 Too Many Requests` → limitation de débit (10 tentatives par couple IP + identifiant, 30 par IP, sur 5 min), en-tête `Retry-After`
 
 ### `POST /refresh`
 
@@ -75,9 +79,13 @@ Révoque le refresh token (delete Postgres). Idempotent : même avec un token in
 
 ### `GET /health`
 
-Liveness probe. Toujours `200` tant que le process tourne.
+Sonde de santé : exécute `SELECT 1` sur Postgres.
 
-**Réponse** : `{ status: "ok", service: "nidalheim-auth" }`
+**Réponses** :
+- `200 OK` → `{ status: "ok", service: "nidalheim-auth", db: "up", dbLatencyMs, uptimeSec }`
+- `503 Service Unavailable` → `{ status: "degraded", service: "nidalheim-auth", db: "down", uptimeSec }` si la base est injoignable
+
+La console d'administration s'en sert pour distinguer « service debout » de « service debout mais base injoignable ».
 
 ## Device Authorization Grant (RFC 8628)
 
@@ -115,9 +123,10 @@ Polled par UE5 toutes les `interval_ms` ms.
 **Réponses possibles** :
 - `200 OK` → `{ user, accessToken, refreshToken }` (one-shot, le record est consommé)
 - `400` + `{ "error": "authorization_pending" }` → poll continuer
-- `400` + `{ "error": "slow_down" }` → augmenter l'interval
 - `400` + `{ "error": "access_denied" }` → l'user a refusé
 - `400` + `{ "error": "expired_token" }` → 10 min écoulées, le record n'existe plus
+
+`slow_down` (RFC 8628) n'est **jamais émis** : le serveur ne pénalise pas un poll trop rapide.
 
 ### `POST /device/lookup` *(Bearer auth)*
 
@@ -150,7 +159,55 @@ Symétrique d'`approve`. Marque le record comme `denied`. Le poll `/device/token
 | `data` (jsonb) | `{ status, [user, access_token, refresh_token] }` |
 | `expires_at` | expiration (~10 min), filtrée à la lecture |
 
-Le record est **consommé** (DELETE) au premier `/device/token` qui retourne 200 — pas de rejeu possible.
+Le record est **consommé** (DELETE) au premier `/device/token` qui retourne 200 — pas de rejeu possible. Les lignes expirées sont purgées toutes les 10 min.
+
+## Facteurs forts — TOTP et passkeys
+
+Détail du fonctionnement dans [Facteurs forts](/docs/backend/auth-factors).
+
+| Route | Auth | Rôle |
+|---|---|---|
+| `POST /mfa/verify` | aucune (limitée : 20 par IP sur 5 min) | Deuxième temps du login : `{ mfaToken, code }` → `{ user, accessToken, refreshToken, method }` |
+| `GET /mfa/status` | Bearer | État des facteurs du compte |
+| `POST /mfa/totp/setup` | Bearer | Génère un seed TOTP (QR code) à confirmer |
+| `POST /mfa/totp/activate` | Bearer | Confirme le TOTP avec un premier code |
+| `POST /mfa/totp/disable` | Bearer | Désactive le TOTP |
+| `POST /mfa/backup-codes` | Bearer | Régénère les codes de secours |
+| `POST /webauthn/register/options`, `/webauthn/register/verify` | Bearer | Enrôle une passkey |
+| `POST /webauthn/login/options`, `/webauthn/login/verify` | aucune (limitée : 40 par IP sur 5 min) | Connexion par passkey, sans mot de passe ni second temps |
+| `GET /webauthn/credentials` | Bearer | Liste les passkeys du compte |
+| `PATCH /webauthn/credentials/:id` | Bearer | Renomme une passkey |
+| `DELETE /webauthn/credentials/:id` | Bearer | Révoque une passkey |
+
+Le `mfaToken` n'autorise rien d'autre que finir la connexion : seul son SHA-256 est en base, il vit 5 min et meurt à la 5ᵉ erreur. Le seed TOTP est chiffré en AES-256-GCM (`MFA_ENCRYPTION_KEY`) ; les codes de secours sont stockés en SHA-256.
+
+## Administration — `/admin/*`
+
+Routes consommées par la console `services/admin`. Toutes passent par `requireAdmin`.
+
+| Route | Rôle |
+|---|---|
+| `GET /admin/me` | Sentinelle : la console sait si elle peut afficher le tableau de bord ou doit réclamer un second facteur |
+| `GET /admin/stats` | Compteurs (comptes, statuts…) |
+| `GET /admin/users`, `GET /admin/users/:id` | Liste et fiche d'un compte (avec ses facteurs forts) |
+| `GET /admin/npcs` | Liste des PNJ |
+| `GET /admin/audit` | Journal `admin_audit_log` |
+| `PATCH /admin/users/:id/role` | Change le rôle |
+| `PATCH /admin/users/:id/status` | Suspend, bannit ou réactive |
+| `POST /admin/users/:id/sessions/revoke` | Coupe toutes les sessions (refresh tokens) |
+| `POST /admin/users/:id/password-reset` | Réinitialise le mot de passe |
+| `DELETE /admin/users/:id/mfa` | Révoque les facteurs forts, coupe les sessions |
+| `DELETE /admin/users/:id` | Suppression RGPD par **anonymisation** (la ligne `users` survit, identifiants et mot de passe écrasés, historique et facteurs effacés) |
+
+Garde-fous : `requireAdmin` **relit rôle et statut en base** à chaque requête (le `role` du JWT est figé 15 min) et exige un **facteur fort** (TOTP confirmé ou passkey), sinon `403` avec `code: "admin_mfa_required"`. Le blocage porte sur `/admin/*`, jamais sur la connexion : un admin non équipé peut toujours se connecter au site pour s'enrôler. `ADMIN_MFA_REQUIRED=false` lève l'exigence (soupape lue au démarrage). Pas d'action sur soi-même, refus de toucher au dernier admin actif, toute sanction coupe les sessions, toute écriture est inscrite dans `admin_audit_log`.
+
+## Middlewares
+
+| Fichier | Rôle |
+|---|---|
+| `middleware/rateLimit.ts` | Limitation de débit **en mémoire de processus** (compteurs par IP, ou par IP + champ visé). `429` + `Retry-After`. Remise à zéro au redémarrage ; point à remplacer si le service passe en plusieurs répliques |
+| `middleware/requireUser.ts` | Exige un Bearer access token valide (routes `/mfa/*` et `/webauthn/*` authentifiées) ; porte aussi les chaînes d'erreur partagées avec `/device/*` |
+| `middleware/requireAdmin.ts` | Garde de `/admin/*` : rôle et statut relus en base, facteur fort exigé |
 
 ## JWT
 
@@ -189,7 +246,7 @@ Le `tokenId` est stocké en Postgres (table `refresh_tokens`, PK `(user_id, toke
 ```
 1. POST /register → { accessToken (15m), refreshToken (7d) }
 2. Stocker les deux tokens (NidalheimAuthStorage)
-3. Utiliser accessToken pour wss://api-game/?token=<jwt>
+3. Utiliser accessToken pour wss://api-game.nidalheim.com/text?token=<jwt>&npc=<id> (ou /audio)
 4. Si accessToken expire → POST /refresh → nouveau couple
 5. Déco : POST /logout pour invalider le refresh
 ```
@@ -211,24 +268,63 @@ Default si absente : `https://www.nidalheim.com,http://localhost:3000`.
 - **Refresh tokens rotatifs** (réutiliser un refresh token révoqué → 401)
 - **Idempotent logout** (pas de leak d'info sur la validité d'un token)
 - **Express 5 + cors + express.json** standards
+- **Limitation de débit** sur `/login`, `/mfa/verify`, `/webauthn/login/*`
+- **Comptes suspendus ou bannis** refusés au login (`403`)
+- **Facteurs forts** : TOTP (seed chiffré, anti-rejeu du pas de temps), codes de secours, passkeys ; exigés pour `/admin/*`
+
+## Variables d'environnement
+
+| Variable | Rôle |
+|---|---|
+| `PORT` | Port d'écoute (default `3001`) |
+| `DATABASE_URL` | Postgres |
+| `JWT_SECRET` | Secret HS256 partagé avec `api-game` |
+| `JWT_ACCESS_TOKEN_EXPIRY` / `JWT_REFRESH_TOKEN_EXPIRY` | Durées des tokens (`15m` / `7d`) |
+| `CORS_ORIGINS` | Origines autorisées (CSV) |
+| `DEVICE_VERIFICATION_BASE_URL` | Site qui héberge la page `/device` (à défaut, déduit des en-têtes `X-Forwarded-*`) |
+| `MFA_ENCRYPTION_KEY` | 32 octets (hex ou base64) chiffrant les seeds TOTP ; à défaut, dérivée de `JWT_SECRET` |
+| `MFA_ISSUER` | Nom affiché dans l'application d'authentification (default `Nidalheim`) |
+| `ADMIN_MFA_REQUIRED` | Exige un facteur fort pour `/admin/*` (default `true`) |
+| `WEBAUTHN_RP_ID` | Domaine des passkeys ; **le changer les invalide toutes** (default : déduit de la première origine) |
+| `WEBAUTHN_RP_NAME` | Nom présenté à l'authentificateur (default `Nidalheim`) |
+| `WEBAUTHN_ORIGINS` | Origines autorisées à présenter une passkey (default : `CORS_ORIGINS`) |
+
+Liste complète, tous services confondus : [Variables d'environnement](/docs/backend/env).
+
+## Tests
+
+Jest + ts-jest, 8 suites dans `tests/` : `admin-guard`, `admin-mfa-switch`, `auth-flow` (parcours complet), `jwt`, `mfa-routes`, `secretBox`, `totp` (vecteurs RFC 6238), `webauthn-routes`. Lancer avec `npm test` ou `npm run test:coverage` (planchers de couverture dans `jest.config.cjs`), jamais `npx jest`. `routes/device.ts` n'a pas de test.
 
 ## Structure du code
 
 ```
 services/api-auth/src/
 ├── loadEnv.ts              # Charge ../../infra/.env avant les autres imports
-├── index.ts                # Express app + routes + CORS
+├── index.ts                # Express app + routes + CORS + /health + purge périodique (10 min)
+├── middleware/
+│   ├── rateLimit.ts        # limitation de débit en mémoire
+│   ├── requireUser.ts      # Bearer access token
+│   └── requireAdmin.ts     # garde /admin/* (rôle relu en base + facteur fort)
 ├── routes/
 │   ├── register.ts
-│   ├── login.ts
+│   ├── login.ts            # login, 403 compte bloqué, 429, mfaRequired
 │   ├── refresh.ts
 │   ├── logout.ts
-│   └── device.ts           # RFC 8628 (authorize / lookup / approve / deny / token)
+│   ├── device.ts           # RFC 8628 (authorize / lookup / approve / deny / token)
+│   ├── mfa.ts              # /mfa/verify, /mfa/status, /mfa/totp/*, /mfa/backup-codes
+│   ├── webauthn.ts         # /webauthn/register/*, /webauthn/login/*, /webauthn/credentials
+│   └── admin.ts            # /admin/*
 └── services/
     ├── jwt.ts              # signAccessToken, signRefreshToken, verifyToken (HS256)
-    ├── user.ts             # createUser, authenticateUser, getUserById
-    ├── redis.ts            # store/isValid/revoke refresh tokens
-    ├── devices.ts          # device records (Postgres), user_code generation
-    ├── sessions.ts         # tables device_codes + refresh_tokens (pool pg)
+    ├── user.ts             # createUser, authenticateUser (statut du compte), getUserById
+    ├── sessions.ts         # refresh_tokens (store, rotation, révocation, purge)
+    ├── devices.ts          # device_codes (Postgres), user_code generation, purge
+    ├── mfa.ts              # état MFA, challenges mfaToken, codes de secours
+    ├── totp.ts             # RFC 6238 (génération, vérification, anti-rejeu)
+    ├── secretBox.ts        # AES-256-GCM des seeds TOTP
+    ├── webauthn.ts         # options / vérification des passkeys, challenges
+    ├── audit.ts            # écriture dans admin_audit_log
+    ├── admin.ts            # requêtes de la console (modération, anonymisation RGPD, stats)
+    ├── requestIp.ts        # IP cliente derrière nginx
     └── db.ts               # Pool pg avec DATABASE_URL
 ```

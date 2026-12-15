@@ -1,79 +1,92 @@
 ---
-title: Deploiement
+title: Déploiement
 ---
 
-# Deploiement
+# Déploiement
 
-Le pipeline CI/CD est defini dans `.github/workflows/deploy.yml`.
+Le pipeline de déploiement est défini dans `.github/workflows/deploy.yml`. Il n'utilise **aucun registre d'images** (ni GHCR, ni registre auto-hébergé).
 
-Il a deux chemins separes :
+Il a deux chemins séparés :
 
-- push sur `main` : build/push Docker vers GHCR, puis deploiement production via Docker Compose.
+- push sur `main` : build des images Docker sur le runner GitHub, transfert au VPS par SSH, puis déploiement production via Docker Compose.
 - push sur `staging` : update du checkout `~/Nidalheim-staging`, installation des deps, migrations DB staging. Aucun restart automatique des scripts staging.
 
-La staging ne build pas d'images Docker. Elle tourne en process host avec les scripts `start-staging.sh` pour permettre une iteration rapide sur les domaines `*-staging.nidalheim.com`.
+La staging ne build pas d'images Docker. Elle tourne en process host avec les scripts `start-staging.sh` pour permettre une itération rapide sur les domaines `*-staging.nidalheim.com`.
+
+## CI qualité et déploiement
+
+Deux autres workflows tournent à côté : `ci.yml` (typecheck, tests, lint, build) et `gitleaks.yml` (scan de l'historique). Ce sont des **checks exigés avant fusion** sur `main` et `staging` (protection de branche). En revanche, `deploy.yml` **ne dépend pas de la CI** : un push sur `main` déclenche le déploiement sans attendre `ci.yml`. C'est la protection de branche, en amont, qui empêche une PR rouge d'arriver sur `main`. Voir [CI et qualité](/docs/backend/ci-qualite).
 
 ## Branches
 
 | Branche | Runtime | Checkout VPS | Base DB | Domaine |
 |---------|---------|--------------|---------|---------|
 | `main` | Docker Compose | `~/Nidalheim` | `${POSTGRES_DB}` | `*.nidalheim.com` |
-| `staging` | scripts dev lances manuellement | `~/Nidalheim-staging` | `${POSTGRES_DB}_staging` | `*-staging.nidalheim.com` |
+| `staging` | scripts dev lancés manuellement | `~/Nidalheim-staging` | `${POSTGRES_DB}_staging` | `*-staging.nidalheim.com` |
 
-La prod et la staging partagent le meme VPS et le meme Postgres Docker, mais pas la meme base : la staging utilise `nidalheim_staging`.
+La prod et la staging partagent le même VPS et le même Postgres Docker, mais pas la même base : la staging utilise `nidalheim_staging`.
 
 ## Production (`main`)
 
 ### Build
 
-Le job `build` s'execute seulement sur `main`.
-
-Il build et push 5 images :
+Le job `build` s'exécute seulement sur `main`, en matrice sur 6 images :
 
 | Service | Context Docker | Image |
 |---------|----------------|-------|
-| site | `./services/site` | `ghcr.io/zarrock77/nidalheim-site` |
-| docs | `./services/docs` | `ghcr.io/zarrock77/nidalheim-docs` |
-| api-auth | `./services/api-auth` | `ghcr.io/zarrock77/nidalheim-api-auth` |
-| api-game | `./services/api-game` | `ghcr.io/zarrock77/nidalheim-api-game` |
-| db-migrate | `./services/db` | `ghcr.io/zarrock77/nidalheim-db-migrate` |
+| site | `./services/site` | `nidalheim-site` |
+| docs | `./services/docs` | `nidalheim-docs` |
+| admin | `./services/admin` | `nidalheim-admin` |
+| api-auth | `./services/api-auth` | `nidalheim-api-auth` |
+| api-game | `./services/api-game` | `nidalheim-api-game` |
+| db-migrate | `./services/db` | `nidalheim-db-migrate` |
 
-Chaque image est taguee deux fois :
+Chaque image est construite avec `docker/build-push-action` en mode `load: true` (chargée dans le démon du runner, jamais poussée ; `provenance: false` est obligatoire pour que `load` l'accepte), avec un cache GitHub Actions par service. Elle est taguée deux fois :
 
-- `:latest` : derniere prod publiee par `main`.
-- `:<full-sha>` : version immuable utilisee par le deploy et le rollback.
+- `:latest` : dernière prod publiée par `main`.
+- `:<full-sha>` : version immuable utilisée par le deploy et le rollback.
 
-Il n'y a pas de tag `:prod-latest` : dans ce setup, `:latest` est deja le tag prod. Un tag `:staging-latest` n'aurait du sens que si la staging consommait aussi des images Docker.
+Le job l'envoie ensuite au VPS par SSH :
+
+```bash
+docker save nidalheim-<service>:latest nidalheim-<service>:<sha> | gzip -1 | ssh <vps> 'gunzip | docker load'
+```
 
 ### Deploy
 
-Le job `deploy-production` :
+Le job `deploy-production` (après `build`) :
 
-1. se connecte au VPS en SSH ;
-2. met `~/Nidalheim` a jour sur `origin/main` en fast-forward ;
-3. ecrit `~/Nidalheim/infra/.env` depuis les GitHub Secrets, avec `IMAGE_TAG=${{ github.sha }}` ;
-4. lance `docker compose pull` ;
-5. lance `docker compose up -d --remove-orphans` ;
-6. restart nginx ;
-7. execute `docker compose run --rm db-migrate` ;
-8. prune les images Docker inutilisees.
+1. se connecte au VPS en SSH (`appleboy/ssh-action`) et charge la clé `~/.ssh/system` dans un agent ;
+2. bascule le remote `origin` du checkout en SSH (`git@github.com:<dépôt>.git`) — un remote HTTPS hérité ne pourrait pas s'authentifier depuis le VPS ;
+3. met `~/Nidalheim` à jour sur `origin/main` en fast-forward ;
+4. écrit `~/Nidalheim/infra/.env` depuis les GitHub Secrets, avec `IMAGE_TAG=${{ github.sha }}` ;
+5. lance `docker compose run --rm db-migrate` ;
+6. lance `docker compose up -d --remove-orphans` ;
+7. restart nginx ;
+8. purge les vieilles versions : ne garde que les `KEEP_VERSIONS` (10) derniers tags de chaque service, en épargnant `latest` et la version déployée, puis `docker image prune -f` (couches orphelines seulement).
 
-Le compose utilise `image: ghcr.io/zarrock77/nidalheim-<service>:${IMAGE_TAG:-latest}`. En deploy CI, `IMAGE_TAG` pointe donc sur le SHA exact qui vient d'etre build.
+Il n'y a **pas de `docker compose pull`**, et c'est voulu : les images sont déjà sur le VPS, chargées par les jobs de build ; un pull irait chercher un registre qui n'existe pas.
+
+Le compose utilise `image: nidalheim-<service>:${IMAGE_TAG:-latest}`. En deploy CI, `IMAGE_TAG` pointe donc sur le SHA exact qui vient d'être build.
+
+La purge supprime par **tag**, jamais par ID : une image inchangée d'un déploiement à l'autre partage son ID avec `latest`, et un `docker rmi <ID>` emporterait `latest` avec elle. Sans cette purge, le disque du VPS (qui porte aussi Postgres et les assets UE5 de p4d) se remplirait.
 
 ## Staging (`staging`)
 
-Le job `deploy-staging` ne depend pas du job Docker `build`.
+Le job `deploy-staging` ne dépend pas du job Docker `build`.
 
 Il :
 
 1. se connecte au VPS en SSH ;
-2. clone `~/Nidalheim-staging` si le checkout n'existe pas encore ;
-3. realigne ce checkout sur `origin/staging` si le worktree est propre ;
-4. ecrit `~/Nidalheim-staging/infra/.env` depuis les GitHub Secrets ;
-5. cree la base `${POSTGRES_DB}_staging` si besoin ;
-6. execute les migrations Drizzle sur cette base ;
-7. installe les dependances des services staging ;
+2. clone `~/Nidalheim-staging` si le checkout n'existe pas encore (URL SSH construite depuis le nom du dépôt) ;
+3. bascule le remote `origin` en SSH, puis réaligne ce checkout sur `origin/staging` si le worktree est propre ;
+4. écrit `~/Nidalheim-staging/infra/.env` depuis les GitHub Secrets ;
+5. crée la base `${POSTGRES_DB}_staging` si besoin ;
+6. exécute les migrations Drizzle sur cette base ;
+7. installe les dépendances de `api-auth`, `api-game`, `site`, `docs` et `admin` ;
 8. ne restart aucun process staging.
+
+Les dépendances d'`admin` sont installées alors qu'il n'existe **pas de domaine staging pour la console** : ce checkout est le seul endroit où des `node_modules` existent hors conteneur, et le collecteur d'état y relève les dépendances en retard (`pnpm outdated`).
 
 Scripts staging :
 
@@ -84,7 +97,7 @@ Scripts staging :
 | `services/site/start-staging.sh` | `3013` | `www-staging.nidalheim.com` |
 | `services/docs/start-staging.sh` | `3014` | `docs-staging.nidalheim.com` |
 
-Les scripts staging calculent leur racine avec `NIDALHEIM_ROOT` ou, par defaut, avec leur emplacement sur disque. Pour isoler la prod, ils doivent etre lances depuis `~/Nidalheim-staging`, pas depuis `~/Nidalheim`.
+Les scripts staging calculent leur racine avec `NIDALHEIM_ROOT` ou, par défaut, avec leur emplacement sur disque. Pour isoler la prod, ils doivent être lancés depuis `~/Nidalheim-staging`, pas depuis `~/Nidalheim`.
 
 ## Domaines et TLS
 
@@ -94,8 +107,11 @@ Production :
 |---------|----------|-----|
 | `www.nidalheim.com` | `nidalheim-site:3000` | Cloudflare proxied |
 | `docs.nidalheim.com` | `nidalheim-docs:3000` | Cloudflare proxied |
+| `admin.nidalheim.com` | `nidalheim-admin:3005` | Cloudflare proxied |
 | `api-auth.nidalheim.com` | `nidalheim-api-auth:3001` | Cloudflare proxied |
 | `api-game.nidalheim.com` | `nidalheim-api-game:3002` | VPS direct Let's Encrypt |
+
+`www.nidalheim.com/downloads/` est servi **directement par nginx** depuis `/home/ubuntu/downloads` sur le VPS (monté en lecture seule dans le conteneur nginx, en-tête `Content-Disposition: attachment`) : c'est là que vit l'installeur Windows du jeu. Le bloc `admin` ajoute `X-Robots-Tag: noindex`, `X-Frame-Options: DENY` et `Referrer-Policy: same-origin`.
 
 Staging :
 
@@ -106,7 +122,7 @@ Staging :
 | `api-auth-staging.nidalheim.com` | `host.docker.internal:3011` | Cloudflare proxied |
 | `api-game-staging.nidalheim.com` | `host.docker.internal:3012` | VPS direct Let's Encrypt |
 
-`api-game` et `api-game-staging` doivent rester en DNS-only sur Cloudflare. Le VPS termine TLS directement pour eviter les limitations WebSocket/audio de Cloudflare free.
+`api-game` et `api-game-staging` doivent rester en DNS-only sur Cloudflare. Le VPS termine TLS directement pour éviter les limitations WebSocket/audio de Cloudflare free.
 
 ## Bootstrap VPS
 
@@ -121,7 +137,7 @@ chmod +x init-letsencrypt.sh
 LETSENCRYPT_EMAIL=<adresse> ./init-letsencrypt.sh
 ```
 
-Staging, une seule fois apres que `nginx.conf` contient les blocs staging :
+Staging, une seule fois après que `nginx.conf` contient les blocs staging :
 
 ```bash
 ssh vps
@@ -130,9 +146,22 @@ chmod +x init-letsencrypt-staging.sh
 LETSENCRYPT_EMAIL=<adresse> ./init-letsencrypt-staging.sh
 ```
 
-`LETSENCRYPT_EMAIL` est l'adresse a qui Let's Encrypt envoie les alertes d'expiration (le depot est public : elle n'est pas ecrite dans les scripts). Sans elle, le compte est cree sans e-mail.
+`LETSENCRYPT_EMAIL` est l'adresse à qui Let's Encrypt envoie les alertes d'expiration (elle n'est pas écrite dans les scripts). Sans elle, le compte est créé sans e-mail.
 
-Les scripts staging se lancent ensuite a la main depuis `~/Nidalheim-staging/services/<service>/start-staging.sh`. Les units systemd restent disponibles dans `infra/systemd/` comme option future, mais le workflow ne les restart pas.
+Collecteur d'état de l'hôte pour la console admin, une seule fois :
+
+```bash
+cd ~/Nidalheim
+sudo bash ./infra/ops/install-collector.sh
+```
+
+Le script installe `jq` si besoin, crée `/var/lib/nidalheim/ops`, dépose les units `nidalheim-ops-collector*` dans `/etc/systemd/system` et active les timers (relevé toutes les 10 min, relevé complet avec `npm/pnpm outdated` chaque jour à 4 h 30). Détail dans `infra/ops/README.md`.
+
+Les scripts staging se lancent ensuite à la main depuis `~/Nidalheim-staging/services/<service>/start-staging.sh`. Les units systemd staging restent disponibles dans `infra/systemd/` comme option, mais le workflow ne les restart pas.
+
+### Perforce et Swarm (`infra/p4d/`)
+
+Le serveur Perforce du client UE5 (`p4d`) et sa revue de code (P4 Code Review, ex-Helix Swarm, plus `swarm-redis`) forment une **stack Docker séparée**, avec son propre `docker-compose.yml` et ses propres secrets (`.env`, `.env.swarm`). `deploy.yml` n'y touche pas : toute modification se fait à la main sur le VPS, en suivant `infra/p4d/README.md`.
 
 ## Migrations DB
 
@@ -150,10 +179,10 @@ cd ~/Nidalheim-staging/services/db
 DATABASE_URL="postgresql://<user>:<password>@localhost:5432/<db>_staging" pnpm migrate
 ```
 
-Le workflow staging cree la base avant migration :
+Le workflow staging crée la base avant migration :
 
 ```bash
-docker exec nidalheim-postgres sh -c "createdb -U '<user>' '<db>_staging' 2>/dev/null || true"
+docker exec nidalheim-postgres sh -c 'createdb -U "$POSTGRES_USER" "$1" 2>/dev/null || true' sh "<db>_staging"
 ```
 
 ## Rollback production
@@ -162,43 +191,50 @@ Sur le VPS :
 
 ```bash
 cd ~/Nidalheim/infra
-IMAGE_TAG=<sha-anterieur> docker compose up -d
+IMAGE_TAG=<sha-antérieur> docker compose up -d
 ```
 
-Le rollback staging se fait en repointant la branche `staging` sur le commit voulu puis en pushant `staging`. Le workflow refuse d'ecraser un worktree staging avec des modifications locales non committees.
+Le rollback n'est possible que vers un SHA **encore présent sur le VPS** : la purge ne garde que les 10 dernières versions de chaque service (`docker images nidalheim-api-game` pour les lister). Au-delà, il faut relancer le workflow sur le commit voulu. Attention, le rollback ne revient pas sur les migrations déjà appliquées.
+
+Le rollback staging se fait en repointant la branche `staging` sur le commit voulu puis en pushant `staging`. Le workflow refuse d'écraser un worktree staging avec des modifications locales non commitées.
 
 ## Secrets GitHub
 
-Acces VPS :
+Accès VPS :
 
 - `VPS_HOST`
 - `VPS_USER`
 - `VPS_SSH_KEY`
 
-Secrets applicatifs ecrits dans `infra/.env` :
+Secrets applicatifs écrits dans `infra/.env` :
 
-- `OPENAI_API_KEY`
+- `OPENAI_API_KEY` (LLM primaire)
+- `LLM_API_KEY` (clé Groq, LLM de secours du chat et générateur de quêtes)
 - `DEEPGRAM_API_KEY`
-- `LLM_API_KEY`
 - `CARTESIA_API_KEY`
 - `CARTESIA_VOICE_ID`
-- `ELEVENLABS_API_KEY`
-- `ELEVENLABS_VOICE_ID`
+- `ELEVENLABS_API_KEY` (optionnel)
+- `ELEVENLABS_VOICE_ID` (optionnel)
 - `POSTGRES_USER`
 - `POSTGRES_PASSWORD`
 - `POSTGRES_DB`
-- `AUTH_SECRET`
+- `AUTH_SECRET` (NextAuth des docs)
+- `ADMIN_AUTH_SECRET` (NextAuth de la console admin, distinct)
 - `JWT_SECRET`
+- `MFA_ENCRYPTION_KEY` (chiffrement des seeds TOTP ; à défaut, clé dérivée de `JWT_SECRET`)
 
-Valeurs hardcodees dans le workflow :
+Valeurs en dur dans le workflow (prod et staging) :
 
 - `LLM_BASE_URL=https://api.groq.com/openai/v1`
-- `OPENAI_API_KEY=sk-...` (LLM primaire) et `LLM_API_KEY=gsk_...` (secours Groq)
+- `LLM_MODEL=openai/gpt-oss-20b` (générateur de quêtes uniquement ; même valeur que le défaut du code)
+- `VILLAGE_LLM_MODEL=gpt-6-luna` et `VILLAGE_LLM_REASONING=medium` (décisions du village)
 - `TTS_PROVIDER=cartesia`
+
+Le reste de la configuration d'`api-auth` (CORS, WebAuthn, `DEVICE_VERIFICATION_BASE_URL`, `ADMIN_MFA_REQUIRED`) est posé directement dans `infra/docker-compose.yml`. Liste complète dans [Variables d'environnement](/docs/backend/env).
 
 ## Commandes utiles
 
-Logs staging si les scripts sont lances manuellement dans un terminal ou un tmux :
+Logs staging si les scripts sont lancés manuellement dans un terminal ou un tmux :
 
 ```bash
 cd ~/Nidalheim-staging/services/api-game && ./start-staging.sh
@@ -222,9 +258,9 @@ gh workflow run deploy.yml --ref main
 gh workflow run deploy.yml --ref staging
 ```
 
-## Limites et ameliorations
+## Limites et améliorations
 
-- Pas encore de job `check` avant deploy : ajouter lint/typecheck/build pour bloquer les deploys cassants.
-- Pas encore de healthcheck post-deploy : ajouter des `curl` sur les 8 domaines prod/staging.
-- La staging ne restart pas les scripts automatiquement : les watchers doivent etre lances depuis `~/Nidalheim-staging`.
-- La staging partage le meme Postgres physique que la prod : la base est separee, mais il faudra des backups et une vigilance sur les migrations destructives.
+- `deploy.yml` n'attend pas `ci.yml` : seule la protection de branche empêche une PR rouge d'arriver sur `main` (un admin peut encore forcer la fusion).
+- Pas encore de healthcheck post-deploy : ajouter des `curl` sur les domaines prod/staging.
+- La staging ne restart pas les scripts automatiquement : les watchers doivent être lancés depuis `~/Nidalheim-staging`.
+- La staging partage le même Postgres physique que la prod : la base est séparée, mais il faudra des backups et une vigilance sur les migrations destructives.

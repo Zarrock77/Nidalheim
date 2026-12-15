@@ -11,62 +11,77 @@ title: PlayerCharacter
 ```
 ACharacter (Unreal)
 └── ANidalheimCharacterBase           (GAS : ASC + Attributes + Abilities)
-    └── ANidalheimPlayerCharacter     (caméra + Enhanced Input + ~10 composants de gameplay)
+    └── ANidalheimPlayerCharacter     (caméra 1re personne + Enhanced Input + composants de gameplay)
+            └── BP_NidalheimMetaHumanPlayer   (mesh MetaHuman + animations)
 ```
 
 ## Responsabilités du C++
 
-> ⚠️ **Cette page a longtemps affirmé l'inverse.** Elle décrivait un « refactor » ayant sorti caméra, spring arm et input du C++ vers `BP_PlayerCharacter`. C'est faux sur les deux points : **tout est en C++**, et **`BP_PlayerCharacter` n'existe pas** — `Content/Nidalheim/Characters/Player/` ne contient que des meshes, animations et matériaux.
-
-`ANidalheimPlayerCharacter` est un pion **entièrement C++**. Son constructeur règle la capsule et le
-mouvement, puis crée la caméra et une dizaine de composants de gameplay :
+Le pion joué est **`BP_NidalheimMetaHumanPlayer`** (`/Game/Nidalheim/Characters/Player/MetaHuman/`), Blueprint enfant de `ANidalheimPlayerCharacter`. C'est le `DefaultPawnClass` de `ANidalheimGameMode` (`NidalheimGameMode.cpp`), avec repli sur la classe C++ si l'asset manque. Le Blueprint porte le mesh MetaHuman et les tables d'animations (`AnimationOverrides` / `AnimClassOverrides`) ; **toute la logique et les composants restent en C++**. Le constructeur règle capsule et mouvement, crée la caméra et les composants de gameplay :
 
 ```cpp
-// Source/Nidalheim/Character/NidalheimPlayerCharacter.cpp
+// Source/Nidalheim/Character/NidalheimPlayerCharacter.cpp (extrait)
 GetCapsuleComponent()->InitCapsuleSize(42.f, 96.0f);
+bUseControllerRotationYaw = true;                              // première personne
+GetCharacterMovement()->bOrientRotationToMovement = false;
+GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;              // 300 ; SprintSpeed = 600
 
-GetCharacterMovement()->bOrientRotationToMovement = true;
-GetCharacterMovement()->RotationRate = FRotator(0.0f, 500.0f, 0.0f);
-GetCharacterMovement()->JumpZVelocity = 500.f;
-GetCharacterMovement()->AirControl = 0.35f;
-GetCharacterMovement()->MaxWalkSpeed = 500.f;
-
-CameraBoom     = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 FollowCamera   = CreateDefaultSubobject<UCameraComponent>(TEXT("FollowCamera"));
-
-WeaponsManager = CreateDefaultSubobject<UNidalheimWeaponsManagerComponent>(TEXT("WeaponsManager"));
-Inventory      = CreateDefaultSubobject<UNidalheimInventoryComponent>(TEXT("Inventory"));
-Hotbar         = CreateDefaultSubobject<UNidalheimHotbarComponent>(TEXT("Hotbar"));
-TalentTree     = CreateDefaultSubobject<UNidalheimTalentTreeComponent>(TEXT("TalentTree"));
-Experience     = CreateDefaultSubobject<UNidalheimExperienceComponent>(TEXT("Experience"));
-Armor          = CreateDefaultSubobject<UNidalheimArmorComponent>(TEXT("Armor"));
-Survival       = CreateDefaultSubobject<UNidalheimSurvivalComponent>(TEXT("Survival"));
-Disease        = CreateDefaultSubobject<UNidalheimDiseaseComponent>(TEXT("Disease"));
-QuiverMesh     = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("QuiverMesh"));
-InteractionSphere = CreateDefaultSubobject<USphereComponent>(TEXT("InteractionSphere"));
+WeaponsManager = …("WeaponsManager");   // Sword, Bow, Torch + DefaultShields (Shield)
+Guard          = …("Guard");            CombatFeedback = …("CombatFeedback");
+Inventory      = …("Inventory");        Hotbar         = …("Hotbar");
+TalentTree     = …("TalentTree");       Experience     = …("Experience");
+Armor          = …("Armor");            Survival       = …("Survival");
+Disease        = …("Disease");          Crafting       = …("Crafting");
+Compass        = …("Compass");          ControlHints   = …("ControlHints");
+QuiverMesh     = …("QuiverMesh");       InteractionSphere = …("InteractionSphere");
 ```
+
+> ⚠️ Le joueur marche à `WalkSpeed` (300), plus lentement que la base commune (500) ; c'est la course (`SprintSpeed`, 600) qui dépasse. La vitesse effective passe par `RefreshMaxWalkSpeed()` (allure voulue × malus de maladie) : ne pas écrire `MaxWalkSpeed` ailleurs.
 
 ## Input — Enhanced Input, en C++
 
-Le pion déclare ses `UInputAction` en `UPROPERTY(EditDefaultsOnly, Category = "Input")` (une quinzaine :
-déplacement, caméra, saut, attaques, esquive, armes 1/2/3, interaction, talents…), les lie dans
-`SetupPlayerInputComponent()`, et les traite dans ses propres handlers (`Input_Move`, `Input_Look`,
-`Input_Interact`, `Input_AbilityPressed`…).
+Le pion déclare ses `UInputAction` en `UPROPERTY(EditDefaultsOnly, Category = "Input")`, les lie dans `SetupPlayerInputComponent()` et les traite dans ses propres handlers (`Input_Move`, `Input_Look`, `Input_Interact`, `Input_AbilityPressed`…).
 
-Trois `UInputMappingContext` cohabitent en permanence sur le pion — `IMC_Default` (clavier/souris),
-`IMC_MouseLook`, `IMC_Gamepad` — pendant qu'`IMC_UI` vit sur le **PlayerController** en priorité 10.
-Cette séparation n'est pas cosmétique : les touches d'interface doivent répondre **même quand le pion
-vient de mourir**, or le pion retire ses propres contextes à son `EndPlay`.
+Contextes ajoutés par le pion (`AddInputMappingContexts`) :
 
-`SetGameplayInputEnabled(bool)` suspend les contextes de **jeu** quand un menu s'ouvre, sans toucher à
-`IMC_UI` — sinon la touche qui a ouvert le menu ne pourrait plus le refermer.
+| Contexte | Priorité | Origine | Rôle |
+|---|---|---|---|
+| `IMC_Default` | 1 | asset | Clavier/souris : déplacement, caméra, armes… (sticks de manette compris) |
+| `IMC_Ability` | 0 | asset | Talents |
+| `IMC_Gamepad` | 2 | asset | Boutons de manette |
+| `IMC_KeyboardAlt` | 1 | créé en C++ | Touches de repli (J/K, B, regard au clavier) |
+| `IMC_ShieldEquipment` | 3 | créé en C++ | Sortir/ranger le bouclier (G, stick droit) |
+| `IMC_Kick` | 3 | créé en C++ | Coup de pied (F, RB), toujours actif |
+| `IMC_Guard` / `IMC_KeyboardGuard` | 3 | créés en C++ | Garde (clic droit, LT / K), **seulement bouclier équipé** |
 
-## Caméra
+D'autres contextes vivent ailleurs : `IMC_UI` sur le **PlayerController** (priorité 10), `IMC_LockOn` (`UNidalheimLockOnComponent`) et `IMC_ExtraWeapons` (`UNidalheimExtraWeaponsSubsystem`, voir [Armes](/docs/unreal-engine/weapons)), tous deux en priorité 3. `IMC_MouseLook` n'existe pas.
 
-`CameraBoom` (`USpringArmComponent`) et `FollowCamera` (`UCameraComponent`) sont créés en C++. La
-caméra interpole vers les réglages de l'arme équipée (`FieldOfView` + `CameraOffset`) sur
-`CameraLerpDuration = 0.3 s` via `HandleWeaponChanged` / `StartCameraLerp`, et `SetAiming(bool)` la
-bascule en épaule droite pour la visée à l'arc.
+`IMC_UI` est sur le controller parce que les touches d'interface doivent répondre **même quand le pion vient de mourir**, or le pion retire ses propres contextes à son `EndPlay`. `SetGameplayInputEnabled(bool)` suspend les contextes de **jeu** quand un menu s'ouvre, sans toucher à `IMC_UI` : sinon la touche qui a ouvert le menu ne pourrait plus le refermer.
+
+> ⚠️ `IA_FirstPerson` / `IA_ThirdPerson` (dans `IMC_Default`) ne sont liées à rien dans le code : mapping mort, à retirer dans l'éditeur.
+
+## Caméra — première personne uniquement
+
+La troisième personne a été retirée (CL 346, 2026-10-02). Il n'y a **plus de `CameraBoom`** :
+
+- `FollowCamera` est posée à chaque frame sur l'os `head` du corps MetaHuman par `CalcCamera`, décalée de `FirstPersonEyeOffset`, et orientée par le controller (`bUsePawnControlRotation`).
+- Le corps suit toujours le yaw de la caméra (`bUseControllerRotationYaw = true`, `ForcesControllerYaw()`) : les armes et `SetAiming` ne basculent plus `bOrientRotationToMovement`.
+- Visage, cheveux (tag `ArmorHideUnderHelmet`) et casque sont `OwnerNoSee`. Le `Mesh` caché est forcé en `AlwaysTickPoseAndRefreshBones`, sinon l'os `head` ne bouge plus et la caméra se fige.
+- `Config.CameraOffset` des armes n'est **plus lu** ; seul le FOV par arme reste.
+
+Test : `Nidalheim.Player.FirstPersonCamera` (`NidalheimPlayerCameraTests.cpp`). **À régler à l'œil en PIE** : `FirstPersonEyeOffset`, tremblement de tête dû aux animations, strafe et recul (l'AnimBP n'a peut-être que la locomotion avant).
+
+## MetaHuman
+
+Le joueur est un MetaHuman depuis la migration du 2026-09-17. Le `Mesh` hérité utilise le squelette MetaHuman assemblé ; corps et vêtements suivent sa pose, `Face` garde son AnimBP.
+
+- `Face` doit évaluer en `PostUpdateWork`, après les timers de changement d'arme ; un simple prérequis ou `PostPhysics` laisse un décalage d'une image.
+- Aperçu de l'inventaire : créer des composants neufs, ne jamais dupliquer des composants vivants avec leurs AnimInstances (crash de cohérence LOD).
+- Le dossier `MetaHumanPrototype/Assembled/` est encore une dépendance du joueur.
+- Assets, tests et limites : `client/Tools/MetaHuman/PLAYER_MIGRATION.md`.
+
+**Vêtements et armure** : avant toute génération (Blender MCP), lire `client/Tools/MetaHuman/README.md`. Un pipeline validé existe déjà (`CLOTHING.md`, `MODULAR_ARMOR.md`, `REALISTIC_ARMOR.md` : tunique, pantalon, bottes, casque, PBR bakée) ; repartir de zéro a déjà fait jeter un travail fait. La veste Norixa (CL 422) remplace le mesh de `SK_Nordic_Tunic` ; pas de Chaos Cloth, rendu animé à vérifier en jeu.
 
 ## GAS — Gameplay Ability System
 
@@ -103,7 +118,7 @@ TObjectPtr<UNidalheimDiseaseComponent> Disease;
 
 > ⚠️ Il y a **trois** attribute sets (`Basic`, `Combat`, `Survival`), et non plus un seul `UNidalheimAttributeSet`. Voir [Attribute Sets](/docs/unreal-engine/gas/attributes) et [Système de survie](/docs/unreal-engine/survival).
 
-> ⚠️ **Il n'existe aucun `BP_Player`.** `ANidalheimPlayerCharacter` est instancié directement en C++ — `Content/Nidalheim/Characters/Player/` ne contient que des meshes, animations et matériaux. Conséquence pratique : **tout réglage par défaut d'un composant du joueur doit vivre dans le code**, il n'y a pas de Blueprint où le poser. C'est pourquoi `UNidalheimDiseaseComponent` charge ses assets de maladie environnementale via `ConstructorHelpers` plutôt que de les attendre d'un éditeur. Voir [Maladies](/docs/unreal-engine/diseases).
+> ⚠️ Les valeurs par défaut des composants du joueur vivent dans le code, pas dans `BP_NidalheimMetaHumanPlayer` : le Blueprint ne sert qu'au mesh et aux animations. C'est pourquoi `UNidalheimDiseaseComponent` charge ses assets de maladie environnementale via `ConstructorHelpers`. Voir [Maladies](/docs/unreal-engine/diseases).
 
 ### Lifecycle
 
@@ -118,7 +133,7 @@ OnRep_PlayerState()                   (client)
 
 1. Sous-classer `UNidalheimGameplayAbility` dans `Source/Nidalheim/AbilitySystem/Abilities/`
 2. Override `ActivateAbility` (et éventuellement `CanActivateAbility`, `EndAbility`)
-3. L'ajouter aux `StartingAbilities` de `ANidalheimCharacterBase` — en C++, puisqu'il n'y a pas de Blueprint joueur
+3. L'ajouter aux `StartingAbilities` de `ANidalheimCharacterBase`, en C++
 
 Voir le catalogue complet : [Gameplay Abilities](/docs/unreal-engine/gas/abilities).
 

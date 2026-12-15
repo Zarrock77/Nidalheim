@@ -30,7 +30,9 @@ enum class ENidalheimItemType : uint8
     Weapon      UMETA(DisplayName = "Weapon"),
     Consumable  UMETA(DisplayName = "Consumable"),
     Resource    UMETA(DisplayName = "Resource"),
-    Misc        UMETA(DisplayName = "Misc")
+    Misc        UMETA(DisplayName = "Misc"),
+    Key         UMETA(DisplayName = "Key"),
+    Armor       UMETA(DisplayName = "Armor")
 };
 ```
 
@@ -50,14 +52,19 @@ struct FNidalheimInventoryItem
     UPROPERTY(...) int32 Quantity = 0;
     UPROPERTY(...) int32 MaxStack = 1;
     UPROPERTY(...) TObjectPtr<UTexture2D> Icon = nullptr;
+    UPROPERTY(...) TObjectPtr<UStaticMesh> GroundMesh = nullptr;  // + GroundScale, GroundRotation (objet posé au sol)
+    UPROPERTY(...) bool bDungeonItem = false;                     // objet-objectif d'une mission de donjon
+    UPROPERTY(...) FString LoreText;
     /** Pour un item de type Weapon : la classe d'arme à équiper. */
     UPROPERTY(...) TSubclassOf<ANidalheimWeaponBase> WeaponClass;
 
-    /** Consommable : restaurations appliquées par UNidalheimSurvivalComponent::Consume(). */
+    /** Consommable : appliqué par NidalheimConsumables::Apply (Consume, buff, maladie). */
     UPROPERTY(...) float HungerRestore = 0.f;
     UPROPERTY(...) float ThirstRestore = 0.f;
     UPROPERTY(...) float HealthRestore = 0.f;
     UPROPERTY(...) float StaminaRestore = 0.f;
+    UPROPERTY(...) FGameplayTag BuffTag;              // buff temporaire d'élixir
+    UPROPERTY(...) float BuffDurationSeconds = 0.f;
 
     /** Consommable : volet maladie, traité par UNidalheimDiseaseComponent::OnConsumedItem(). */
     UPROPERTY(...) TObjectPtr<UNidalheimDiseaseDataAsset> InflictsDisease = nullptr;
@@ -66,6 +73,9 @@ struct FNidalheimInventoryItem
 
     /** Armure : bonus appliqué à CombatAttributeSet::Armor tant que l'item est équipé. */
     UPROPERTY(...) float ArmorValue = 0.f;
+    UPROPERTY(...) ENidalheimArmorSlot ArmorSlot = ENidalheimArmorSlot::Torso;  // Head / Torso / Legs / Feet
+    UPROPERTY(...) TObjectPtr<USkeletalMesh> ArmorMesh = nullptr;
+    UPROPERTY(...) bool bHideHair = false;            // casque : cache les cheveux, pas la barbe
 
     bool IsEmpty() const { return Quantity <= 0 || Type == ENidalheimItemType::None; }
 
@@ -86,52 +96,40 @@ Deux helpers portent toute la sémantique : un slot est vide si sa quantité est
 |---|---|---|---|
 | `None` | 0 | Slot vide (sentinelle de `IsEmpty`) | n/a |
 | `Weapon` | 1 | Arme équipable — `WeaponClass` renseigné | Oui — équipe via le WeaponsManager |
-| `Consumable` | 2 | Consommable de survie (faim/soif/santé) + volet maladie | Oui — `Consume()` puis `OnConsumedItem()` |
+| `Consumable` | 2 | Consommable de survie (faim/soif/santé), buff d'élixir, volet maladie | Oui — `NidalheimConsumables::Apply` |
 | `Resource` | 3 | Ressource (stackable) | Non (tombe dans `default:`) |
 | `Misc` | 4 | Divers | Non (tombe dans `default:`) |
 | `Key` | 5 | Objet de quête / clé | Non (tombe dans `default:`) |
-| `Armor` | 6 | Armure — `ArmorValue` renseigné | Oui — équipe/déséquipe (toggle) via `UNidalheimArmorComponent` |
+| `Armor` | 6 | Armure — `ArmorValue` et `ArmorSlot` renseignés | Oui — `UNidalheimArmorComponent::ToggleArmorItem(ItemId)` |
 
 ## `UNidalheimInventoryComponent`
 
-Tableau de slots de taille fixe (`Capacity = 25` par défaut). À `BeginPlay`, il
-dimensionne `Items` puis injecte les `StartingItems` (ex. épée/arc) via `AddItem`.
+Tableau de slots de taille fixe (`Capacity = 25` par défaut). À `BeginPlay`, il charge la sauvegarde ou, à la première création, injecte les `StartingItems`.
 
 ```cpp
 // Source/Nidalheim/Inventory/NidalheimInventoryComponent.cpp
 bool UNidalheimInventoryComponent::AddItem(const FNidalheimInventoryItem& Item)
 {
-    if (Item.IsEmpty()) { return false; }
-
-    // 1) Tenter de stacker sur un slot compatible.
-    for (FNidalheimInventoryItem& Slot : Items)
+    // Tout ou rien (NidalheimInventory::TryPlace) : rien n'est jamais perdu.
+    if (!NidalheimInventory::TryPlace(Items, Item))
     {
-        if (Slot.CanStackWith(Item) && Slot.Quantity < Slot.MaxStack)
-        {
-            Slot.Quantity = FMath::Min(Slot.Quantity + Item.Quantity, Slot.MaxStack);
-            OnInventoryChanged.Broadcast();
-            return true;
-        }
+        return false; // sac plein, ou objet vide
     }
-    // 2) Sinon, premier slot vide.
-    for (FNidalheimInventoryItem& Slot : Items)
-    {
-        if (Slot.IsEmpty()) { Slot = Item; OnInventoryChanged.Broadcast(); return true; }
-    }
-    return false; // plein
+    NotifyGain(Item.DisplayName, Item.Quantity);   // ligne « +N objet » du HUD
+    OnInventoryChanged.Broadcast();
+    SaveInventory();
+    return true;
 }
 ```
 
 Comportement à noter :
 
-- **Stacking d'abord, slot vide ensuite.** `AddItem` cherche un stack compatible
-  non plein avant d'occuper le premier slot vide.
-- **Clamp au `MaxStack`.** L'excédent qui dépasse `MaxStack` lors d'un stack est
-  silencieusement perdu (pas de débordement vers un second slot).
-- **Plein → `false`.** Si aucun stack ni slot vide, l'item n'est pas placé.
-- `RemoveItemAt(Index)` réinitialise le slot avec un `FNidalheimInventoryItem()`
-  par défaut (donc `IsEmpty()`), puis broadcast.
-- Chaque mutation diffuse `OnInventoryChanged` — c'est le signal que l'UI écoute.
+- **Une seule règle de placement** : `NidalheimInventory::TryPlace` (`NidalheimInventoryPlacement`), sans monde ni composant. Elle remplit d'abord les stacks compatibles, puis les slots vides, par tranches de `MaxStack`. `AddItem`, le craft et les commandes de test passent tous par elle : corriger le placement se fait là, une fois.
+- **Tout ou rien.** Si la quantité entière ne tient pas, le sac ne bouge pas et `AddItem` rend `false` : l'appelant garde l'objet (pickup laissé au sol, butin déposé à terre). Plus aucun excédent n'est perdu.
+- **Sauvegarde à chaque mutation** (`SaveInventory`), voir plus bas.
+- `RemoveItemAt(Index)` vide le slot, retire une armure équipée qui n'existe plus (`SanitizeEquippedArmor`), diffuse et sauvegarde.
+- **`CommitCraft(NewItems, …)`** : seul point d'écriture du craft. Il remplace le sac **d'un coup** par une copie calculée par `NidalheimCrafting::TryApply` (refusé si la taille diffère), puis diffuse et sauvegarde. Voir [Craft](/docs/unreal-engine/crafting).
+- Chaque mutation diffuse `OnInventoryChanged`, le signal que l'UI écoute.
 
 > ⚠️ **Pas de réplication réseau.** Malgré la mention « réplication » du contrat,
 > le tableau `Items` est `UPROPERTY(Transient)` (non `Replicated`) et le composant
@@ -173,28 +171,17 @@ void UNidalheimHotbarComponent::ActivateSlot(int32 Index)
         break;
     }
     case ENidalheimItemType::Consumable:
-    {
-        if (AActor* Owner = GetOwner())
+        // Tous les effets passent par NidalheimConsumables::Apply, le même appel que UseItemAt.
+        if (NidalheimConsumables::Apply(GetOwner(), Item))
         {
-            if (UNidalheimSurvivalComponent* Survival = Owner->FindComponentByClass<UNidalheimSurvivalComponent>())
-            {
-                Survival->Consume(Item.HungerRestore, Item.ThirstRestore, Item.HealthRestore, Item.StaminaRestore);
-
-                // Volet maladie du même item (remède puis risque d'infection).
-                if (UNidalheimDiseaseComponent* DiseaseComp = Owner->FindComponentByClass<UNidalheimDiseaseComponent>())
-                {
-                    DiseaseComp->OnConsumedItem(Item);
-                }
-
-                FNidalheimInventoryItem& Slot = Slots[Index];
-                Slot.Quantity = FMath::Max(0, Slot.Quantity - 1);
-                OnHotbarChanged.Broadcast();
-            }
+            FNidalheimInventoryItem& Slot = Slots[Index];
+            Slot.Quantity = FMath::Max(0, Slot.Quantity - 1);
+            OnHotbarChanged.Broadcast();
         }
         break;
-    }
     case ENidalheimItemType::Armor:
-        // Équipe/déséquipe (toggle) via UNidalheimArmorComponent.
+        // Équipe/déséquipe (toggle) : bonus sur CombatAttributeSet::Armor.
+        ArmorComp->ToggleArmorItem(Item.ItemId);
         break;
     default:
         break;
@@ -202,12 +189,13 @@ void UNidalheimHotbarComponent::ActivateSlot(int32 Index)
 }
 ```
 
-> ⚠️ **Deux chemins d'usage, à garder alignés.** Un consommable peut être activé
-> depuis la hotbar (`NidalheimHotbarComponent::ActivateSlot`) **ou** depuis
-> l'inventaire (`NidalheimInventoryComponent::UseItemAt`). Les deux font la même
-> séquence — `Consume()`, puis `OnConsumedItem()`, puis décrément du stack — et
-> doivent le rester : un item utilisé depuis l'un ou l'autre doit produire
-> exactement le même effet. Les types `Resource`, `Misc` et `Key` tombent en
+> ⚠️ **Un seul point d'application.** Un consommable peut être activé depuis la
+> hotbar (`ActivateSlot`) **ou** depuis l'inventaire (`UseItemAt`) ; les deux
+> appellent `NidalheimConsumables::Apply(Owner, Item)` (jauges, buff temporaire,
+> volet maladie), puis décrémentent le stack. Un nouvel effet de consommable
+> s'ajoute dans `Apply`, jamais dans l'un des deux appelants. `Apply` rend `false`
+> (rien n'est consommé) si le porteur n'a pas de composant de survie. Test :
+> `Nidalheim.Inventory.Consumables.BagAndHotbarAreEquivalent`. Les types `Resource`, `Misc` et `Key` tombent en
 > `default:` et ne font rien — c'est attendu.
 
 ### Sélection (clavier / molette)
@@ -332,10 +320,9 @@ Détails fidèles au code :
         | non -> ignoré
         | oui
         v
-3. Inventory->AddItem(Given)
-        |  stack compatible (CanStackWith + Quantity < MaxStack) -> +Quantity
-        |  sinon premier slot vide -> occupé
-        |  plein -> false -> pickup PAS détruit, reste au sol  (STOP)
+3. Inventory->AddItem(Given)  ->  NidalheimInventory::TryPlace (tout ou rien)
+        |  ne tient pas en entier -> false -> pickup PAS détruit, reste au sol  (STOP)
+        |  sinon NotifyGain + SaveInventory
         v
 4. OnInventoryChanged.Broadcast()  ->  UNidalheimInventoryWidget::Rebuild() (grille redessinée)
         |
@@ -352,9 +339,8 @@ Détails fidèles au code :
         v
 8. ActivateSlot(Index) switch (Item.Type) :
         - Weapon     -> WeaponsManager->EquipWeaponByClass(WeaponClass)
-        - Consumable -> Survival->Consume(...) puis Disease->OnConsumedItem(...)
-                        puis décrément du stack
-        - Armor      -> ArmorComponent->EquipArmor(ItemId, ArmorValue)  (toggle)
+        - Consumable -> NidalheimConsumables::Apply(Owner, Item) puis décrément du stack
+        - Armor      -> ArmorComponent->ToggleArmorItem(ItemId)  (toggle)
         - default    -> rien (Resource, Misc, Key)
 ```
 
@@ -369,12 +355,16 @@ Détails fidèles au code :
 `UGameInstanceSubsystem` qui définit **tous les items en C++** : ni DataTable ni
 data asset. Chaque item est enregistré une fois dans `RegisterDefaults()` ;
 pickups et autres systèmes le résolvent par son `ItemId` via `GetItemDef()` /
-`MakeItem()`. Ajouter un consommable = ajouter un bloc dans `RegisterDefaults()`.
+`MakeItem()`.
 
 Seuls l'icône et le mesh éventuels restent des assets, chargés au **constructeur**
 par `ConstructorHelpers` (références dures → cook garanti). `RegisterDefaults()`
 n'étant pas un constructeur, tout asset qu'il utilise doit être chargé en amont et
-stocké en membre — c'est le cas de l'asset de maladie des consommables douteux.
+stocké en membre — c'est le cas des assets de maladie des consommables douteux.
+
+`EnsureCatalogLoaded()` remplit le catalogue sans `GameInstance` : c'est ce qui permet à la validation d'un data asset en éditeur (recette, fiche) de vérifier qu'un `ItemId` existe, hors PIE.
+
+> ⚠️ Créer un exemplaire jetable du catalogue (test, validation) exige un `UGameInstance` jetable comme parent, pas le package transitoire, sinon `ensure` « created in invalid Outer » (contrainte rapportée par `Source/Nidalheim/CLAUDE.md`, non revérifiée dans le code).
 
 Items liés aux maladies :
 
@@ -382,10 +372,29 @@ Items liés aux maladies :
 |---|---|---|
 | `RawMeat` | Consumable | faim +18, **infecte à 0.2** (fièvre des marais) |
 | `StagnantWater` | Consumable | soif +25, **infecte à 0.45** |
+| `YewBerries` | Consumable | faim +3, **inflige la faiblesse à coup sûr** (baies d'if) |
 | `HealingHerbs` | Consumable | vie +10, `Cure.Herbal` |
 | `Poultice` | Consumable | vie +15, `Cure.Antiseptic` |
 | `Broth` | Consumable | faim +30, soif +20, `Cure.Warmth` |
 | `Ration` | Consumable | faim +80, soif +60, `Cure.Nourishment` |
+
+### Ajouter un objet
+
+1. Ajouter un bloc dans `RegisterDefaults()` (`ItemId` unique, `Type`, `MaxStack`, effets) ; les assets éventuels se chargent au constructeur.
+2. Le rendre obtenable : butin d'une créature (`LootTable`), recette de craft, pickup posé, ou `Nidalheim.Give <id>` pour tester.
+3. Un test de cohérence (`Nidalheim.Inventory.Loot.*`) vérifie que les ingrédients et tables de butin pointent vers des objets qui existent.
+
+Autres objets du catalogue : nourriture (`Apple`, `CookedMeat`, `RowanBerries`, `JuniperBerries`, `Waterskin`, `Mead`…), élixirs (`HealthElixir`, `StaminaElixir`, `ColdResistanceElixir`, `Antidote`…), ressources de faune (`Hide`, `Sinew`, `WolfFang`, `Antler`, `DragonScale`, `DragonHeart`), armures (`NordicHelmet`, `NordicTunic`, `NordicTrousers`, `NordicBoots`…), `Shield`. La liste fait foi dans `NidalheimItemDatabase.cpp`.
+
+## Sauvegarde
+
+L'inventaire se sauvegarde **lui-même**, à chaque mutation, dans le slot `NidalheimInventory` (`Saved/SaveGames/NidalheimInventory.sav`). À la toute première création, l'état initial est copié dans `GameInitial/NidalheimInventory.sav` : c'est la référence que la réinitialisation de partie relit (le fichier est embarqué au packaging par `Nidalheim.Build.cs`).
+
+> ⚠️ Le `BeginPlay` du vrai joueur **charge et réécrit** ce slot. Un test ne doit jamais faire jouer le joueur : tester `TryPlace`, `CommitCraft` ou `Apply` sur un acteur nu (voir `NidalheimConsumptionEquivalenceTests.cpp`).
+
+## Tests
+
+`Inventory/*Tests.cpp`, préfixe `Nidalheim.Inventory.*` : `Bag.*` (placement, rien n'est perdu, retrait et `CommitCraft`), `Consumables.*` (sac et hotbar équivalents), `Armor.*`, `Elixirs.*`, `Loot.*`, `StartingFood.*` / `StartingWater.*`, `QuickProvisions`.
 
 ## Voir aussi
 

@@ -1,0 +1,92 @@
+---
+title: Bestiaire et glossaire
+---
+
+# Bestiaire et glossaire
+
+Le glossaire est le 5e onglet du menu en jeu, en trois colonnes (liste, aperçu, fiche), avec deux pages : les
+Personnages rencontrés, fournis par le backend, et le Bestiaire des créatures tuées, tenu par le client.
+
+> ⚠️ Hors périmètre beta : ni le glossaire ni le bestiaire ne sont dans F01–F24, et le bestiaire garde des compteurs sur
+> disque alors que la sauvegarde est exclue de la beta. Extensions demandées par l'équipe (#202, #204).
+
+Références : `client/Source/Nidalheim/Glossary/CLAUDE.md` et `client/Source/Nidalheim/Bestiary/CLAUDE.md`.
+
+## Glossaire : les personnages
+
+```
+onglet affiché ─► UNidalheimGlossarySubsystem::RequestRefresh ─► glossary_request ─► api-game (npc_discoveries)
+api-game ─► glossary (entries, error) ─► OnUnhandledServerEvent ─► SetEntries ─► OnChanged ─► écran
+```
+
+- Le sous-système se branche directement sur `OnUnhandledServerEvent` du pipeline vocal du PNJ cerveau et envoie par
+  `SendRawJson` (mis en file tant que la WebSocket n'est pas connectée), pas par `ANidalheimNPCCharacter`.
+- **Une erreur serveur avec une liste vide ne vide jamais la liste connue** : le joueur garde ses fiches pendant une panne
+  de base. Une réponse saine vide, elle, vide la liste.
+- L'identifiant du PNJ est celui **résolu par le serveur** : tant qu'aucune ligne `olaf` n'existe en base, Olaf s'appelle
+  `default`.
+- Le menu est créé une fois et réutilisé : l'écran se rafraîchit à chaque affichage de l'onglet, pas tout seul.
+- Pas d'illustration de PNJ, pas de score de relation en v1.
+
+## Bestiaire : les créatures
+
+```
+ANidalheimEnemyCharacter::HandleDeath ─► OnAnyEnemyKilled(Enemy, bKilledByPlayer)
+   ─► UNidalheimBestiarySubsystem::RecordKill ─► fiche la plus proche ─► compteur +1 ─► slot NidalheimBestiary
+```
+
+- **`OnEnemyDied` part pour n'importe quelle mort** (une biche tuée par un loup aussi). Le crédit passe par le délégué
+  statique `OnAnyEnemyKilled`, dont le booléen dit si le **dernier coup** venait du joueur (instigator GAS lu sur
+  l'attribut `Damage`).
+- **Rangement par ancêtre le plus proche** (`FindCreatureIndex`) : le meneur tombe dans la fiche Loup, le renard non. La
+  fiche Pillard, posée sur `ANidalheimEnemyCharacter`, sert de **repli** : une créature sans fiche s'additionne aux
+  pillards.
+- Une fiche n'apparaît qu'après le premier coup fatal du joueur. Les compteurs ont **leur propre slot**, jamais celui de
+  l'inventaire, que le joueur réécrit à chaque `BeginPlay`.
+- **« Craint » = comportements réels uniquement** (fuite du feu, fuite à une certaine vie). Le jeu n'a pas de faiblesse
+  de dégâts : ne jamais écrire « faible à X ».
+- **Butin** : lu sur la `LootTable` du CDO, pas saisi dans la fiche.
+- **Aperçu 3D** : le modèle tourne dans un monde de prévisualisation (sans pion, sans IA), éclairé par quatre lumières
+  sans ombre. Les rendus d'icône par `Nidalheim.RenderIcon` ont été abandonnés (rayures noires, fond en damier).
+
+## Ajouter une fiche de créature
+
+1. Ajouter une entrée à `MakeSpecs()` de `NidalheimCreateCreaturesCommandlet`, puis lancer
+   `UnrealEditor-Cmd.exe <chemin>\Nidalheim.uproject -run=NidalheimCreateCreatures`. Idempotente ; sans `-Force` elle
+   complète les fiches existantes sans réécrire les textes, avec `-Force` elle les réécrit.
+2. Ou créer à la main un `DA_Creature_<Nom>` sous `/Game/Nidalheim/Bestiary/Creatures/`.
+3. **`CreatureId` est la clé des compteurs sauvegardés : ne plus le changer.** `CreatureClass` décide quelles morts
+   tombent dans la fiche.
+4. Ajouter le `.uasset` à Perforce (binary).
+
+Les morts déjà comptées dans le repli « Pillard » ne sont pas récupérées par la nouvelle fiche.
+
+## Pièges
+
+- **`LastDamageInstigator` n'est jamais remis à zéro** : une chute qui suit un coup du joueur lui est créditée.
+- **Un Blueprint qui change le mesh, la `LootTable` ou les réglages de fuite n'est pas vu** : fiche, aperçu et butin
+  lisent le C++. Corriger la fiche à la main dans ce cas.
+- **`/Game/Nidalheim/Bestiary/` n'est pas dans `DirectoriesToAlwaysCook`** : un build packagé risque un bestiaire vide.
+- Le Pillard est montré avec le mannequin gris (`SKM_Quinn_Simple`) : un substitut.
+- Le cerveau journalise « Unhandled server event type='glossary' » à chaque réponse : sans effet.
+- Chaque kill crédité écrit le slot en synchrone : coût non mesuré.
+
+## Tests
+
+`Nidalheim.Bestiary.*` (8 suites : rangement, compteurs, tri, textes « Craint » et « Butin », validation, crédit,
+persistance sur un slot de test) et `Nidalheim.Glossary.*` (lecture de l'event, regroupement, politique de
+`SetEntries`).
+
+## Non vérifié en jeu
+
+- Le crédit par flèche, bâton ou souffle du dragon (seule la mêlée est prouvée par le code).
+- Les compteurs après redémarrage ; un animal tué par un autre qui n'apparaît pas.
+- L'aperçu 3D : orientation, cadrage (corbeau et dragon très larges), éclairage, coût.
+- Le focus manette et le D-pad dans la liste ; la liste réelle des Personnages après une conversation avec Olaf.
+
+## Voir aussi
+
+- [Menus et réglages](/docs/unreal-engine/menus-settings)
+- [IA ennemie](/docs/unreal-engine/ai-enemy)
+- [Chat et UI](/docs/unreal-engine/chat)
+- [Commandlets éditeur](/docs/unreal-engine/commandlets)

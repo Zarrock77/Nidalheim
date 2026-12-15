@@ -1,0 +1,100 @@
+---
+title: Console d'administration
+---
+
+# Console d'administration
+
+`services/admin` est la console des mainteneurs : modération des comptes, journal d'audit, santé des services et état du VPS. Next.js 16 + NextAuth, port **3005**, servie sur **admin.nidalheim.com**. Elle ne parle jamais directement à Postgres ni à l'hôte : tout passe par les routes `/admin/*` d'`api-auth`, des sondes HTTP internes et un fichier `host.json` monté en lecture seule.
+
+## Accès
+
+| Couche | Ce qui est vérifié | Où |
+|---|---|---|
+| nginx | en-têtes `X-Robots-Tag: noindex, nofollow`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` | `infra/nginx/nginx.conf`, bloc `admin.nidalheim.com` |
+| NextAuth | session présente et `role === "admin"`, sinon renvoi vers `/login?error=forbidden` | `src/proxy.ts` → callback `authorized` de `src/lib/auth.ts` |
+| api-auth | `requireAdmin` relit rôle, statut et facteurs forts **en base** à chaque requête | `api-auth/src/middleware/requireAdmin.ts` |
+
+Le rôle porté par la session NextAuth ne sert qu'à l'affichage : il vient du JWT, figé pour 15 minutes. La seule garde qui fait autorité est `requireAdmin`. Un admin rétrogradé ou banni perd l'accès à la requête suivante, même avec une session encore valide.
+
+### Secret distinct : `ADMIN_AUTH_SECRET`
+
+Le compose passe `AUTH_SECRET=${ADMIN_AUTH_SECRET}` au conteneur. Si la console partageait le secret des docs, un cookie de session de la documentation ouvrirait aussi la console. Les deux secrets doivent donc **rester différents** (voir [Variables d'environnement](/docs/backend/env)).
+
+### Facteur fort obligatoire
+
+Sans TOTP confirmé ni passkey, toutes les routes `/admin/*` répondent `403` avec `code: "admin_mfa_required"`. La console appelle d'abord `GET /admin/me` : selon la réponse, elle affiche le tableau de bord ou un écran qui renvoie vers `SITE_URL/settings/security` pour s'enrôler. Le blocage porte sur `/admin/*`, jamais sur la connexion : un admin non équipé peut toujours se connecter au site pour s'enrôler. Détail : [Facteurs forts](/docs/backend/auth-factors).
+
+### Le champ « code » toujours visible
+
+Le formulaire de connexion demande e-mail, mot de passe **et** code, d'emblée. Raison : un provider Credentials de NextAuth ne sait pas rendre un état intermédiaire (« mot de passe bon, code attendu ») sans le confondre avec un échec, et détecter le TOTP en amont coûterait un second bcrypt à chaque connexion. `authorize` enchaîne donc `/login` puis, si `mfaRequired`, `/mfa/verify` avec le code saisi. Un compte sans TOTP laisse le champ vide.
+
+### Rotation du refresh token
+
+Le callback `jwt` relit l'expiration de l'access token et appelle `/refresh` **une minute avant** son échéance (`REFRESH_MARGIN_MS`). Sans cela la console tomberait en `401` au bout de 15 minutes. Si la rotation échoue (sessions coupées par une sanction), la session est marquée `RefreshFailed` et tombe.
+
+## Pages
+
+Toutes sous `src/app/(dashboard)/` :
+
+| Route | Contenu |
+|---|---|
+| `/` | statistiques (`/admin/stats`) et santé des services |
+| `/users` | liste et recherche des comptes |
+| `/users/[id]` | fiche d'un compte, facteurs forts, actions de modération (`actions.ts`) |
+| `/audit` | journal `admin_audit_log` |
+| `/infra` | instantané de l'hôte (`host.json`) et liste des PNJ |
+
+## Modération et garde-fous
+
+Les actions de la fiche d'un compte appellent les routes d'écriture d'`api-auth` : rôle, statut (suspension datée, bannissement), coupure des sessions, mot de passe temporaire, révocation des facteurs forts, suppression RGPD. Les garde-fous sont côté serveur, pas dans la console :
+
+- **Jamais sur soi-même** : changer son propre rôle ou statut, réinitialiser son mot de passe, retirer ses facteurs ou supprimer son compte répond `409`. Un admin passe par les parcours normaux (`/mfa/totp/disable` redemande le mot de passe).
+- **Jamais le dernier admin actif** : le rétrograder, le sanctionner ou le supprimer répond `409`, sinon plus personne ne pourrait ouvrir la console.
+- **Toute sanction coupe les sessions** (suppression des `refresh_tokens`).
+- **Toute écriture est journalisée** dans `admin_audit_log` (acteur, action, cible, IP, user-agent). Le mot de passe temporaire n'y entre jamais : il n'est rendu qu'une fois, dans la réponse.
+
+### Suppression RGPD = anonymisation
+
+`DELETE /admin/users/:id` ne supprime pas la ligne `users` : les clés étrangères en cascade emporteraient quêtes et statistiques. Dans une transaction, la ligne est conservée mais identifiants et hash écrasés (`deleted_<hex>`, mot de passe `!deleted`, statut `banned`, `deleted_at`), puis sont supprimés `refresh_tokens`, `chat_messages` et tous les facteurs forts (leur cascade ne joue pas puisque `users` survit).
+
+## Santé des services
+
+`src/lib/health.ts` sonde quatre cibles avec un délai de 4 s : `api-auth` et `api-game` (`/health`), `site` (`/`) et `docs` (`/login`). Les URL par défaut sont les noms du réseau Docker (`http://nidalheim-api-auth:3001/health`…) : la console ne sort pas sur Internet, sinon elle mesurerait Cloudflare au lieu du service. Une redirection `3xx` compte comme « up ». `503` ou `db: "down"` dans le JSON donne « degraded ».
+
+Chaque cible se surcharge par `PROBE_API_AUTH_URL`, `PROBE_API_GAME_URL`, `PROBE_SITE_URL`, `PROBE_DOCS_URL`.
+
+## Lecture seule sur l'hôte
+
+La console n'exécute **aucune commande sur le VPS** : pas de socket Docker, pas de sudo, pas de SSH. Monter le socket Docker « en lecture seule » n'y changerait rien : l'API Docker accepte les écritures sur un socket monté `:ro`, ce qui donnerait root sur l'hôte à un conteneur exposé sur Internet.
+
+Le flux est inversé et à sens unique :
+
+```
+hôte (systemd, root)                       conteneur admin (non-root)
+  infra/ops/collect-host-snapshot.sh ─écrit─▶ /var/lib/nidalheim/ops/host.json
+                                                  │ montage :ro
+```
+
+- Installation une fois sur le VPS : `sudo bash ./infra/ops/install-collector.sh`.
+- Deux timers : `nidalheim-ops-collector.timer` toutes les 10 min, `nidalheim-ops-collector-full.timer` chaque jour à 4 h 30 (ajoute `npm/pnpm outdated`).
+- Au-delà de **25 minutes** sans mise à jour, la console marque l'instantané comme périmé.
+- Les dépendances sont relevées sur le checkout **staging** : c'est le seul endroit où les `node_modules` existent hors conteneur.
+
+Procédures d'exploitation et dépannage : `infra/ops/README.md`.
+
+## Pièges
+
+- **Le rôle `admin` ouvre aussi la documentation.** Il n'existe pas de rôle « lecteur » : donner un compte à une personne extérieure (le mentor, par exemple) pour lire les docs lui donne aussi la modération des comptes.
+- **Un bouton qui agit sur le VPS n'est pas un oubli.** C'est un choix d'architecture : `apt upgrade`, `docker compose up` et les montées de version restent une opération SSH ou un déclenchement du workflow de déploiement.
+- **Ne pas réutiliser `AUTH_SECRET` comme `ADMIN_AUTH_SECRET`** : la séparation des sessions docs/console disparaîtrait sans bruit.
+- **En local**, les sondes visent les noms Docker par défaut et échouent hors du compose : renseigner les `PROBE_*_URL` (par exemple `http://localhost:3001/health`). `host.json` est absent hors VPS : la page Infra affiche « Aucun snapshot ».
+- **Pas de console en staging** : aucun script `start-staging.sh` ni domaine `admin-staging` n'existe pour `services/admin`.
+- **Pas de tests** sur `services/admin` : seuls le lint et le build tournent en CI.
+
+## Voir aussi
+
+- [Facteurs forts (TOTP, passkeys)](/docs/backend/auth-factors)
+- [Authentification](/docs/backend/auth)
+- [Variables d'environnement](/docs/backend/env)
+- [Déploiement](/docs/backend/deploy)
+- [api-auth](/docs/backend/services/api-auth)

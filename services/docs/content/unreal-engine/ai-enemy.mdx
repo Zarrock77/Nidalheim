@@ -123,7 +123,7 @@ void ANidalheimEnemyCharacter::ActivateAttackAbility()
 }
 ```
 
-`DrawWeapon()` / `SheathWeapon()` (idempotents, appelés par l'AIController à la détection / perte de vue) équipent ou rangent l'épée via le `WeaponsManager`. `HandleDeath()` diffuse `OnEnemyDied` (consommé par `UNidalheimQuestSubsystem` pour le comptage de kills), joue l'anim de mort puis passe en ragdoll. Voir [GAS — abilities](/docs/unreal-engine/gas/abilities) pour `UNidalheimEnemyMeleeAttackAbility`.
+`DrawWeapon()` / `SheathWeapon()` (idempotents, appelés par l'AIController à la détection / perte de vue) équipent ou rangent l'épée via le `WeaponsManager`. `HandleDeath()` diffuse `OnEnemyDied` (écouté par le générateur de donjon pour ses gardiens et par `ANidalheimAnimalSpawner`) et le délégué statique `OnAnyEnemyKilled(Enemy, bKilledByPlayer)` (écouté par le [bestiaire](/docs/unreal-engine/bestiary)) ; il n'y a plus de quête de kill, joue l'anim de mort puis passe en ragdoll. Voir [GAS — abilities](/docs/unreal-engine/gas/abilities) pour `UNidalheimEnemyMeleeAttackAbility`.
 
 ## BTService_CombatUpdate
 
@@ -261,7 +261,7 @@ La faune **n'utilise pas** le Behavior Tree ci-dessus. `AI/Animals/` porte des c
 | `ANidalheimPreyAIController` | Proies (cerf, biche, sanglier) — fuite, pâturage, repos |
 | `ANidalheimBirdAIController` | Corbeau — vol, pose, picorage |
 | `UNidalheimWolfPackSubsystem` | `UWorldSubsystem` de meute : alerte des congénères, jetons d'attaque, places d'encerclement, hiérarchie alpha |
-| `ANidalheimWolfPackSpawner` | Acteur posable : fait apparaître N loups d'un même `PackId` sur le navmesh |
+| `ANidalheimAnimalSpawner` | Acteur posable, générique pour toute la faune : fait apparaître un groupe (meute, troupeau) d'un même `GroupId` sur le navmesh. Remplace l'ancien `ANidalheimWolfPackSpawner` |
 
 Côté pions : `Character/Animals/` (`NidalheimWolfCharacter`, `NidalheimPackPredatorCharacter`,
 `NidalheimPreyCharacter`, `DeerStag`/`DeerDoe`, `Fox`, `Pig`, `Crow`, `NidalheimAnimalTypes.h`).
@@ -290,7 +290,7 @@ pas par distance brute : un brasier lointain prime sur une flammèche proche. Le
 feux, n'y poursuit pas sa proie, et panique au-delà d'un seuil d'intensité. Le composant ne dessine
 rien — le visuel reste au Niagara et aux lumières.
 
-> ⚠️ `BP_Torch` (`/Game/VikingEnv/Blueprints/`, ~38 instances en niveau) ne porte **pas** ce
+> ⚠️ Les torches des maisons et du donjon sont des `ANidalheimWallTorch` (C++, depuis le 2026-12-12) ; il ne reste que quelques `BP_Torch` (`/Game/VikingEnv/Blueprints/`) posés à la main. Ni les unes ni les autres ne portent **pas** ce
 > composant : le décor ne repousse donc pas encore la faune. À ajouter côté Blueprint.
 
 ### Le dépeçage change la mort — `Interaction/NidalheimSkinnableComponent`
@@ -309,6 +309,15 @@ récupérer viande et peau.
 Les délégués `OnSkinProgress` / `OnSkinEnded` sont prévus pour brancher une barre de progression au
 HUD. C'est aussi la source de la `RawMeat` — qui, mangée crue, peut rendre malade : voir
 [Maladies](/docs/unreal-engine/diseases).
+
+## Mises à jour (2026-12)
+
+- **Base commune** : tous les animaux (loup compris, #452) dérivent de `ANidalheimAnimalAIController` (test
+  `Nidalheim.AI.Animals.SharedBase`).
+- **Dragon** : `ANidalheimDragonCharacter` et `ANidalheimDragonAIController`.
+- **Feu de camp** : `ANidalheimCampfire` a un `FearRadius` de 600 cm (le défaut du composant est 550). Voir
+  [Craft & feu de camp](/docs/unreal-engine/crafting).
+- La **barre de dépeçage** existe au HUD (voir [HUD & widgets](/docs/unreal-engine/hud)).
 
 ## Voir aussi
 

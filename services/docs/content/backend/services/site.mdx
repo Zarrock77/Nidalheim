@@ -4,7 +4,7 @@ title: services/site
 
 # `services/site` — Site vitrine
 
-App **publique** : landing, register, login, marketing, approbation Device Code Flow pour le client UE5.
+App **publique** : landing, register, login, marketing, approbation Device Code Flow pour le client UE5, réglages de sécurité du compte (TOTP, passkeys).
 
 ## Stack
 
@@ -13,14 +13,20 @@ App **publique** : landing, register, login, marketing, approbation Device Code 
 - Tailwind CSS 4
 - Framer Motion pour les animations
 - MDX pour les patch notes
+- `@simplewebauthn/browser` pour les passkeys, chargé en **import dynamique** : le bundle ne part que pour qui s'en sert
 
 ## Routes
 
 - `/` — landing
 - `/register` — formulaire inscription → `api-auth POST /register`
-- `/login` — connexion → `api-auth POST /login`
-- `/device` — approbation Device Code Flow pour le client UE5 (voir [Auth → Device flow](/docs/backend/auth#device-flow-ue5))
+- `/login` — connexion → `api-auth POST /login`. Le formulaire (`components/auth/AuthForm.tsx`) propose aussi la **connexion par passkey** (`/webauthn/login/*`, sans mot de passe) et, si le compte a un TOTP, enchaîne sur la saisie du **second facteur** (`/mfa/verify`, code TOTP ou code de secours)
+- `/device` — approbation Device Code Flow pour le client UE5 (voir [Auth → Device flow](/docs/backend/auth#device-flow-ue5)) : `verification_uri` d'`api-auth` pointe ici
+- `/link` — variante « Connect Device » du même flow : saisie ou lecture du `user_code`, connexion si besoin, puis approbation
+- `/settings/security` — réglages de sécurité (`components/security/SecuritySettings.tsx`) : enrôler, renommer ou révoquer une passkey, activer ou désactiver le TOTP, régénérer les codes de secours. C'est là qu'un admin s'équipe du facteur fort exigé par la console. Voir [Facteurs forts](/docs/backend/auth-factors)
 - `/patch-notes` — liste MDX
+- `/patch-notes/[slug]` — une note de version
+
+Hors Next.js, nginx sert `www.nidalheim.com/downloads/` directement depuis le disque du VPS (installeur Windows du jeu, lien de `DOWNLOAD_URL` dans `src/lib/site-config.ts`). Voir [Déploiement](/docs/backend/deploy#domaines-et-tls).
 
 ## Appel `api-auth`
 

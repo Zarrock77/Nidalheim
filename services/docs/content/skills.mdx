@@ -1,0 +1,72 @@
+---
+title: Skills Claude Code
+---
+
+# Skills Claude Code
+
+Un **skill** est un mode d'emploi que Claude Code charge tout seul quand une demande correspond à sa description
+(« ajoute un lac », « régénère la forêt »…). Il ordonne une procédure, rappelle les pièges et fixe la façon de rendre
+compte. Il ne remplace pas la doc : il **renvoie** aux `CLAUDE.md` et `README.md` versionnés, qui restent la référence.
+
+## Skills du client (versionnés)
+
+Ils vivent dans `client/.claude/skills/<nom>/SKILL.md` et sont **soumis sous Perforce** : toute l'équipe les reçoit
+avec un `p4 sync`. Le `.p4ignore` ignore `.claude/` (réglages locaux, mémoire) mais rouvre ce seul dossier
+(`!.claude/skills/`). Claude Code les charge quand on travaille sur des fichiers de `client/` ; un skill ajouté en
+cours de session n'est reconnu qu'à la session suivante.
+
+| Skill | Sert à | Se déclenche sur | Renvoie à |
+|---|---|---|---|
+| `nidalheim-pcg` | Modifier, régénérer, vérifier et soumettre un graphe PCG de `MainLevel` (forêt `PCG_Forest`, 256 cellules partitionnées) ; modèle pour tout nouveau PCG | PCG, forêt, végétation, arbres, densité, altitude, pente, zone dégagée, `TownOutside`, régénérer la forêt | `client/Tools/Environment/PCG/CLAUDE.md` et `README.md` ; page [Forêt PCG](/docs/unreal-engine/forest-pcg) |
+| `nidalheim-water` | Créer, modifier, vérifier et soumettre l'eau de `MainLevel` : rivières, fleuves, lacs, étangs, étangs de source, couleur, forêt autour de l'eau | eau, rivière, ruisseau, fleuve, lac, étang, source, berge, couleur de l'eau, `place_water`, `hydro.py` | `client/Tools/Environment/Water/CLAUDE.md` et `README.md` ; page [Eau](/docs/unreal-engine/water) |
+
+Les deux suivent le même plan : **lire d'abord** la doc versionnée, **vérifications avant de toucher** (issue créée,
+un seul éditeur ouvert, serveur MCP qui répond), **étapes** avec les scripts Python de `client/Tools/Environment/`,
+**contrôles chiffrés** (seuils attendus), **enregistrer et soumettre** (paquets à écrire, Perforce, tests), **pièges**.
+`nidalheim-water` ajoute un format de compte rendu court : une phrase d'état, un tableau avant → après, ce qui est
+vérifié en chiffres, ce qui n'est pas fait, la prochaine action.
+
+## Skills de l'atelier Blender (non versionnés)
+
+Dans `.claude/skills/` à la **racine du workspace** (`Nidalheim/`, ni sous Git ni sous Perforce) : chacun les copie
+chez soi. Ils pilotent Blender par son serveur MCP pour produire des assets prêts pour UE5.
+
+| Skill | Sert à |
+|---|---|
+| `blender-modeler` | Modélisation générale, modificateurs, collections, organisation de scène |
+| `prop-artist` | Accessoires du quotidien et objets « héros », pièces de kitbash |
+| `materials` | Matériaux PBR et stylisés (métal, bois, tissu, rouille, shaders procéduraux) |
+| `texture-workflow` | Atlas, cuisson AO / courbure / normales, décalques, budget mémoire des textures |
+| `uv-workflow` | Coutures, empaquetage, densité de texels, UV de lightmap |
+| `lod-pipeline` | Génération et validation des LOD |
+| `collision-proxy` | Collisions de jeu (UCX, UHX, enveloppes convexes) |
+| `rigging` | Armatures, IK/FK, contraintes, poids, rigs faciaux |
+| `animation` | Cycles (marche, course, attente), combat, NLA |
+| `export-pipeline` | Export FBX, glTF, OBJ, USD, Alembic avec vérifications |
+| `unreal-export` | Export spécifique UE5 : échelle FBX, LOD, UCX, sockets, squelettes |
+| `qa-review` | Contrôle qualité final : captures, check-lists, nommage, verdict |
+
+Les vêtements MetaHuman ont leur procédure versionnée dans `client/Tools/MetaHuman/README.md` (à lire avant toute
+génération, voir [Personnages](/docs/unreal-engine/characters/player)).
+
+## Ajouter un skill au client
+
+1. Une issue sur le tracker, comme pour tout travail.
+2. Créer `client/.claude/skills/<nom>/SKILL.md` avec un en-tête :
+
+   ```markdown
+   ---
+   name: <nom>
+   description: >
+     Ce que fait le skill, en une ou deux phrases. Triggers : mots que l'utilisateur emploie pour ce sujet.
+   ---
+   ```
+
+   La `description` décide du déclenchement : y mettre les mots que l'équipe emploie vraiment.
+3. **Ne pas recopier la doc** : le skill ordonne et renvoie au `CLAUDE.md` du domaine et à son `README.md`, qui portent
+   la procédure, les chiffres et les pièges. Une seule copie à tenir à jour.
+4. Fichiers texte en **CRLF** (le workspace Perforce est en `LineEnd: local`), puis `p4 add` dans le changelist de la
+   tâche.
+5. Le citer dans l'index de `client/CLAUDE.md`, sur la ligne de son domaine, et en tête du `CLAUDE.md` du domaine.
+6. Le corriger ensuite dans le dépôt, jamais dans une copie personnelle (`~/.claude/skills/`) : deux skills du même nom
+   se contrediraient.

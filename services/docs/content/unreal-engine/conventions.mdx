@@ -11,16 +11,18 @@ Réorganisation calquée sur le sample project officiel d'Epic. Organisation **p
 ```
 Content/Nidalheim/
 ├── Characters/
-│   ├── Heroes/                  Player character (mesh + skeleton + anims + materials + BP)
-│   └── NPCs/                    BP_InGameNPC_Base, BP_Olaf, BP_Sigrid…
-├── Game/                        GameModes + PlayerControllers (convention Lyra)
-│   ├── BP_NidalheimGameMode
-│   ├── BP_MenuGameMode
-│   ├── BP_NidalheimPlayerController
-│   └── PC_MainMenu
+│   ├── Player/                  Joueur MetaHuman (BP_NidalheimMetaHumanPlayer)
+│   ├── NPC/, NPCs/              BP_Olaf, BP_Villager…
+│   ├── Ennemies/, Animals/      Ennemis, faune par espèce
+│   └── Clothing/, Sounds/
+├── Game/                        BP_MenuGameMode, SavedGameData/ (le GameMode du jeu est la classe C++ NidalheimGameMode)
+├── Menu/                        Maps/MainMenu, MainMenu/ (PC_MainMenu, WB_ResumeMenu)
+├── Environment/                 Village/, Rampart/, Ground/, Water/
+├── Crafting/ Survival/ Bestiary/  Recettes, maladies, fiches de créature
+├── GameplayAbilitySystem/       Cues, effets, talents, armes
+├── InventorySystem/             Objets ramassables, tables, icônes
 ├── Input/                       IA_*, IMC_*, Touch interface
-├── Interactables/               Door, JumpPad, Target — props interactifs
-├── Maps/                        MainLevel, MainMenuLevel
+├── Maps/                        MainLevel, PCG/ (graphe PCG_Forest)
 ├── System/                      Data, Enums (BPI_Interact est OBSOLÈTE — voir ci-dessous)
 └── UI/                          Menus, HUD
 ```
@@ -31,7 +33,7 @@ Content/Nidalheim/
 
 - **Reconnaissable** par tout dev UE5 expérimenté (signal pro)
 - **Scalable** — ajouter un nouveau domaine = un nouveau dossier de niveau 1
-- **Découplé** des classes UE : un `BP_NidalheimGameMode` (GameMode) et un `PC_MainMenu` (PlayerController) cohabitent dans `Game/` parce qu'ils participent au même domaine fonctionnel
+- **Découplé** des classes UE : `BP_MenuGameMode` et les données de sauvegarde cohabitent dans `Game/`, le contrôleur du menu dans `Menu/`, parce qu'ils participent chacun à un domaine fonctionnel
 
 ### Ce qu'on **n'adopte pas** de Lyra
 
@@ -53,14 +55,14 @@ Convention de dossiers ✅ — mais pas les patterns archi lourds :
 | UObject / Component | `U` + Nom | `UNidalheimChatSubsystem` |
 | Struct | `F` + Nom | `FNidalheimUser`, `FNidalheimTokens` |
 | Enum | `E` + Nom | `ENidalheimAuthState` |
-| Interface | `I` (impl) + `U` (decl) | `ICombatAttacker` + `UCombatAttacker` |
+| Interface | `I` (impl) + `U` (decl) | `INidalheimInteractable` + `UNidalheimInteractable` |
 | **Préfixe projet** | Toujours `Nidalheim` après le préfixe UE | `UNidalheimAuthSubsystem` |
 
 ## Naming assets (Content/)
 
 | Type | Préfixe | Exemple |
 |---|---|---|
-| Blueprint | `BP_` | `BP_NidalheimGameMode`, `BP_PlayerCharacter` |
+| Blueprint | `BP_` | `BP_MenuGameMode`, `BP_NidalheimMetaHumanPlayer` |
 | Anim Blueprint | `ABP_` | `ABP_PlayerCharacter` |
 | Widget Blueprint | `WBP_` | `WBP_MainMenu`, `WBP_SettingsMenu` |
 | Skeletal Mesh | `SK_` | `SK_NidalheimCharacter` |
@@ -90,4 +92,12 @@ Convention de dossiers ✅ — mais pas les patterns archi lourds :
 
 ## Layout source — Lyra-style
 
-`Source/Nidalheim/` suit la même philosophie que `Content/` : organisation par domaine (`Character/`, `AbilitySystem/`, `UI/`, `Auth/`, etc.), PascalCase, singulier. Détails dans [Aperçu — Source layout](/docs/unreal-engine/overview#source-layout-sourcenidalheim).
+`Source/Nidalheim/` suit la même philosophie que `Content/` : organisation par domaine (`Character/`, `AbilitySystem/`, `UI/`, `Village/`, `Crafting/`, etc. ; le device flow vit dans le plugin `Plugins/NidalheimDeviceAuth/`), PascalCase, singulier. Détails dans [Aperçu — Source layout](/docs/unreal-engine/overview#source-layout-sourcenidalheim).
+
+## Règles qui ne se devinent pas
+
+- **Langue source du texte : le français** (l'anglais est la traduction), à l'inverse de la convention Epic.
+- Les dossiers hors `PublicIncludePaths` s'incluent avec leur chemin.
+- Piège des en-têtes Windows : encadrer par `PreWindowsApi` / `PostWindowsApi`.
+- Une `UINTERFACE` ou un subsystem nouveau ne passe **jamais** par Live Coding : fermer l'éditeur et recompiler.
+

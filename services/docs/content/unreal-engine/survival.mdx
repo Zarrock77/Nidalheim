@@ -117,7 +117,7 @@ void Consume(float HungerRestore, float ThirstRestore, float HealthRestore, floa
 void Rest();
 ```
 
-- **`Consume(...)`** ajoute (additif) faim, soif, vie et énergie, chacun plafonné au max correspondant. C'est l'entrée de l'usage d'un item d'inventaire consommable (F22/F23).
+- **`Consume(...)`** ajoute (additif) faim, soif, vie et énergie, chacun plafonné au max correspondant. Ne pas l'appeler directement pour un objet : passer par `NidalheimConsumables::Apply` (voir plus bas).
 - **`Rest()`** remet la `Stamina` au max, soigne `RestHealthAmount`, et **coûte** `RestHungerCost` de faim et `RestThirstCost` de soif (F24).
 - **`ApplyWellRestedBuff(DurationSeconds, DecayMultiplier)`** pose `Status.Buff.WellRested` et **ralentit** le drain faim/soif le temps du buff (`DecayMultiplier < 1`). Appelé par `ANidalheimSleepPoint` au réveil, pour distinguer un vrai sommeil d'un simple repos.
 - **`SetExternalDecayMultiplier(Multiplier)`** laisse un système tiers **accélérer** le drain (`>= 1`). Seul consommateur actuel : le composant de maladie. Borné à `0` en plancher — un multiplicateur négatif ferait remonter faim et soif toutes seules.
@@ -146,9 +146,16 @@ Tous exposés en `EditAnywhere, BlueprintReadOnly` sous la catégorie `Survival|
 | `StarvationHealthLossPerSecond` | `float` | `1.0` | Vie perdue par seconde tant que la faim est à 0 |
 | `DehydrationHealthLossPerSecond` | `float` | `1.5` | Vie perdue par seconde tant que la soif est à 0 |
 | `ExhaustionStaminaThreshold` | `float` | `1.0` | Seuil de `Stamina` sous lequel le debuff `Exhausted` est posé |
+| `HealthRegenPerSecond` | `float` | `1.0` | Vie rendue par seconde quand faim **et** soif dépassent leurs seuils. `0` coupe la régénération |
+| `HealthRegenHungerThreshold` | `float` | `0.5` | Fraction de faim (0–1) à dépasser pour régénérer |
+| `HealthRegenThirstThreshold` | `float` | `0.5` | Fraction de soif (0–1) à dépasser pour régénérer |
 | `RestHealthAmount` | `float` | `25.0` | Vie rendue par un repos |
 | `RestHungerCost` | `float` | `15.0` | Faim consommée par un repos |
 | `RestThirstCost` | `float` | `15.0` | Soif consommée par un repos |
+
+### Régénération de vie
+
+Un corps nourri et désaltéré se répare : à chaque passe, si faim et soif sont au-dessus de leurs seuils, la vie remonte de `HealthRegenPerSecond`. Jamais en même temps qu'une perte de vie (famine, soif), et **jamais pendant une maladie** : le test porte sur `Status.Disease`, hiérarchique, donc toutes les maladies d'un coup (la maladie draine déjà la vie de son côté).
 
 ## L'attribute set de survie
 
@@ -226,10 +233,35 @@ if (HungerBar && ASC->HasAttributeSetForAttribute(UNidalheimSurvivalAttributeSet
 | **F19** Jauges faim/soif | Fait | Attribute set + barres HUD ambre/bleue |
 | **F20** Debuffs | Fait | Tags `Starving` / `Dehydrated` / `Exhausted` + perte de vie périodique |
 | **F21** Santé / debuffs vitaux | Fait | Perte de vie cumulée faim + soif, ignore le bouclier |
-| **F22 / F23** Consommables | Fait | `Consume(...)` appelé depuis l'inventaire **et** la hotbar |
+| **F22 / F23** Consommables | Fait | `NidalheimConsumables::Apply` appelé depuis l'inventaire **et** la hotbar |
 | **F24** Repos | Fait | `Rest()` + `ApplyWellRestedBuff()` appelés par `ANidalheimSleepPoint` |
 
-Les deux chemins d'usage d'un consommable — `NidalheimInventoryComponent::UseItemAt` et `NidalheimHotbarComponent::ActivateSlot` — appellent `Consume(...)` puis `UNidalheimDiseaseComponent::OnConsumedItem(...)`. **Ils doivent rester alignés** : un consommable utilisé depuis l'inventaire et depuis la hotbar doit faire exactement la même chose.
+## Consommables — `NidalheimConsumables::Apply`
+
+`Survival/NidalheimConsumables` : **un seul point** applique les effets d'un consommable. `UseItemAt` (inventaire) et `ActivateSlot` (hotbar) l'appellent tous les deux, puis décrémentent chacun leur stack. Dans l'ordre :
+
+1. `Consume(...)` : jauges ;
+2. `ApplyTimedBuff(BuffTag, BuffDurationSeconds)` si l'objet porte un buff (élixirs) ;
+3. `UNidalheimDiseaseComponent::OnConsumedItem(...)` : remède puis risque d'infection ;
+4. diffusion de `OnApplied()` (observé par les tests, branchable pour un retour visuel).
+
+Sans composant de survie sur le porteur, `Apply` rend `false` et rien n'est consommé. **Tout nouvel effet de consommable va dans `Apply`**, jamais dans un des deux appelants : c'est ce qui garantit qu'un objet fait la même chose d'où qu'on l'utilise.
+
+## Buffs d'élixir — `FNidalheimBuffTimers`
+
+`ApplyTimedBuff(Tag, Durée)` (serveur) pose un buff temporaire : le tag GAS est posé en loose tag, sa date de fin rangée dans `FNidalheimBuffTimers` (`Survival/NidalheimBuffTimers.h`), une structure sans monde ni ASC, testable seule.
+
+- Un second `ApplyTimedBuff` du même tag **rafraîchit** la durée (fin = maintenant + durée), il ne l'additionne pas, et ne repose pas le tag : sinon un seul retrait à l'expiration le laisserait actif pour toujours.
+- L'expiration est relevée dans la passe de survie (`TakeExpired`), donc à `TickInterval` près (1 s par défaut).
+- `HasTimedBuff` / `GetTimedBuffRemaining` en lecture. Consommateur actuel : `Status.Buff.ColdResistance`, que le composant de maladie lit pour protéger du froid.
+
+**Affichage** : le HUD montre une ligne par buff actif (« Résistance au froid  4:32 »), en haut à droite sous le panneau d'objectifs, masquée tant qu'aucun n'agit (`RefreshActiveBuffs`, timer 0,25 s). Texte dans `UI/HUD/NidalheimBuffDisplay.h` : le temps est arrondi à la seconde **supérieure** (un buff à 0,3 s affiche `0:01`, jamais `0:00`), et un tag sans libellé retombe sur son dernier segment. Le buff bien-reposé n'y figure pas : autre mécanisme.
+
+Tests : `Nidalheim.Survival.BuffTimers.DurationLogic` et `.HudText`, `Nidalheim.Inventory.Elixirs.ItemsCarryTheirEffects`, `Nidalheim.Inventory.Consumables.*`.
+
+## Commande de test
+
+`Nidalheim.SetVital <health|stamina|hunger|thirst> <valeur>` (absente d'un build Shipping) règle une jauge du joueur, bornée à son max ; les noms français `vie`, `energie`, `faim`, `soif` sont acceptés. `health` ne descend pas sous 1 : la commande ne tue pas. Elle écrit la valeur de **base** de l'attribut (`SetNumericAttributeBase`), pas un GameplayEffect. Voir `client/Source/Nidalheim/System/CLAUDE.md`.
 
 ## Extension — maladies
 
