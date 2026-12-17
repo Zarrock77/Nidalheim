@@ -16,6 +16,7 @@ import { chatProviders } from "./chatModels.js";
 import { buildSystemPrompt } from "./systemPrompt.js";
 import { applyDeterministicMissionActions } from "./missionTool.js";
 import { acquireMissionState, releaseMissionState, parseMissionSync, parseInventorySync, parsePlayerSync, type MissionState } from "./missionState.js";
+import { newSessionId } from "./sessionId.js";
 import { generateDungeonExtension, type CatalogItem } from "./dungeonExpansion.js";
 import { QuestGenerator } from "./questGenerator.js";
 import { registerQuestRoutes } from "./questRoutes.js";
@@ -54,8 +55,9 @@ async function handleTextConnection(
   user: AuthenticatedUser,
   npc: Npc,
   member: VillageMembership | null,
+  sid: string,
 ): Promise<void> {
-  console.log(`Client connected to text endpoint (user: ${user.username}, npc: ${npc.id})`);
+  console.log(`Client connected to text endpoint (session: ${sid}, user: ${user.username}, npc: ${npc.id})`);
   startHeartbeat(websocket);
 
   const store = new ConversationStore({ maxHistory: 20 });
@@ -70,10 +72,10 @@ async function handleTextConnection(
     if (!userText) return;
 
     // Messages de controle JSON du client (ex: mission_sync, clear_history) — ne passent jamais par le LLM.
-    if (userText.startsWith("{") && handleTextControlMessage(websocket, user, npc, missionState, store, userText, villageId)) {
+    if (userText.startsWith("{") && handleTextControlMessage(websocket, user, npc, missionState, store, userText, villageId, sid)) {
       return;
     }
-    console.log(`[text ${user.username}/${npc.id}] user: ${userText}`);
+    console.log(`[text ${sid} ${user.username}/${npc.id}] user: ${userText}`);
 
     // Recharge l'historique partage a CHAQUE tour -> sync live vocal<->texte.
     let history: ChatMessage[] = [];
@@ -81,7 +83,7 @@ async function handleTextConnection(
     try {
       history = await store.loadRecent(user.id, npc.id);
     } catch (err) {
-      console.error(`[text ${user.username}/${npc.id}] history load failed:`, (err as Error)?.message ?? err);
+      console.error(`[text ${sid} ${user.username}/${npc.id}] history load failed:`, (err as Error)?.message ?? err);
     }
     const village = await villagePromise;
     const givesMissions = village ? village.role.givesMissions : member ? member.givesMissions : true;
@@ -90,7 +92,7 @@ async function handleTextConnection(
     const actions = givesMissions ? applyDeterministicMissionActions(missionState) : { events: [], notes: [] };
     for (const ev of actions.events) {
       if (websocket.readyState === WebSocket.OPEN) { websocket.send(JSON.stringify(ev)); }
-      console.log(`[text ${user.username}/${npc.id}] ${ev.type} ${ev.missionId ?? "-"} (auto)`);
+      console.log(`[text ${sid} ${user.username}/${npc.id}] ${ev.type} ${ev.missionId ?? "-"} (auto)`);
     }
 
     const messages = [
@@ -104,17 +106,17 @@ async function handleTextConnection(
     try {
       reply = await chatEngine.respond(messages, {});
     } catch (err) {
-      console.error(`[text ${user.username}/${npc.id}] LLM error:`, (err as Error)?.message ?? err);
+      console.error(`[text ${sid} ${user.username}/${npc.id}] LLM error:`, (err as Error)?.message ?? err);
       websocket.send("Error generating response.");
       return;
     }
 
-    console.log(`[text ${user.username}/${npc.id}] npc: ${reply}`);
+    console.log(`[text ${sid} ${user.username}/${npc.id}] npc: ${reply}`);
     websocket.send(reply);
 
     store
       .appendTurn(user.id, npc.id, userText, reply, "text")
-      .catch((err) => console.error(`[text ${user.username}/${npc.id}] save failed:`, (err as Error)?.message ?? err));
+      .catch((err) => console.error(`[text ${sid} ${user.username}/${npc.id}] save failed:`, (err as Error)?.message ?? err));
 
     afterVillageTurn(user.id, member, userText, reply);
   });
@@ -122,11 +124,11 @@ async function handleTextConnection(
   websocket.on("close", () => {
     releaseMissionState(user.id, missionKey);
     onTextClosed(user.id, websocket);
-    console.log(`Client disconnected from text endpoint (user: ${user.username}, npc: ${npc.id})`);
+    console.log(`Client disconnected from text endpoint (session: ${sid}, user: ${user.username}, npc: ${npc.id})`);
   });
 
   websocket.on("error", (error) => {
-    console.log(`Text WebSocket error: ${error}`);
+    console.log(`[text ${sid}] WebSocket error: ${error}`);
   });
 
   void onTextConnected(user.id, websocket, villageId, missionState);
@@ -146,6 +148,7 @@ function handleTextControlMessage(
   store: ConversationStore,
   raw: string,
   villageId: string,
+  sid: string,
 ): boolean {
   let ctrl: { type?: unknown; missions?: unknown };
   try {
@@ -158,7 +161,7 @@ function handleTextControlMessage(
   if (ctrl.type === "mission_sync") {
     const missions = parseMissionSync(ctrl as { missions?: unknown });
     missionState.replaceAll(missions);
-    console.log(`[text ${user.username}/${npc.id}] mission_sync -> ${missions.length} mission(s)`);
+    console.log(`[text ${sid} ${user.username}/${npc.id}] mission_sync -> ${missions.length} mission(s)`);
     return true;
   }
 
@@ -178,9 +181,9 @@ function handleTextControlMessage(
     };
     void handleSay(channel, ctrl)
       .then((handled) => {
-        if (!handled) console.warn(`[text ${user.username}/${npc.id}] say ignore (forme inconnue)`);
+        if (!handled) console.warn(`[text ${sid} ${user.username}/${npc.id}] say ignore (forme inconnue)`);
       })
-      .catch((err) => console.error(`[text ${user.username}/${npc.id}] say failed:`, (err as Error)?.message ?? err));
+      .catch((err) => console.error(`[text ${sid} ${user.username}/${npc.id}] say failed:`, (err as Error)?.message ?? err));
     return true;
   }
 
@@ -192,7 +195,7 @@ function handleTextControlMessage(
 
   if (ctrl.type === "village_event") {
     if (!handleVillageEvent(user.id, ctrl, villageId)) {
-      console.warn(`[text ${user.username}/${npc.id}] village_event ignore (forme inconnue)`);
+      console.warn(`[text ${sid} ${user.username}/${npc.id}] village_event ignore (forme inconnue)`);
     }
     return true;
   }
@@ -201,7 +204,7 @@ function handleTextControlMessage(
     // Progression : le client pousse le niveau du joueur (connexion + chaque montee de niveau).
     const player = parsePlayerSync(ctrl as { level?: unknown; maxLevel?: unknown });
     missionState.replacePlayer(player);
-    console.log(`[text ${user.username}/${npc.id}] player_sync -> niveau ${player.level}/${player.maxLevel}`);
+    console.log(`[text ${sid} ${user.username}/${npc.id}] player_sync -> niveau ${player.level}/${player.maxLevel}`);
     return true;
   }
 
@@ -209,7 +212,7 @@ function handleTextControlMessage(
     // Fouille : le client pousse l'inventaire ENTIER du joueur (butin donjon + equipement).
     const items = parseInventorySync(ctrl as { items?: unknown });
     missionState.replaceInventory(items);
-    console.log(`[text ${user.username}/${npc.id}] inventory_sync -> ${items.length} item(s)`);
+    console.log(`[text ${sid} ${user.username}/${npc.id}] inventory_sync -> ${items.length} item(s)`);
     return true;
   }
 
@@ -223,11 +226,11 @@ function handleTextControlMessage(
           .map((x) => ({ id: x.id, name: typeof x.name === "string" ? x.name : x.id }))
       : [];
     if (expansionInFlight.has(user.id)) {
-      console.log(`[text ${user.username}/${npc.id}] dungeon_expand ignore (generation deja en cours)`);
+      console.log(`[text ${sid} ${user.username}/${npc.id}] dungeon_expand ignore (generation deja en cours)`);
       return true;
     }
     expansionInFlight.add(user.id);
-    console.log(`[text ${user.username}/${npc.id}] dungeon_expand recu (${items.length} items au catalogue)`);
+    console.log(`[text ${sid} ${user.username}/${npc.id}] dungeon_expand recu (${items.length} items au catalogue)`);
     void (async () => {
       try {
         const result = await generateDungeonExtension(payload.plan, items);
@@ -239,9 +242,9 @@ function handleTextControlMessage(
             error: result.error ?? "",
           }));
         }
-        console.log(`[text ${user.username}/${npc.id}] dungeon_extension -> ok=${result.ok}${result.error ? ` (${result.error})` : ""}`);
+        console.log(`[text ${sid} ${user.username}/${npc.id}] dungeon_extension -> ok=${result.ok}${result.error ? ` (${result.error})` : ""}`);
       } catch (err) {
-        console.error(`[text ${user.username}/${npc.id}] dungeon_expand crash:`, (err as Error)?.message ?? err);
+        console.error(`[text ${sid} ${user.username}/${npc.id}] dungeon_expand crash:`, (err as Error)?.message ?? err);
         if (websocket.readyState === WebSocket.OPEN) {
           websocket.send(JSON.stringify({ type: "dungeon_extension", ok: false, extension: null, error: "erreur interne" }));
         }
@@ -259,7 +262,7 @@ function handleTextControlMessage(
       if (websocket.readyState === WebSocket.OPEN) {
         websocket.send(JSON.stringify(event));
       }
-      console.log(`[text ${user.username}/${npc.id}] glossary -> ${event.entries.length} entree(s)${event.error ? ` (${event.error})` : ""}`);
+      console.log(`[text ${sid} ${user.username}/${npc.id}] glossary -> ${event.entries.length} entree(s)${event.error ? ` (${event.error})` : ""}`);
     });
     return true;
   }
@@ -268,25 +271,32 @@ function handleTextControlMessage(
     // Reset du jeu : le client demande l'effacement de tout l'historique de chat du joueur.
     store
       .clearHistory(user.id)
-      .then(() => console.log(`[text ${user.username}/${npc.id}] clear_history -> historique efface`))
-      .catch((err) => console.error(`[text ${user.username}/${npc.id}] clear_history failed:`, (err as Error)?.message ?? err));
+      .then(() => console.log(`[text ${sid} ${user.username}/${npc.id}] clear_history -> historique efface`))
+      .catch((err) => console.error(`[text ${sid} ${user.username}/${npc.id}] clear_history failed:`, (err as Error)?.message ?? err));
     resetVillage(user.id, villageId);
     clearConversation(user.id);
     return true;
   }
 
   // JSON avec un champ type inconnu : controle mal forme, on ne le donne jamais au LLM.
-  console.warn(`[text ${user.username}/${npc.id}] message de controle inconnu ignore: ${ctrl.type}`);
+  console.warn(`[text ${sid} ${user.username}/${npc.id}] message de controle inconnu ignore: ${ctrl.type}`);
   return true;
 }
 
-function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc: Npc, member: VillageMembership | null): void {
-  console.log(`Client connected to audio endpoint (user: ${user.username}, npc: ${npc.id})`);
+function handleAudioConnection(
+  clientWs: WebSocket,
+  user: AuthenticatedUser,
+  npc: Npc,
+  member: VillageMembership | null,
+  sid: string,
+): void {
+  console.log(`Client connected to audio endpoint (session: ${sid}, user: ${user.username}, npc: ${npc.id})`);
   startHeartbeat(clientWs);
 
   const pipeline = new VoicePipeline(clientWs, user, npc, {
     deepgramKey: process.env.DEEPGRAM_API_KEY,
     debugAudioDump: process.env.DEBUG_AUDIO_DUMP === "1",
+    sessionId: sid,
 
     ttsProvider: process.env.TTS_PROVIDER || "cartesia",
     elevenlabsKey: process.env.ELEVENLABS_API_KEY,
@@ -300,7 +310,7 @@ function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc
   });
 
   pipeline.start().catch((err) => {
-    console.error(`[pipeline ${user.username}] failed to start:`, err);
+    console.error(`[pipeline ${sid} ${user.username}] failed to start:`, err);
     try {
       clientWs.send(JSON.stringify({ type: "error", message: `pipeline start: ${(err as Error)?.message ?? err}` }));
     } catch { /* ignore */ }
@@ -315,12 +325,12 @@ function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc
   });
 
   clientWs.on("close", () => {
-    console.log(`Client disconnected from audio endpoint (user: ${user.username}, npc: ${npc.id})`);
+    console.log(`Client disconnected from audio endpoint (session: ${sid}, user: ${user.username}, npc: ${npc.id})`);
     pipeline.shutdown();
   });
 
   clientWs.on("error", (err) => {
-    console.log(`Audio client WebSocket error: ${(err as Error)?.message ?? err}`);
+    console.log(`[audio ${sid}] WebSocket error: ${(err as Error)?.message ?? err}`);
     pipeline.shutdown();
   });
 }
@@ -367,12 +377,13 @@ function main(): http.Server {
     const path = url.pathname;
     const token = url.searchParams.get("token");
     const npcIdParam = url.searchParams.get("npc");
+    const sid = newSessionId();
 
     // Jamais request.url en clair : sa query porte le JWT du joueur.
-    console.log(`[upgrade ${clientIp}] ${request.method} ${path} npc=${npcIdParam ?? "-"} (host=${request.headers.host})`);
+    console.log(`[upgrade ${clientIp} ${sid}] ${request.method} ${path} npc=${npcIdParam ?? "-"} (host=${request.headers.host})`);
 
     if (!token) {
-      console.log(`[auth ${clientIp}] REJECTED ${path}: missing token`);
+      console.log(`[auth ${clientIp} ${sid}] REJECTED ${path}: missing token`);
       socket.destroy();
       return;
     }
@@ -382,7 +393,7 @@ function main(): http.Server {
     try {
       payload = verifyToken(token);
     } catch (err) {
-      console.log(`[auth ${clientIp}] REJECTED ${path}: invalid token (${tokenPreview}) — ${(err as Error).message}`);
+      console.log(`[auth ${clientIp} ${sid}] REJECTED ${path}: invalid token (${tokenPreview}) — ${(err as Error).message}`);
       socket.destroy();
       return;
     }
@@ -393,25 +404,25 @@ function main(): http.Server {
     try {
       npc = await getNpc(npcIdParam);
     } catch (err) {
-      console.log(`[auth ${clientIp}] REJECTED ${path}: npc lookup failed — ${(err as Error).message}`);
+      console.log(`[auth ${clientIp} ${sid}] REJECTED ${path}: npc lookup failed — ${(err as Error).message}`);
       socket.destroy();
       return;
     }
 
-    console.log(`[auth ${clientIp}] OK ${path} user=${user.username} npc=${npc.id} token=${tokenPreview}`);
+    console.log(`[auth ${clientIp} ${sid}] OK ${path} user=${user.username} npc=${npc.id} token=${tokenPreview}`);
 
     const member = path === "/text" || path === "/audio" ? await resolveMembership(user.id, npc.id) : null;
 
     if (path === "/text") {
       wss.handleUpgrade(request, socket, head, (ws) => {
-        void handleTextConnection(ws, user, npc, member);
+        void handleTextConnection(ws, user, npc, member, sid);
       });
     } else if (path === "/audio") {
       wss.handleUpgrade(request, socket, head, (ws) => {
-        handleAudioConnection(ws, user, npc, member);
+        handleAudioConnection(ws, user, npc, member, sid);
       });
     } else {
-      console.log(`[auth ${clientIp}] REJECTED ${path}: unknown endpoint (user=${user.username})`);
+      console.log(`[auth ${clientIp} ${sid}] REJECTED ${path}: unknown endpoint (user=${user.username})`);
       socket.destroy();
     }
   });

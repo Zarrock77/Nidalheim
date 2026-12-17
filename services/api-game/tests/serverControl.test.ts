@@ -62,6 +62,7 @@ jest.unstable_mockModule("../src/villageConversation.js", () => ({
 }));
 
 const pipelines: { shutdown: jest.Mock }[] = [];
+const pipelineConfigs: { sessionId?: string }[] = [];
 jest.unstable_mockModule("../src/voicePipeline.js", () => ({
   VoicePipeline: class {
     start = async () => {};
@@ -69,7 +70,10 @@ jest.unstable_mockModule("../src/voicePipeline.js", () => ({
     onClientAudioConfig = async () => {};
     onClientAudio = () => {};
     shutdown = jest.fn();
-    constructor() { pipelines.push(this); }
+    constructor(_ws?: unknown, _user?: unknown, _npc?: unknown, config?: { sessionId?: string }) {
+      pipelines.push(this);
+      pipelineConfigs.push(config ?? {});
+    }
   },
 }));
 
@@ -110,6 +114,7 @@ afterAll(async () => {
 const opened: WebSocket[] = [];
 beforeEach(() => {
   pipelines.length = 0;
+  pipelineConfigs.length = 0;
   respond.mockClear();
   for (const m of [appendTurn, clearHistory, handleWorldSync, handleVillageEvent, resetVillage, handleSay, setRouting, clearConversation]) m.mockClear();
 });
@@ -269,6 +274,60 @@ describe("erreurs de socket", () => {
 });
 
 // Dernier : l'arret ferme le serveur pour de bon.
+describe("journalisation : identifiant de session", () => {
+  const SID = /\b[0-9a-f]{8}\b/;
+  const logged = () => jest.mocked(console.log).mock.calls.map((c) => c.join(" "));
+  const sidOf = (line: string | undefined) => line?.match(SID)?.[0];
+
+  it("/text : la meme session figure sur la ligne d'upgrade, d'authentification, de connexion et de chaque tour", async () => {
+    jest.mocked(console.log).mockClear();
+    const ws = await connected(`/text?token=${token()}`);
+    ws.send("bonjour");
+    await until(() => logged().some((l) => /^\[text [0-9a-f]{8} eirik\/default\] npc: /.test(l)), "la reponse du PNJ est journalisee");
+
+    const upgrade = logged().find((l) => l.startsWith("[upgrade"));
+    const auth = logged().find((l) => l.startsWith("[auth") && l.includes(" OK "));
+    const connectedLine = logged().find((l) => l.startsWith("Client connected to text endpoint"));
+    const turn = logged().find((l) => /^\[text [0-9a-f]{8} eirik\/default\] user: bonjour/.test(l));
+
+    const sid = /session: ([0-9a-f]{8})/.exec(connectedLine ?? "")?.[1];
+    expect(sid).toBeDefined();
+    expect(upgrade).toContain(sid);
+    expect(auth).toContain(sid);
+    expect(turn).toContain(`[text ${sid} `);
+    expect(logged().filter((l) => l.startsWith("[text ") && !l.includes(`[text ${sid} `))).toEqual([]);
+  });
+
+  it("deux connexions n'ont jamais la meme session", async () => {
+    jest.mocked(console.log).mockClear();
+    await connected(`/text?token=${token()}`);
+    await connected(`/text?token=${token()}`);
+    const sids = logged().filter((l) => l.startsWith("Client connected to text endpoint")).map((l) => /session: (\w+)/.exec(l)?.[1]);
+    expect(sids).toHaveLength(2);
+    expect(new Set(sids).size).toBe(2);
+  });
+
+  it("une connexion refusee a quand meme une session sur sa ligne de rejet", async () => {
+    jest.mocked(console.log).mockClear();
+    const ws = new WebSocket(`${wsUrl}/text?token=pas-un-jeton`);
+    opened.push(ws);
+    await new Promise((resolve) => ws.once("error", resolve));
+    const rejected = logged().find((l) => l.startsWith("[auth") && l.includes("REJECTED"));
+    expect(sidOf(rejected)).toBeDefined();
+    expect(logged().find((l) => l.startsWith("[upgrade"))).toBeDefined();
+  });
+
+  it("/audio : le pipeline vocal recoit la session de la connexion, qu'il reprend dans ses journaux", async () => {
+    jest.mocked(console.log).mockClear();
+    await connected(`/audio?token=${token()}`);
+    await until(() => pipelineConfigs.length === 1, "le pipeline est cree");
+    const line = logged().find((l) => l.startsWith("Client connected to audio endpoint"));
+    const sid = /session: ([0-9a-f]{8})/.exec(line ?? "")?.[1];
+    expect(sid).toBeDefined();
+    expect(pipelineConfigs[0].sessionId).toBe(sid);
+  });
+});
+
 describe("arret du serveur", () => {
   it("SIGTERM : ferme les clients avec le code 1001 puis quitte avec le code 0", async () => {
     const exit = jest.spyOn(process, "exit").mockImplementation((() => undefined) as never);
