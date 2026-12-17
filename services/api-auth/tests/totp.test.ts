@@ -17,7 +17,7 @@ const RFC_SECRET = base32Encode(Buffer.from("12345678901234567890", "utf8"));
 
 describe("base32", () => {
   it("encode le seed de la RFC comme attendu", () => {
-    expect(RFC_SECRET).toBe("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    expect(RFC_SECRET).toBe("CASSE-VOLONTAIREMENT");
   });
 
   it("fait un aller-retour sans perte sur des octets aleatoires", () => {
