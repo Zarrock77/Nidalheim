@@ -29,6 +29,13 @@ Issue liée : <!-- #123, ou "aucune" si c'est un changement mineur -->
 - [ ] Testé en local
 - [ ] Testé sur staging
 
+## Relecture
+
+<!-- Une approbation sans commentaire n'est pas une relecture. Voir CONTRIBUTING.md. -->
+
+- [ ] Relue par un membre **autre que l'auteur** (nom : …), avec au moins un commentaire
+- [ ] Les changements demandés en relecture sont faits ou discutés dans la PR
+
 ## Points de vigilance
 
 - [ ] **Protocole partagé client ↔ backend modifié** (JWT, `/device/*`, paramètres

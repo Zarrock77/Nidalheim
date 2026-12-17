@@ -1,0 +1,79 @@
+name: Relecture par un autre membre
+
+# Une PR ne doit pas etre fusionnee sans relecture par un membre de l'equipe AUTRE que son auteur,
+# et une approbation sans le moindre commentaire n'est pas une relecture (guide Tech 5, objectif 2).
+#
+# Ce controle est un statut : il ne BLOQUE la fusion que si l'equipe l'ajoute aux « Require status
+# checks » de la protection de branche (reglage du depot, voir CONTRIBUTING.md). Sans cela il rend
+# l'absence de relecture visible, ce qui est deja plus que rien.
+#
+# Il se rejoue a chaque relecture et a chaque nouveau commit : une approbation donnee avant le dernier
+# commit ne compte pas, puisque le dernier commit n'a pas ete relu.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: review-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Relecture par un autre membre
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const { owner, repo } = context.repo;
+
+            if (pr.draft) {
+              core.notice("PR en brouillon : la relecture sera exigee au passage en « prete pour relecture ».");
+              return;
+            }
+
+            const reviews = await github.paginate(github.rest.pulls.listReviews, {
+              owner, repo, pull_number: pr.number, per_page: 100,
+            });
+            const inlineComments = await github.paginate(github.rest.pulls.listReviewComments, {
+              owner, repo, pull_number: pr.number, per_page: 100,
+            });
+
+            const author = pr.user.login;
+            const hasComment = (review) =>
+              (review.body || "").trim().length > 0 ||
+              inlineComments.some((c) => c.pull_request_review_id === review.id);
+
+            const approvals = reviews.filter(
+              (r) => r.state === "APPROVED" && r.user && r.user.login !== author && r.user.type !== "Bot",
+            );
+            const onLatestCommit = approvals.filter((r) => r.commit_id === pr.head.sha);
+            const commented = onLatestCommit.filter(hasComment);
+
+            if (commented.length > 0) {
+              const who = [...new Set(commented.map((r) => r.user.login))].join(", ");
+              core.notice(`Relue et approuvee avec commentaire par ${who} sur le dernier commit.`);
+              return;
+            }
+
+            let reason;
+            if (approvals.length === 0) {
+              reason = `aucune approbation d'un membre autre que @${author}`;
+            } else if (onLatestCommit.length === 0) {
+              reason = "l'approbation date d'avant le dernier commit, qui n'a donc pas ete relu";
+            } else {
+              reason = "l'approbation n'a aucun commentaire : approuver sans rien dire n'est pas une relecture";
+            }
+            core.setFailed(
+              `Relecture manquante : ${reason}. ` +
+              "Il faut au moins une approbation, sur le dernier commit, par un membre de l'equipe autre que l'auteur, " +
+              "avec un commentaire (voir CONTRIBUTING.md, « Relecture de code »).",
+            );
