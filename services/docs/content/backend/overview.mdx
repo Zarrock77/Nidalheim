@@ -4,24 +4,29 @@ title: Aperçu
 
 # Backend — Aperçu
 
-Monorepo backend de **Nidalheim**. Cinq services Docker derrière un nginx reverse-proxy, déployés sur un VPS via une CI registry-based (GitHub Actions → GHCR → SSH). Auth JWT HS256 partagée, API WebSocket temps-réel pour les PNJ pilotés par IA, deux frontends Next.js (vitrine publique + docs interne admin-only), Postgres pour la persistance.
+Monorepo backend de **Nidalheim**. Six images Docker derrière un nginx reverse-proxy, déployées sur un VPS **sans registre** : GitHub Actions construit les images puis les envoie au VPS par SSH (`docker save | gzip | ssh docker load`). Auth JWT HS256 partagée, API WebSocket temps-réel pour les PNJ pilotés par IA, deux frontends Next.js (vitrine publique + docs interne admin-only), une console d'administration admin-only, Postgres pour la persistance.
 
 ## Layout du repo
 
 ```
 backend/
 ├── services/
-│   ├── api-auth/      # Express 5 — REST auth (register, login, refresh, device flow)
-│   ├── api-game/      # ws — WebSocket /text et /audio pour les PNJ IA
+│   ├── api-auth/      # Express 5 — REST auth (register, login, refresh, device flow, MFA, passkeys, /admin/*)
+│   ├── api-game/      # ws + TypeScript — WebSocket /text et /audio pour les PNJ IA, routes /quests/*
 │   ├── db/            # Drizzle ORM — schéma + migrations Postgres
 │   ├── site/          # Next.js 16 — vitrine publique (www.nidalheim.com)
-│   └── docs/          # Nextra 4 — cette doc (admin-only, docs.nidalheim.com)
-└── infra/
-    ├── docker-compose.yml
-    ├── nginx/                # reverse proxy + TLS direct api-game
-    ├── init-letsencrypt.sh   # bootstrap Let's Encrypt (1× sur le VPS)
-    ├── p4d/                  # serveur Perforce — stack Docker séparé
-    └── .env.example
+│   ├── docs/          # Nextra 4 — cette doc (admin-only, docs.nidalheim.com)
+│   └── admin/         # Next.js 16 — console d'administration (admin-only, admin.nidalheim.com)
+├── infra/
+│   ├── docker-compose.yml
+│   ├── nginx/                # reverse proxy + TLS direct api-game
+│   ├── init-letsencrypt.sh   # bootstrap Let's Encrypt (1× sur le VPS)
+│   ├── ops/                  # collecteur d'état de l'hôte pour la console admin
+│   ├── systemd/              # units staging (option) + timers du collecteur
+│   ├── p4d/                  # serveur Perforce + Swarm — stack Docker séparé
+│   └── .env.example
+├── workspace/         # copies versionnées de CLAUDE.md et .mcp.json de la racine du workspace
+└── scripts/           # install-git-hooks.sh (hook gitleaks pre-commit)
 ```
 
 Pas de workspace racine — chaque service installe ses deps localement (mix `pnpm` / `npm`). Détails dans [Conventions / Package managers](/docs/backend/conventions#package-managers).
@@ -30,22 +35,24 @@ Pas de workspace racine — chaque service installe ses deps localement (mix `pn
 
 | Service | Stack | Port (interne) | Rôle |
 |---------|-------|----------------|------|
-| `api-auth` | Express 5 + TS + npm | `3001` | Auth REST. Register, login, refresh, logout. Device Authorization Grant pour le client UE5. |
-| `api-game` | `ws` + TypeScript ESM + pnpm | `3002` | WebSocket `/text` (chat LLM + missions du donjon) et `/audio` (voice streaming Deepgram → OpenAI → Cartesia). |
-| `db` | Drizzle + tsx + pnpm | — | Schéma Postgres + migrations. Container one-shot, pas de runtime. |
-| `site` | Next.js 16 + pnpm | `3000` | Site vitrine, register/login UI, page `/device` du Device flow. |
+| `api-auth` | Express 5 + TS + npm | `3001` | Auth REST. Register, login, refresh, logout, Device Authorization Grant pour le client UE5, TOTP et passkeys, routes `/admin/*` de la console. |
+| `api-game` | `ws` + TypeScript strict + pnpm | `3002` | WebSocket `/text` (chat LLM, missions du donjon, village) et `/audio` (voice streaming Deepgram → OpenAI → Cartesia). Routes REST `/quests/*`. |
+| `db` | Drizzle + tsx + pnpm | — | Schéma Postgres + migrations. Container one-shot (`db-migrate`), pas de runtime. |
+| `site` | Next.js 16 + pnpm | `3000` | Site vitrine, register/login UI, page `/device` du Device flow, réglages de sécurité (`/settings/security`). |
 | `docs` | Nextra 4 + NextAuth + pnpm | `3000` | Documentation interne admin-only (callback `role === "admin"`). |
+| `admin` | Next.js 16 + NextAuth + pnpm | `3005` | Console d'administration admin-only : comptes, audit, état de l'infra en lecture seule. Voir [Console d'administration](/docs/backend/services/admin). |
 
-Plus un service d'infra : **Postgres 16** (users, profiles, chat history, npcs, sessions device flow + refresh tokens).
+Plus un service d'infra : **Postgres 16** (users, profils, historique de chat, PNJ, village, quêtes, sessions device flow, refresh tokens, facteurs forts, journal d'audit admin).
 
 ## Flux principaux (vue 30 000 ft)
 
 ```
-                 ┌──────────────┐  REST /register, /login, /refresh
+                 ┌──────────────┐  REST /register, /login, /refresh, /mfa/*, /webauthn/*
    web/site  ───▶│   api-auth   │  Device flow: /device/{authorize,approve,token}
    web/docs  ───▶│   (JWT mint) │
+   web/admin ───▶│              │  /admin/* (rôle admin + facteur fort)
                  └──────┬───────┘
-                        │  postgres + redis (refresh tokens)
+                        │  postgres (users, refresh tokens, device codes, MFA)
                         ▼
 
                  ┌──────────────┐  WS /text?token=&npc=
@@ -65,30 +72,38 @@ JWT **HS256** avec `JWT_SECRET` partagé entre `api-auth` (mint) et `api-game` (
 
 ## Infra & déploiement
 
-- **Domaines prod** : `www`, `docs`, `api-auth` passent par Cloudflare proxy (TLS Cloudflare → origin HTTP/80). `api-game` est en DNS-only avec **TLS direct VPS via Let's Encrypt** pour bypass le cap WebSocket de Cloudflare free.
-- **CI/CD** : push sur `main` → build matriciel des 5 images vers `ghcr.io/zarrock77/nidalheim-<service>:{sha,latest}` → prod Docker Compose. Push sur `staging` → update `~/Nidalheim-staging` + deps + migrations, sans restart automatique des scripts staging. Voir [Déploiement](/docs/backend/deploy).
+- **Domaines prod** : `www`, `docs`, `admin`, `api-auth` passent par Cloudflare proxy (TLS Cloudflare → origin HTTP/80). `api-game` est en DNS-only avec **TLS direct VPS via Let's Encrypt** pour bypass le cap WebSocket de Cloudflare free.
+- **Domaines staging** : `www-staging`, `docs-staging`, `api-auth-staging`, `api-game-staging`. Pas de domaine staging pour la console admin.
+- **CI/CD** : push sur `main` → build matriciel des 6 images `nidalheim-<service>:{sha,latest}` sur le runner, transfert SSH vers le VPS, `docker compose up -d` ; les 10 dernières versions restent sur le VPS pour le rollback. Push sur `staging` → update `~/Nidalheim-staging` + deps + migrations, sans restart automatique des scripts staging. Voir [Déploiement](/docs/backend/deploy).
+- **Qualité** : `ci.yml` (typecheck, tests, lint, build) et `gitleaks.yml` sont exigés avant fusion sur `main` et `staging`. Voir [CI et qualité](/docs/backend/ci-qualite).
 - **Renouvellement cert** : service `certbot` du compose tourne `certbot renew` toutes les 12h, nginx reload toutes les 6h. Bootstrap initial unique via `infra/init-letsencrypt.sh`.
+- **Collecteur d'état** : `infra/ops/collect-host-snapshot.sh` tourne sous systemd sur l'hôte (toutes les 10 min, passe complète quotidienne) et dépose `host.json`, que la console admin lit en lecture seule.
 
 ## Stack en un coup d'œil
 
 | Couche | Technologies |
 |--------|--------------|
-| Runtime | Node.js 22, TypeScript (auth, db, site, docs), JS ESM (game) |
-| Backend | Express 5, `ws`, `pg`, `ioredis`, `bcrypt` |
+| Runtime | Node.js 22, TypeScript strict partout (api-auth, api-game, db, site, docs, admin) |
+| Backend | Express 5, `ws`, `pg`, `bcrypt`, `@simplewebauthn/server` |
 | Frontend | Next.js 16 App Router, React 19, Tailwind 4, Nextra 4, NextAuth 5 |
 | DB | PostgreSQL 16 + Drizzle ORM |
-| IA | OpenAI `gpt-5.4-mini` (vocal, donjon) et `gpt-4o-mini` (chat écrit), secours Groq Llama 3.3 70B, Deepgram STT, Cartesia TTS, ElevenLabs TTS (fallback) |
-| Infra | Docker Compose, Nginx, Let's Encrypt + Certbot, GitHub Actions, GHCR |
+| IA | OpenAI `gpt-5.4-mini` (vocal, chat écrit, donjon), secours Groq `openai/gpt-oss-120b`, Deepgram STT, Cartesia TTS, ElevenLabs TTS (fallback) |
+| Infra | Docker Compose, Nginx, Let's Encrypt + Certbot, GitHub Actions (sans registre), systemd (collecteur) |
+| Tests | Jest + ts-jest (api-auth, api-game) |
 
 ## Par où commencer
 
 | Tu veux… | Va lire |
 |----------|---------|
 | Faire tourner ça en local | [Installation locale](/docs/backend/setup-project) |
+| Connaître une variable d'environnement | [Variables d'environnement](/docs/backend/env) |
 | Comprendre les flux et décisions techniques | [Architecture](/docs/backend/architecture) |
-| Voir les routes REST / endpoints WS détaillés | [Services](/docs/backend/services) |
+| Voir les routes REST / endpoints WS détaillés | [Services](/docs/backend/services/api-auth) |
 | Comprendre le flow d'auth (HS256 + Device flow) | [Authentification](/docs/backend/auth) |
+| Enrôler un TOTP ou une passkey | [Facteurs forts](/docs/backend/auth-factors) |
 | Toucher au pipeline voice (STT/LLM/TTS) | [Voice pipeline](/docs/backend/voice-pipeline) |
+| Toucher à l'organisation du village | [Village](/docs/backend/village) |
 | Comprendre la CI/CD et le TLS | [Déploiement](/docs/backend/deploy) |
+| Lancer les tests, comprendre les checks | [CI et qualité](/docs/backend/ci-qualite) |
 | Style de code, commits, pattern préférés | [Conventions](/docs/backend/conventions) |
 | Bosser côté client jeu | [Unreal Engine — Aperçu](/docs/unreal-engine/overview) |

@@ -4,7 +4,7 @@ title: Authentification
 
 # Authentification
 
-L'auth Nidalheim repose sur **JWT HS256** avec un secret partagé entre `api-auth` (émet) et `api-game` (vérifie). Les refresh tokens sont stockés en Postgres (table `refresh_tokens`) avec rotation.
+L'auth Nidalheim repose sur **JWT HS256** avec un secret partagé entre `api-auth` (émet) et `api-game` (vérifie). Les refresh tokens sont stockés en Postgres (table `refresh_tokens`) avec rotation. Un second facteur (TOTP, codes de secours) et la connexion par passkey sont disponibles : le détail est dans [Facteurs forts](/docs/backend/auth-factors).
 
 ## Vue d'ensemble
 
@@ -18,11 +18,7 @@ L'auth Nidalheim repose sur **JWT HS256** avec un secret partagé entre `api-aut
     │ accessToken (15m)              │Postgres │
     │                                └─────────┘
     │                                    │
-    │                                    │ refreshToken stocké (7d TTL)
-    │                                    ▼
-    │                                ┌─────────┐
-    │                                │Postgres │
-    │                                └─────────┘
+    │                                    └─ table refresh_tokens (TTL 7 j)
     │
     │ WS ?token=<JWT>
     ▼
@@ -68,7 +64,7 @@ Content-Type: application/json
 2. Check unicité username + email
 3. `bcrypt.hash(password, 12)`
 4. `INSERT INTO users (...)` + `INSERT INTO player_profiles (user_id)`
-5. `signAccessToken + signRefreshToken + storeRefreshToken(redis)`
+5. `signAccessToken + signRefreshToken + storeRefreshToken` (ligne `refresh_tokens` en Postgres)
 
 ## Login
 
@@ -90,7 +86,40 @@ Content-Type: application/json
 }
 ```
 
-En échec (credentials invalides ou user inexistant) : `401 Unauthorized`.
+Autres issues :
+
+| Cas | Réponse |
+|---|---|
+| Credentials invalides ou user inexistant | `401 Unauthorized` |
+| Champs manquants | `400 Bad Request` |
+| Compte suspendu ou banni | `403 Forbidden` + `{ error, status, suspendedUntil }`. Une suspension arrivée à échéance se lève d'elle-même à la connexion suivante |
+| Trop de tentatives | `429 Too Many Requests` + en-tête `Retry-After` et `{ error, retryAfter }` |
+| Compte avec un TOTP confirmé | `200 OK` **sans tokens** : `{ mfaRequired: true, mfaToken, expiresIn, methods }` |
+
+### Second facteur
+
+Si le compte a armé un TOTP, le mot de passe ne suffit plus : `/login` rend un `mfaToken` (valable 5 min, mort à la 5ᵉ erreur) et le client enchaîne sur :
+
+```http
+POST /mfa/verify
+Content-Type: application/json
+
+{ "mfaToken": "...", "code": "123456" }
+```
+
+→ `200 OK` avec le même corps qu'un login réussi, plus `method` (le facteur utilisé). `code` accepte un code TOTP ou un code de secours (`methods` indique lesquels sont possibles). Une **passkey** ne passe pas par ce deuxième temps : `POST /webauthn/login/{options,verify}` remplace directement le mot de passe. Détail dans [Facteurs forts](/docs/backend/auth-factors).
+
+### Limitation de débit
+
+En mémoire de processus (`middleware/rateLimit.ts`), fenêtres de 5 min :
+
+| Route | Limite |
+|---|---|
+| `POST /login` | 10 par couple (IP, identifiant visé) et 30 par IP |
+| `POST /mfa/verify` | 20 par IP |
+| `POST /webauthn/login/*` | 40 par IP |
+
+Un redémarrage remet les compteurs à zéro, et plusieurs répliques ne les partageraient pas : `api-auth` tourne en un seul processus. Le jour où il passe en plusieurs répliques, ce module est le point à remplacer.
 
 ## Refresh avec rotation
 
@@ -144,8 +173,8 @@ Le client UE5 ne peut pas afficher confortablement un formulaire user/password �
 │          │       interval, expires_in }      │          │
 └────┬─────┘                                   └────┬─────┘
      │                                              │
-     │ 2. LaunchURL(verification_uri_complete)      │ Postgres: device_codes
-     ▼                                              │        usercode:<uc>
+     │ 2. LaunchURL(verification_uri_complete)      │ Postgres : device_codes
+     ▼                                              │ (device_code, user_code, data, expires_at)
 ┌──────────┐                                        │
 │ Browser  │   3. /device?code=ABCD-EFGH            │
 │  /device │ ──────────▶ login si nécessaire        │
@@ -183,6 +212,7 @@ Détails dans **[api-auth → Device Authorization Grant](/docs/backend/services
 - `device_code` 64 hex chars (32 bytes random) → opaque, jamais affiché
 - **Tokens device séparés** des tokens web : approuver depuis le navigateur ne révoque pas la session web, et logout web ne tue pas la session de jeu
 - **One-shot consume** : le record `device_codes` est supprimé au premier poll qui retourne `200` → pas de rejeu si quelqu'un intercepte le device_code
+- **Stockage** : table `device_codes` (colonnes `device_code` PK, `user_code` unique, `data` jsonb, `expires_at`). Les lectures filtrent `expires_at > NOW()` ; un balayage purge les lignes expirées toutes les 10 min (avec les refresh tokens et les challenges MFA/WebAuthn périmés)
 
 ## Stockage des tokens côté client
 
@@ -194,6 +224,8 @@ Détails dans **[api-auth → Device Authorization Grant](/docs/backend/services
 - À la déco : `/logout` + purge du storage
 
 ### Web (`services/docs` NextAuth)
+
+Le formulaire de connexion des docs porte trois champs : e-mail (ou username), mot de passe et un champ **code** toujours visible. `authorize` fait `POST /login` ; si la réponse porte `mfaRequired`, il enchaîne sur `POST /mfa/verify` avec le code saisi (sans code, la connexion échoue). Sans ce second temps, un mainteneur ayant armé son TOTP serait enfermé hors de la documentation. La console d'administration fait de même.
 
 NextAuth gère le cookie de session httpOnly. L'access token est **stocké côté serveur** dans le JWT NextAuth, pas accessible en JavaScript côté client.
 
@@ -223,6 +255,8 @@ authorized({ auth, request }) {
 }
 ```
 
+⚠️ Le rôle `admin` ouvre **aussi** la console d'administration (`admin.nidalheim.com`, modération des comptes). Il n'existe pas de rôle « lecteur » : donner l'accès aux docs, c'est donner ce pouvoir. La console exige en plus un facteur fort (TOTP ou passkey) — voir [Facteurs forts](/docs/backend/auth-factors).
+
 Pour te passer admin après register :
 ```sql
 UPDATE users SET role = 'admin' WHERE username = 'ton_username';
@@ -245,6 +279,7 @@ Default : `https://www.nidalheim.com,http://localhost:3000`.
 - ✅ Refresh rotation + révocation stricte
 - ✅ Idempotent logout (pas de leak de validité de token)
 - ✅ CORS whitelist
-- ⚠️ Pas de rate-limiting sur `/login` — à ajouter (risque brute-force)
+- ✅ Rate-limiting sur `/login`, `/mfa/verify` et `/webauthn/login/*` (en mémoire de processus)
+- ✅ Second facteur TOTP (seed chiffré AES-256-GCM), codes de secours, passkeys ; facteur fort exigé pour `/admin/*`
+- ✅ Comptes suspendus ou bannis refusés au login (`403`)
 - ⚠️ Pas d'email verification — à envisager pour la prod grand public
-- ⚠️ Pas de 2FA — pas dans scope immédiat

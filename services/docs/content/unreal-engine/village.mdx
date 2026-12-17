@@ -1,0 +1,102 @@
+---
+title: Village et remparts
+---
+
+# Village et remparts
+
+Le village de `MainLevel` : rempart de rondins et grande porte, maisons générées en C++ le long de rues générées, chemins
+creusés dans la neige, et une organisation des villageois pilotée par le serveur (`api-game`).
+
+> ⚠️ Hors périmètre beta : le village est de l'habillage du monde, comme la forêt et l'eau. Les bâtiments de la place,
+> le désordre (objets, jardins), la cueillette et l'organisation du village sont des **extensions** voulues par l'équipe,
+> pas du périmètre F01–F24.
+
+Référence technique : `client/Source/Nidalheim/Village/CLAUDE.md` (importé aussi par `Tools/Village/` et
+`Tools/Environment/Rampart/`). Contrat réseau complet : `services/api-game/docs/village-organisation.md` du backend.
+
+## Remparts et grande porte
+
+- **Rempart** (`ANidalheimPalisade`) : une spline ouverte de part et d'autre de la porte, environ 800 m, chemin de ronde
+  à 4,80 m, 4 escaliers, 8 tours de guet. `Rebuild()` est un bouton de l'éditeur, **jamais appelé en jeu** : les
+  instances sont enregistrées avec l'acteur. Les 15 pièces viennent de `build_rampart_kit.py` (graines fixes : le relancer
+  redonne les mêmes assets).
+- **Tracé** : enveloppe des maisons **et des places** élargie de 7 m (`place_village_rampart.py`, `build()` puis
+  `regenerate_forest()`). Sans les places, la porte tombait à 5 m du feu.
+- **Grande porte** (`ANidalheimVillageGate`) : barre levée par le treuil, puis vantaux. Elle ne bouge que si un opérateur
+  se tient au treuil ; elle s'arrête s'il s'en va. `Nidalheim.Gate 0|1` (hors Shipping) la force sans opérateur.
+- **Le joueur démarre dehors**, à 20 m devant la porte. Elle est fermée au lancement : sans backend du village, personne
+  ne l'ouvre.
+
+## Maisons du village
+
+Depuis le 2026-12-12, `PCG_Village` est remplacé par du C++ (`ANidalheimVillageGenerator`, toujours chargé).
+
+- **Une maison = une fiche** `UNidalheimHouseLayoutAsset` (`DA_House_VH01/02/03`), extraite des Blueprints du pack par
+  `UNidalheimVillageAuthoringLibrary::CreateHouseLayoutAsset`. Les bâtiments de la place ont leurs fiches `DA_Place_*`,
+  les objets `DA_Prop_*`.
+- **Rues** : `NidalheimVillageStreets::PlanStreets`, déterministe par graine, pousse depuis la route à l'intérieur de la
+  spline `VillageBounds`. Sans cette limite, `RebuildStreets()` ne pose rien.
+- **Placement** : `NidalheimVillageLayout::PlanHouses`, façade vers la rue à `Setback` de l'axe. Le type tiré est
+  **gardé** jusqu'à trouver sa place, sinon la petite maison, qui tient partout, sortait bien plus souvent.
+- **Régénérer** : `Tools/Village/generate_village.py`, étapes `streets()`, `paths()`, `houses()`, `rampart()`,
+  `villagers()`, `save()`, une par une. Relancer redonne le même village.
+
+## Chemins
+
+Route et rues sont peintes en pavé et creusées de 16 cm sous la neige, dans le calque d'édition `Nidalheim_Paths`, par
+`Nidalheim.RebuildPaths` (éditeur seulement). Après un `RebuildPaths` : relancer `Rebuild` sur `Rempart_Village`,
+régénérer `PCG_Forest`, puis n'enregistrer que les morceaux de terrain touchés, le rempart et la forêt.
+
+## Organisation du village
+
+**Règle non négociable : le code ne juge jamais.** Le client fournit des faits et exécute ; toute décision (qui garde
+quoi, quoi dire à qui) est prise par un LLM côté `api-game`.
+
+```
+serveur ─► village_state ─► UNidalheimVillageSubsystem ─► ANidalheimNPCRoutineController::SetDuty
+client  ─► world_sync (positions, perception)  et  village_event (relief, reached, failed, seize_ended…)
+```
+
+- `village_state` donne les villageois (rôle, supérieur, maison) et leurs créneaux : travailler ou dormir.
+- `world_sync` porte la géographie (registre des lieux au premier envoi de chaque connexion), ce que voit le villageois
+  adressé, et pour chacun qui il voit et entend (`around`).
+- Le client envoie un `world_sync` **juste avant** `night_started` / `day_started` : sinon l'aube partait avec l'ancienne
+  heure et la porte ne rouvrait pas.
+- Sans `village_state` reçu, le sous-système n'envoie rien et le chat garde l'ancien comportement (PNJ `default`).
+- Sans serveur : `Nidalheim.Village.Apply` avec `Tools/Village/default_state.json` (hors Shipping).
+
+Effectif de départ : Ragnvald (dirigeant), Gunnar (bras droit), dix gardes.
+
+## Pièges
+
+- **N'enregistrer que ses propres paquets** : régénérer la forêt salit 256 morceaux de terrain et `MainLevel.umap`,
+  qui ne doivent pas partir dans le changelist. Ni le maillage de navigation.
+- **Ne pas recharger le module Python** entre deux étapes de `generate_village.py` : il garde la liste des paquets à
+  enregistrer.
+- **`load_level` sur le niveau déjà ouvert laisse des acteurs périmés** : `reload_packages` ou redémarrer l'éditeur.
+- **Lieux et grande porte sont toujours chargés**, les villageois **jamais** : rendus toujours chargés, ils tombaient dans
+  le vide quand le terrain du village se déchargeait. `HoldUntilGrounded` les retient s'ils réapparaissent avant leur sol.
+- Le composant `DoorMesh` de `BP_Door` n'a pas de mesh : l'extraction lit celui porté par une variable de l'acteur
+  enfant. Sans ça, des maisons sortaient sans porte.
+- L'éditeur branché sur Perforce ouvre les fichiers d'acteurs dans le changelist par défaut : les déplacer ensuite
+  (`p4 reopen -c`).
+- Aucune animation de sommeil : le corps est couché dans sa pose d'attente ralentie.
+
+## Tests
+
+`Nidalheim.Village.*` : rues, placement, bâtiments de la place, objets, jardins, relève, audience, repousse des baies,
+geste au treuil. `Nidalheim.Editor.VillageAuthoring.HouseLayout` pour l'extraction des fiches.
+
+## Non vérifié en jeu
+
+- Marcher sur le chemin de ronde, monter dans une tour, un PNJ qui y monte.
+- Le coût en images par seconde (rempart, désordre, feuillage en rangs serrés).
+- La passation de relève dite à voix haute ; Ragnvald qui rentre dormir dans la halle.
+- La saisie d'un inconnu à la porte n'est **pas fiable** : les gardes parlent souvent d'abord.
+
+## Voir aussi
+
+- [Forêt PCG](/docs/unreal-engine/forest-pcg)
+- [Eau](/docs/unreal-engine/water)
+- [Chat et UI](/docs/unreal-engine/chat)
+- [Craft et élixirs](/docs/unreal-engine/crafting)

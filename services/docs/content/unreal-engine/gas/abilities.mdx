@@ -21,7 +21,9 @@ Ces abilities couvrent le pilier **Combat (F12–F18)** de la beta Greenlight : 
 | `UNidalheimShootProjectileAbility` | `UNidalheimWeaponGameplayAbility` | Tir à l'arc maintenu (F17) | Requiert `Weapon.Ranged.Bow`, consomme `Data.Damage` |
 | `UNidalheimReactiveStaminaRegenAbility` | `UNidalheimGameplayAbility` | Régen stamina passive (serveur) | Auto-activée, hors barre |
 | `UNidalheimDeathAbility` | `UNidalheimGameplayAbility` | Mort + ragdoll (serveur) | Asset tag `GameplayAbility.Death`, pose `State.Dead` |
-| `UNidalheimEnemyMeleeAttackAbility` | `UNidalheimGameplayAbility` | Attaque mêlée ennemie (F18) | Consomme `Data.Damage`, pas de friendly-fire |
+| `UNidalheimEnemyMeleeAttackAbility` | `UNidalheimGameplayAbility` | Attaque mêlée ennemie (F18) | Pose `State.Telegraphing` pendant la préparation, consomme `Data.Damage` |
+
+Abilities plus récentes, résumées plus bas (« Autres abilities ») : `UNidalheimHeavyAttackAbility`, `UNidalheimKickAbility`, `UNidalheimUnarmedComboAbility`, les combos par arme de `NidalheimStyleComboAbilities`, `UNidalheimHitReactAbility`, `UNidalheimSpearThrustAbility`, `UNidalheimEnemyUnblockableAttackAbility`, `UNidalheimDragonFireBreathAbility`.
 
 ## 1. Base & arme
 
@@ -48,7 +50,7 @@ Propriétés `EditAnywhere` clés (header) :
 - `AutoActivateWhenGranted` (`bool`) — activation immédiate à l'octroi (utilisé par les passifs).
 - `AbilityInputID` (`EAbilityInputID`) — slot d'input : `PrimaryAbility`, `SecondaryAbility`, `DefensiveAbility`, `MovementAbility`.
 
-Helpers : `SetAbilityLevel(int32)` (modifie le `Level` du spec courant) et le privé `HasPC()`.
+Helpers : `SetAbilityLevel(int32)` (modifie le `Level` du spec courant), le privé `HasPC()`, et **`GetScaledOutgoingDamage(BaseDamage)`** : le seul endroit qui majore les dégâts sortants par le niveau (`UNidalheimLevelComponent`) et la force (`ApplyStrengthBonus`). Toute ability qui pose un SetByCaller `Data.Damage` doit passer par là ; l'armure est appliquée côté cible. Test : `NidalheimScaledDamageTests.cpp`.
 
 ### `UNidalheimWeaponGameplayAbility`
 
@@ -82,24 +84,11 @@ C'est ce gating qui permet de monter plusieurs abilities sur le même slot d'inp
 
 Hérite directement de `UNidalheimGameplayAbility`. Slot `MovementAbility`, `LocalPredicted`. Le constructeur charge l'icône, le **Cost GE** (`GE_Dash_Cost`, stamina) et le **Cooldown GE** (`GE_Dash_Cooldown`).
 
-Propriétés `EditDefaultsOnly` : `DashStrength = 1500.f`, `DashVerticalStrength = 250.f`.
+Propriétés `EditDefaultsOnly` : `DashStrength = 20000.f` (force de root motion, cm/s) et `DashDuration = 0.f` (valeurs reprises de l'ancien `GA_Dash`).
 
-```cpp
-// Source/Nidalheim/AbilitySystem/Abilities/NidalheimDashAbility.cpp
-if (!CommitAbility(Handle, ActorInfo, ActivationInfo))   // applique coût + cooldown
-{
-    EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
-    return;
-}
-FVector Direction = Character->GetLastMovementInputVector();
-if (Direction.IsNearlyZero()) { Direction = Character->GetActorForwardVector(); }
-Direction.Z = 0.f;
-Direction = Direction.GetSafeNormal();
-const FVector LaunchVelocity = Direction * DashStrength + FVector(0.f, 0.f, DashVerticalStrength);
-Character->LaunchCharacter(LaunchVelocity, /*bXYOverride*/ true, /*bZOverride*/ true);
-```
+`ActivateAbility` commit (échec → `EndAbility` annulé), prend la direction de l'input courant (sinon l'avant du perso), puis lance une tâche **`ApplyRootMotionConstantForce`** (sans gravité). À la fin de la poussée, la vitesse est bornée à la vitesse max du perso (`ClampVelocity`) : le dash accélère puis rend la main à la course au lieu de projeter. Ce n'est plus un `LaunchCharacter`.
 
-`ActivateAbility` commit (échec → `EndAbility` annulé), calcule la direction (input courant sinon avant du perso), propulse via `LaunchCharacter`, puis termine. Coût/cooldown sont portés par les GE — l'ability elle-même ne pose pas de tag de cooldown explicite en C++.
+Le dash ouvre aussi une **fenêtre d'invulnérabilité** de 0,25 s (`NidalheimDodge::GrantInvulnerability`, `IFrameSeconds`). Un coup ennemi absorbé pendant cette fenêtre compte comme esquive parfaite (ralenti des ennemis proches, `State.CounterWindow`). Coût et cooldown restent portés par les GE.
 
 ## 3. Mêlée joueur (F12–F14)
 
@@ -124,11 +113,13 @@ if (ActorInfo->AvatarActor.Get() && ActorInfo->AvatarActor->HasAuthority())
 `ApplyMeleeDamageInFront` fait un `OverlapMultiByChannel(ECC_Pawn)` dans une sphère centrée à `ActorLocation + Forward * AttackRange`, dédoublonne les ASC touchés, et applique `GE_Damage_Instant` à chacun (sauf soi). La magnitude des dégâts est passée par SetByCaller :
 
 ```cpp
-Spec.Data->SetSetByCallerMagnitude(NidalheimGameplayTags::Data_Damage, Damage);
+Spec.Data->SetSetByCallerMagnitude(NidalheimGameplayTags::Data_Damage, GetScaledOutgoingDamage(Damage));
 SourceASC->ApplyGameplayEffectSpecToTarget(*Spec.Data.Get(), TargetASC);
 ```
 
 Détail notable : pendant le coup, le root motion du montage est **ignoré** (`SetAvatarRootMotionIgnored(true)`) pour laisser l'input piloter le déplacement, puis restauré au mode précédent dans `OnMontageFinished` **et** dans `EndAbility` (filet de sécurité idempotent sur tous les chemins de fin).
+
+**Combos** : si `ComboSteps` est renseigné, le montage est découpé en coups. Un clic = un coup ; un appui pendant le coup en cours est retenu (tampon de deux appuis) et `TryChainEarly` lance le suivant dès que la frappe en cours est passée depuis `ChainDelayAfterHit` (0,18 s), sans attendre la fin de la récupération. `ComboSteps` vide = attaque simple, montage entier et dégâts à l'activation. Chaque coup porté diffuse `OnAnyMeleeHit` (écouté par le gel d'impact, les réactions et la riposte).
 
 > ⚠️ Les dégâts ne sont appliqués que sur l'autorité (`HasAuthority()`). En `LocalPredicted`, le client joue le montage mais c'est le serveur qui inflige les dégâts via le GE — ne jamais appliquer de dégâts côté client.
 
@@ -149,11 +140,11 @@ Identique en structure, mais sur le slot `SecondaryAbility` (clic droit) et avec
 
 > ⚠️ **Le gating est sur le tag PARENT `Weapon.Melee`, pas sur `Weapon.Melee.Sword`.** `MatchesTag()` étant hiérarchique, ces abilities s'activent pour **toute** arme de mêlée — la torche comprise. C'est un choix de gameplay : une arme de mêlée est une arme de mêlée. Ne pas resserrer sur `.Sword` sans mesurer ce qu'on retire à la torche.
 
-## 4. Défense — Shield
+## 4. Défense — bouclier
 
-> ⚠️ **`UNidalheimShieldAbility` n'existe pas.** Cette section a longtemps décrit une classe (`AbilitySystem/Abilities/NidalheimShieldAbility.cpp`, gatée sur `Weapon.Magic.Staff`) dont **aucun fichier n'est présent dans le dépôt** — pas plus que le bâton ou son tag. Le code cité était fictif.
->
-> L'attribut `Shield` **existe** bien dans `UNidalheimBasicAttributeSet` et absorbe les dégâts, et les tags `Status.Buff.Shield` / `GameplayCue.ShieldUp` / `GameplayCue.ShieldDown` sont déclarés nativement — mais **aucune ability C++ ne les pose**. Si un bouclier est activable en jeu, il vient d'un Blueprint, pas d'ici.
+Il n'y a **pas d'ability de bouclier**. Le bouclier est une arme (`ANidalheimWeaponShield`, porté dans `DefaultShields` du gestionnaire d'armes) et la garde est un composant, `UNidalheimGuardComponent` (voir [GAS — systèmes de combat](/docs/unreal-engine/gas#systèmes-de-combat-hors-abilities) et [Armes](/docs/unreal-engine/weapons)). L'entrée de garde passe par `IMC_Guard`, ajouté seulement quand un bouclier est équipé.
+
+> ⚠️ L'attribut magique `Shield` de `UNidalheimBasicAttributeSet` et les tags `Status.Buff.Shield` / `GameplayCue.ShieldUp` / `GameplayCue.ShieldDown` sont autre chose : une réserve qui absorbe les dégâts après l'armure. Aucune ability C++ ne pose ces tags.
 
 ## 5. Distance — Tir à l'arc (F17)
 
@@ -165,7 +156,7 @@ Propriétés `EditDefaultsOnly` : `DrawSequence`, `AimLoopSequence`, `RecoilSequ
 
 Cycle de vie :
 
-1. **Activation** : commit, `SetAiming(true)` sur le `ANidalheimPlayerCharacter`, encoche la flèche sur l'arc, joue le montage de bandage (séquence en montage dynamique sur le slot `UpperBody` — le bas du corps garde la locomotion, on peut marcher en bandant). Deux timers : `OnStringGrabbed` (mi-bandage) et `OnDrawFinished` (fin du bandage → boucle de maintien). Un `WaitInputRelease` arme le relâcher.
+1. **Activation** : commit, `SetAiming(true)` sur le `ANidalheimPlayerCharacter` (en première personne, ne fait plus que basculer le HUD en point de visée central : aucune rotation ni caméra d'épaule), encoche la flèche sur l'arc, joue le montage de bandage (séquence en montage dynamique sur le slot `UpperBody` — le bas du corps garde la locomotion, on peut marcher en bandant). Deux timers : `OnStringGrabbed` (mi-bandage) et `OnDrawFinished` (fin du bandage → boucle de maintien). Un `WaitInputRelease` arme le relâcher.
 2. **Relâcher** (`OnInputReleased`) : si l'arc était bandé (`bDrawComplete`) et le porteur vivant, joue le recul et — **sur autorité uniquement** — spawn le projectile.
 
 ```cpp
@@ -226,7 +217,7 @@ L'application de `GE_Death` pose le tag `State.Dead`, ce qui déclenche `HandleD
 
 Dérive de `UNidalheimGameplayAbility` (pas de `Weapon*` : l'ennemi n'a pas de loadout joueur). **Serveur uniquement**, `InstancedPerActor`. Activée par le Behavior Tree (`BTTask_ActivateAttackAbility`). Le constructeur charge `DamageEffect = GE_Damage_Instant` et le montage `AM_Sword_Attack_Swing`.
 
-Propriétés `EditDefaultsOnly` : `AttackRange = 150.f`, `AttackRadius = 120.f`, `DamageEffect`, `Damage = 15.f`, `AttackMontage`, plus le volet contagion : `TransmittedDisease` (`UNidalheimDiseaseDataAsset*`, nul par défaut) et `TransmissionChance = 0.f`.
+Propriétés `EditDefaultsOnly` : `AttackRange = 150.f`, `AttackRadius = 120.f`, `DamageEffect`, `Damage = 15.f` (majoré par `GetScaledOutgoingDamage`), `AttackMontage`, `WindupSeconds = 0.6f`, plus le volet contagion : `TransmittedDisease` (`UNidalheimDiseaseDataAsset*`, nul par défaut) et `TransmissionChance = 0.f`.
 
 La contagion vit sur l'**ability**, pas sur la créature : une même espèce peut avoir une attaque saine et une attaque infectieuse, et régler la transmission revient à régler l'asset `GA_*`. L'infection est tentée **dans la boucle sur les cibles touchées**, jamais au déclenchement de l'attaque — une morsure esquivée n'infecte pas. Voir [Maladies](/docs/unreal-engine/diseases).
 
@@ -242,7 +233,22 @@ for (const FOverlapResult& Overlap : Overlaps)
 }
 ```
 
-`ActivateAbility` joue le montage, puis applique les dégâts en sphère devant l'ennemi — en **excluant les autres ennemis** (`ANidalheimEnemyCharacter`) pour éviter le friendly-fire, ainsi que soi-même. Termine immédiatement après.
+`ActivateAbility` joue le montage puis attend `WindupSeconds` en portant **`State.Telegraphing`** : c'est l'annonce du coup, la fenêtre de parade du joueur, et le moment où un coup reçu interrompt l'ennemi (`UNidalheimHitReactionSubsystem`). Ensuite seulement, la frappe applique les dégâts en sphère devant l'ennemi, en **excluant les autres ennemis** et soi-même. Une annulation pendant la préparation (parade, stagger, mort) retire le tag et le coup ne part pas ; une parade peut aussi annuler l'ability pendant l'application même des dégâts.
+
+> ⚠️ `UNidalheimEnemyMeleeAttackAbility` est aussi la défense par défaut des PNJ amicaux qui ripostent (voir [NPCCharacter](/docs/unreal-engine/characters/npc)).
+
+## 9. Autres abilities
+
+| Ability | Parente | Rôle |
+|---|---|---|
+| `UNidalheimHeavyAttackAbility` | `MeleeAttack` | Clic gauche **maintenu** (`HoldSeconds` 0,25 s, avant le premier coup léger à 0,27 s) : annule le combo léger, double dégâts, coût d'endurance, brise la garde. Accordée par `UNidalheimHeavyAttackGrantSubsystem`, pas par `StartingAbilities` |
+| `UNidalheimKickAbility` | `MeleeAttack` | Coup de pied sans arme (touche dédiée, `TryActivateAbilityByClass`) : peu de dégâts, sonne la cible, brise une garde |
+| `UNidalheimUnarmedComboAbility` | `GameplayAbility` | Deux coups de poing à mains nues, dans `StartingAbilities` du joueur |
+| `NidalheimStyleComboAbilities` | `MeleeAttack` | Combos par arme : épée + bouclier, épée II (talent), hache, lames doubles, poings à quatre coups. `UNidalheimComboRouterSubsystem` choisit **une seule** ability par appui selon l'équipement (règles pures testées) |
+| `UNidalheimHitReactAbility` | `GameplayAbility` | Réaction d'un ennemi au coup, selon le côté touché. Animations du mannequin UE5 : rien sur une bête |
+| `UNidalheimSpearThrustAbility` | `EnemyMeleeAttack` | Estoc ennemi à la lance (montage, annonce et zone propres) |
+| `UNidalheimEnemyUnblockableAttackAbility` | `GameplayAbility` | Coup lourd **imparable** d'un pillard : 1 s de préparation avec signe orange, puis la garde de la cible est levée (`StopGuard`) avant les dégâts. Seules l'esquive et la distance le font rater |
+| `UNidalheimDragonFireBreathAbility` | `GameplayAbility` | Souffle du dragon : armement (fenêtre d'esquive), cône réévalué à chaque salve, flaques de braises (`ANidalheimFirePatch`) |
 
 ## Voir aussi
 

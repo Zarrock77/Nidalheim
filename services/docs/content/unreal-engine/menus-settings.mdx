@@ -1,0 +1,99 @@
+---
+title: Menus, réglages, manette
+---
+
+# Menus, réglages, manette
+
+Les menus sont écrits en C++, sans WBP, sauf le menu pause `WB_ResumeMenu`. Tous les réglages joueur passent par un seul
+objet, `UNidalheimGameUserSettings`, et le clavier et la manette cohabitent sans passer par un menu.
+
+Référence technique : `client/Source/Nidalheim/UI/CLAUDE.md` (importée aussi par `Settings/`).
+
+## Menus
+
+- **Menu en jeu** (`UNidalheimGameMenuWidget`) : 5 onglets (Inventaire, Compétences, Quêtes, Paramètres, Glossaire) sous
+  un bandeau niveau, XP et compteurs. Pas d'onglet Carte. Pas de monnaie ni de poids : le jeu n'en a pas.
+- **Le bandeau est superposé au contenu**, haut de 72 px : toute nouvelle page garde ses ~72 premiers pixels libres.
+- **Direction artistique** : `UI/Menu/NidalheimMenuStyle.h` et rien d'autre (papier, or, presque-noir). Ne pas
+  réintroduire la palette navy de `NidalheimUIStyle` dans un menu : ses ors et blancs sont **proches** de ceux des menus,
+  et deux DA voisines se remarquent plus qu'une seule.
+- **Menu pause** : `WB_ResumeMenu`, un Blueprint chargé par nom. Le code y cherche `BackgroundBlur_29` et
+  `ContinueButton` **par nom de widget** : les renommer casse le menu en silence. C'est le seul écran hors de la DA.
+
+## Réglages joueur
+
+`UNidalheimGameUserSettings` (déclaré dans `DefaultEngine.ini`) est la source de vérité unique et le seul à appliquer.
+L'écran Paramètres (7 pages) ne garde aucune copie : il lit en construisant une ligne, écrit quand elle change. Ce que seul
+le gameplay peut appliquer (FOV, sensibilités, vibrations, sous-titres) part par `OnGameplaySettingsChanged`.
+
+- **Ray tracing** (#206) : interrupteur général et trois sous-options (éclairage global, reflets, ombres), à chaud. La
+  bascule n'existe que grâce à `r.RayTracing.EnableOnDemand=1`. Écriture en priorité `ECVF_SetByGameOverride` : en
+  `GameSetting`, le `.ini` du projet la refuserait **en silence**. `r.RayTracing.Enable` n'est écrit que s'il change
+  (chaque écriture reconstruit tout le rendu) et en dernier. Pas de ligne « occlusion ambiante » : sous Lumen, elle ne
+  piloterait rien.
+- **Anticrénelage et TSR** (#207) : Désactivé, FXAA, SMAA, TAA, TSR (défaut), et une sous-ligne Qualité TSR. Seul le TSR
+  rend sous la résolution de l'écran. La résolution interne est imposée **avant** `Super` dans
+  `ApplyNonResolutionSettings` : sinon un préréglage ou un changement d'écran défait le choix du joueur.
+- **Langue** : posée dans `UNidalheimGameInstance::Init()`, **avant** que le moindre écran ne construise ses `FText`. Un
+  `FText` est figé à sa création : changer de langue reconstruit l'écran Paramètres entier.
+- **Langue source : le français.** Tout le texte est écrit en français, l'anglais est la traduction (l'inverse de la
+  convention Epic). Ajouter une langue : `GetSupportedCultures()`, `+CulturesToStage` dans `DefaultGame.ini` **et** son
+  `.locres`, les trois ensemble.
+- **Voix des PNJ** : la lecture TTS est en miniaudio direct, hors AudioMixer ; son volume est poussé à la main sur le
+  device.
+
+## Rebind, clavier et manette
+
+- **`IMC_Gamepad`** : boutons manette seulement, ajouté en priorité 2 en permanence par le personnage. Sticks dans
+  `IMC_Default`.
+- **`IMC_UI`** : menu, pause, chat, inventaire, micro. Porté par le **contrôleur** en priorité 10, pour répondre quand le
+  pion vient de mourir et primer sur une commande de jeu en cas de collision.
+- **Pas de table maison** : la source de vérité est le profil de touches du moteur. Une action absente du profil est
+  invisible dans le menu, donc figée pour le joueur.
+- **`UNidalheimEnhancedInputUserSettings`** existe pour une seule raison : dire au moteur quel périphérique porte chaque
+  binding. Sans elle, il confond clavier et manette et **écrase** des bindings. Ne pas retirer `UserSettingsClass` de
+  `DefaultInput.ini`.
+- Le menu de rebind dédoublonne sur (action, touche), jamais sur l'action seule : deux touches différentes pour une action
+  sont une vraie fonctionnalité.
+- Rendre une action remappable : `PlayerMappableKeySettings` sur son `IA_*` (catégorie existante), mappings en
+  `InheritSettingsFromAction`. Son `Name` est persisté : **ne plus le changer**.
+
+## Ajouter un réglage
+
+`UPROPERTY(config)` sur `UNidalheimGameUserSettings`, remise à zéro dans `SetToDefaults()`, application dans la bonne
+méthode `Apply*` (ou `BroadcastGameplaySettings()`), ligne `AddSlider` / `AddToggle` / `AddChoice` qui **enregistre son
+rafraîchisseur dans `RowRefreshers`**. Puis l'ajouter à `ExpectedConfigProperties()` et au test `Defaults` : le test
+garde-fou `Nidalheim.Settings.GameUserSettings.Persistence` **échoue** tant que ce n'est pas fait. C'est voulu : un
+réglage oublié se voit au test, pas en jeu. Jamais de ligne décorative qui ne pilote rien.
+
+## Pièges
+
+- **`GameUserSettingsClassName` exige un redémarrage à froid de l'éditeur** : après un `p4 sync`, un éditeur déjà ouvert
+  perd tous les réglages Nidalheim. Live Coding n'y change rien.
+- **`IA_PauseMenu` porte `bTriggerWhenPaused = true` sur l'asset** : décoché, le menu pause s'ouvre mais ne se referme
+  plus.
+- **Deux mécanismes de mise au silence**, voulus : menu en jeu et pause suspendent les contextes de jeu (leur touche vit
+  dans `IMC_UI`) ; inventaire et arbre de talents passent en `UIOnly` (l'arbre se referme par une touche d'`IMC_Default`).
+  Ne pas les harmoniser sans refaire la fermeture de l'arbre.
+- Un profil `EnhancedInputUserSettings.sav` écrit avant le correctif des périphériques peut rendre la liste incohérente :
+  le supprimer repart d'un profil propre.
+- Les libellés des `IA_*` ont été écrits depuis Python : culture-invariants, `GatherText` ne les ramasse pas.
+- `IA_Hotbar` et `IMC_Inventory` sont orphelins : aucun code ne les branche.
+
+## Minimap : non soumise
+
+La minimap et l'onglet Carte sont **documentés mais jamais soumis** : aucun fichier dans le dépôt. Ne pas appeler
+`GetHUDRenderTarget` ni promettre un onglet Carte ; la section du `CLAUDE.md` est une intention de conception.
+
+## Non vérifié en jeu
+
+- Lignes de ray tracing grisées sur une machine sans RT ; mémoire du BVH une fois coupé ; ombres RT sur Nanite.
+- Gain mesuré du TSR ; rendu détaillé du SMAA.
+- Rendu réel du bandeau du menu (centrage des onglets, lisibilité de l'XP).
+
+## Voir aussi
+
+- [HUD et widgets](/docs/unreal-engine/hud)
+- [Chat et UI](/docs/unreal-engine/chat)
+- [Bestiaire et glossaire](/docs/unreal-engine/bestiary)
+- [Conventions](/docs/unreal-engine/conventions)

@@ -15,11 +15,14 @@ nidalheim/
 │   ├── api-game/      # ws WebSocket (IA temps-réel)
 │   ├── db/            # Drizzle schéma + migrations
 │   ├── site/          # Next.js vitrine
-│   └── docs/          # Nextra docs admin
+│   ├── docs/          # Nextra docs admin
+│   └── admin/         # Next.js console d'administration
 └── infra/
     ├── docker-compose.yml
     ├── nginx/         # reverse proxy
-    ├── p4d/           # Perforce (assets UE5) — stack Docker séparé
+    ├── ops/           # collecteur d'état de l'hôte (systemd, hors Docker)
+    ├── systemd/       # units staging + timers du collecteur
+    ├── p4d/           # Perforce + Swarm (assets UE5) — stack Docker séparé
     └── .env.example
 ```
 
@@ -32,11 +35,12 @@ Pas de workspace racine — chaque package gère ses deps indépendamment (mixed
 ```mermaid
 flowchart LR
   site["site<br/>(Next.js)"] -->|"POST /register · /login"| auth
-  docs["docs<br/>(NextAuth)"] -->|"POST /login"| auth
+  docs["docs<br/>(NextAuth)"] -->|"POST /login · /mfa/verify"| auth
+  admin["admin<br/>(NextAuth)"] -->|"POST /login · /admin/*"| auth
   ue5["UE5 client<br/>(jeu)"] -->|"device flow → JWT"| auth
   auth["api-auth<br/>(Express)"] -->|"bcrypt + SQL"| pg[("PostgreSQL")]
   ue5 <-->|"WS ?token=JWT<br/>/text · /audio"| game["api-game<br/>(ws + IA)"]
-  game -->|"historique PNJ"| pg
+  game -->|"historique, PNJ, village, quêtes"| pg
   subgraph ia["Providers IA"]
     direction TB
     dg["Deepgram<br/>STT"]
@@ -79,12 +83,13 @@ Les clés providers ne quittent jamais le serveur : le client UE5 ne parle qu'à
 
 | Service | Runtime | Port | Responsabilité |
 |---------|---------|------|---------------|
-| `api-auth` | Node 22 / TS | 3001 | Register, login, refresh, logout — JWT HS256 |
-| `api-game` | Node 22 / JS ESM | 3002 | WebSocket `/text` et `/audio` — PNJ IA |
+| `api-auth` | Node 22 / TS | 3001 | Register, login, refresh, logout — JWT HS256 ; MFA, passkeys, routes `/admin/*` |
+| `api-game` | Node 22 / TS strict | 3002 | WebSocket `/text` et `/audio` — PNJ IA, village ; REST `/quests/*` |
 | `db-migrate` | one-shot | — | Applique les migrations Drizzle |
-| `nidalheim-site` | Next.js 16 | 3000 | Site vitrine + register/login UI |
+| `nidalheim-site` | Next.js 16 | 3000 | Site vitrine + register/login UI + réglages de sécurité |
 | `nidalheim-docs` | Next.js 16 | 3000 | Documentation admin-only |
-| `postgres` | Postgres 16 | 5432 | Users, player profiles, chat history |
+| `nidalheim-admin` | Next.js 16 | 3005 | Console d'administration admin-only |
+| `postgres` | Postgres 16 | 5432 | Users, profils, historique de chat, PNJ, village, quêtes, sessions, facteurs forts, audit |
 | `nginx` | nginx alpine | 80, 443 | Reverse proxy + TLS direct pour `api-game` |
 | `certbot` | certbot/certbot | — | Renouvelle le cert Let's Encrypt en boucle (12h) |
 
@@ -95,6 +100,7 @@ Un seul conteneur Nginx route vers les domaines prod et staging :
 ```
 www.nidalheim.com       → nidalheim-site:3000           (Cloudflare → :80)
 docs.nidalheim.com      → nidalheim-docs:3000           (Cloudflare → :80)
+admin.nidalheim.com     → nidalheim-admin:3005          (Cloudflare → :80)
 api-auth.nidalheim.com  → nidalheim-api-auth:3001       (Cloudflare → :80)
 api-game.nidalheim.com  → nidalheim-api-game:3002       (TLS direct → :443)
 www-staging.nidalheim.com       → host.docker.internal:3013   (Cloudflare → :80)
@@ -103,13 +109,15 @@ api-auth-staging.nidalheim.com  → host.docker.internal:3011   (Cloudflare → 
 api-game-staging.nidalheim.com  → host.docker.internal:3012   (TLS direct → :443)
 ```
 
+Pas de domaine staging pour la console admin. Le bloc `www.nidalheim.com` sert aussi `/downloads/` directement depuis le disque du VPS (installeur Windows du jeu).
+
 Le bloc `api-game` active `proxy_http_version 1.1` + `Upgrade/Connection` pour le WebSocket, et `proxy_read_timeout 86400s` pour tenir les connexions voice de longue durée.
 
 ### Stratégie TLS hybride
 
 | Domaine | Cloudflare | Terminaison TLS |
 |---------|------------|-----------------|
-| `www`, `docs`, `api-auth`, root | Proxied (orange) | Cloudflare termine, tape origin en HTTP/80 |
+| `www`, `docs`, `admin`, `api-auth`, root | Proxied (orange) | Cloudflare termine, tape origin en HTTP/80 |
 | `www-staging`, `docs-staging`, `api-auth-staging` | Proxied (orange) | Cloudflare termine, tape origin en HTTP/80 |
 | `api-game`, `api-game-staging` | DNS-only (gris) | **Nginx du VPS termine via Let's Encrypt** |
 
@@ -122,9 +130,12 @@ Voir [Déploiement / Reverse proxy Nginx](/docs/backend/deploy#reverse-proxy-ngi
 ### PostgreSQL
 
 Une seule base `nidalheim`, accédée par :
-- `api-auth` → tables `users`, `player_profiles`
-- `api-game` → table `chat_messages` (à créer, cf [Services / Database](/docs/backend/services/database))
+- `api-auth` → `users`, `player_profiles`, `refresh_tokens`, `device_codes`, les tables de facteurs forts et `admin_audit_log` (plus `npcs` en lecture pour la console)
+- `api-game` → `chat_messages`, `npcs`, `npc_discoveries`, `quests`, `quest_progress` et les tables du village (`villages`, `village_*`)
 - `db-migrate` → gère le schéma
+- `admin` → **aucun accès direct** : tout passe par les routes `/admin/*` d'`api-auth`
+
+Liste complète des tables dans [Services / Database](/docs/backend/services/database).
 
 ### Sessions d'auth (Postgres)
 
@@ -132,12 +143,21 @@ Les refresh tokens et les sessions device flow vivent dans Postgres (tables `ref
 
 ## Séparation auth
 
-Deux niveaux d'auth indépendants :
+Trois niveaux d'auth indépendants :
 
-1. **`api-auth` ↔ UE5 / `services/site`** : JWT HS256, signé par `api-auth`, vérifié par `api-game`
-2. **`services/docs` ↔ utilisateur** : NextAuth credentials provider qui fait lui-même un `POST /login` sur `api-auth`, puis gate `role === "admin"`
+1. **`api-auth` ↔ UE5 / `services/site`** : JWT HS256, signé par `api-auth`, vérifié par `api-game`. Le site gère aussi le second facteur (TOTP) et les passkeys.
+2. **`services/docs` ↔ utilisateur** : NextAuth credentials provider qui fait lui-même un `POST /login` (puis `/mfa/verify` si un TOTP est armé) sur `api-auth`, puis gate `role === "admin"`. Secret de session : `AUTH_SECRET`.
+3. **`services/admin` ↔ utilisateur** : même garde `role === "admin"`, mais avec un secret NextAuth **distinct** (`ADMIN_AUTH_SECRET`), pour qu'un cookie de session docs n'ouvre pas la console. Côté `api-auth`, `requireAdmin` relit rôle et statut en base à chaque requête et exige un **facteur fort** (TOTP confirmé ou passkey) : sans lui, `/admin/*` répond `403` avec `code: "admin_mfa_required"`.
 
-La clé `JWT_SECRET` est partagée entre `api-auth` et `api-game` via `infra/.env`. `services/docs` n'en a pas besoin (il parle à `api-auth` en HTTP directement).
+La clé `JWT_SECRET` est partagée entre `api-auth` et `api-game` via `infra/.env`. `services/docs` et `services/admin` n'en ont pas besoin (ils parlent à `api-auth` en HTTP directement). Détail des facteurs forts dans [Facteurs forts](/docs/backend/auth-factors).
+
+## Console d'administration et collecteur de l'hôte
+
+La console `admin.nidalheim.com` est en **lecture seule sur l'infrastructure** : pas de socket Docker, pas de sudo, pas de SSH. Le flux est inversé : `infra/ops/collect-host-snapshot.sh` tourne sous systemd, en root, hors Docker, et écrit `/var/lib/nidalheim/ops/host.json`, que le conteneur `nidalheim-admin` monte en `:ro`. Les écritures de la console (modération des comptes) passent toutes par `/admin/*` d'`api-auth`, qui journalise dans `admin_audit_log`. Voir [Console d'administration](/docs/backend/services/admin).
+
+## Village
+
+Douze villageois (un dirigeant, un bras droit, dix gardes) ont un planning, des consignes et une chaîne de commandement, et décident eux-mêmes par LLM. Le client envoie sur `/text` l'état du monde (`world_sync`) et les événements (`village_event`) ; le serveur renvoie `village_state`. Une conversation de groupe fait répondre l'interlocuteur ou un auditeur (`npc_say`), avec la voix de celui qui parle. Le code fournit des faits, des verbes et des limites, jamais de règle de décision. Détail dans [Village](/docs/backend/village).
 
 ## Décisions architecturales
 
@@ -146,9 +166,10 @@ La clé `JWT_SECRET` est partagée entre `api-auth` et `api-game` via `infra/.en
 | JWT **HS256** (vs RS256) | 2 services contrôlés en interne → la symétrique est suffisante et simplifie l'opérationnel (pas de PEM à gérer) |
 | Monorepo **non-workspace** | Chaque service a sa propre lifecycle ; pas de besoin de sharing de code cross-service |
 | **Drizzle** (vs Prisma) | Plus léger, génération SQL explicite, type-safe sans codegen runtime |
-| **OpenAI** en LLM primaire | tool-calling et suivi de consignes fiables, `temperature: 0` + seed supportés (déterminisme démo) ; Groq Llama 70B en secours (rapide et quasi gratuit). Modèle : `gpt-5.4-mini` en vocal et sur le donjon, `gpt-4o-mini` sur le chat écrit (voir [api-game](/docs/backend/services/api-game)) |
-| **Cartesia** (vs ElevenLabs) TTS par défaut | Latency first-chunk < 400ms, connexion WS persistante → pas de handshake par tour |
-| **Registry-based deploy** (vs build-on-VPS) | Build parallèle sur GH runners, rollback par SHA, pas de charge CPU pendant le deploy |
+| **OpenAI** en LLM primaire | suivi de consignes fiable, `temperature: 0` + seed supportés (déterminisme démo) ; Groq `openai/gpt-oss-120b` en secours (rapide et quasi gratuit). Modèle : `gpt-5.4-mini` par défaut en vocal, sur le chat écrit et sur le donjon, surchargeable par PNJ (`npcs.llm_model`). Aucun tool n'est exposé au chat : les règles de mission sont **déterministes**, évaluées par le code (`missionTool.ts`) — voir [api-game](/docs/backend/services/api-game) |
+| **Cartesia** (vs ElevenLabs) TTS par défaut | Connexion WS persistante (une par voix) → pas de handshake par tour |
+| **Build sur runner, sans registre** (vs build-on-VPS ou registre) | Build parallèle sur GH runners, images envoyées au VPS par `docker save \| gzip \| ssh docker load`, rollback par SHA sur les 10 versions gardées, pas de charge CPU sur le VPS ni de registre à payer ou maintenir |
+| **Console admin en lecture seule sur l'hôte** | Une faille de la console ne doit pas donner la main sur le VPS : collecteur systemd qui écrit, conteneur qui lit |
 | Convention **Lyra-style** côté UE5 | Reconnaissable par tout dev UE5, scalable par domaine fonctionnel — sans adopter les patterns lourds (GameFeatures, ExperienceDefinitions). Détails [Client UE5 → Conventions](/docs/unreal-engine/conventions) |
 | **Multi-instance NPC** (UE5) | Chaque PNJ posé en niveau a son propre `NpcId` + identité backend (system_prompt, voice, conversation history scopée `(user_id, npc_id)`). Remplace le pattern singleton initial — détails [NPCCharacter](/docs/unreal-engine/characters/npc) |
 

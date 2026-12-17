@@ -10,7 +10,9 @@ set -e
 domains=(api-game.nidalheim.com)
 rsa_key_size=4096
 data_path="./certbot"
-email="jean-jacques.delegue@epitech.eu"
+# Adresse de contact Let's Encrypt (alertes d'expiration), passée par l'environnement :
+# LETSENCRYPT_EMAIL=<adresse> ./<script>. Vide = compte sans e-mail.
+email="${LETSENCRYPT_EMAIL:-}"
 staging=0  # mettre à 1 pour tester avec les certs de staging (no rate limit)
 
 if ! [ -x "$(command -v docker)" ]; then

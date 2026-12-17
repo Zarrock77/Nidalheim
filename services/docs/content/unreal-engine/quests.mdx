@@ -44,7 +44,7 @@ Les cellules de grille sont **persistées** (`cellAssigned`/`cell`) : quand le d
 
 `DungeonGen/` : types (`NidalheimDungeonTypes.h`), validateur (`NidDungeonValidator`), embedder (grille, `NidalheimDungeonEmbedder`), générateur. Déclenchée au démarrage du niveau (GameMode) et par la console `Nidalheim.GenDungeon`.
 
-- **Géométrie** : salles + couloirs en cubes moteur (ISM), portes bois sur les liens verrouillés, torches (`BP_Torch`), sous la map à l'ancre `EntryPoint` (l'entrée hand-built descend vers la première salle).
+- **Géométrie** : salles + couloirs en cubes moteur (ISM), portes bois sur les liens verrouillés, torches (`ANidalheimWallTorch`), sous la map à l'ancre `EntryPoint` (l'entrée hand-built descend vers la première salle).
 - **Items** : l'item-objectif de la mission est posé dans la salle `Objective` (résolu par le **catalogue** `UNidalheimItemDatabase` — générique pour les missions LLM) ; les secrets dans leur salle (`SpawnSecretItem`). Le ramassage (`OnPickupTaken`) marque `collected`/l'état et **re-sauve le plan**.
 - **Gardiens** : un ennemi porteur de clé par entrée `keys` (sa mort dépose la clé dans l'inventaire et persiste `killed`), des gardes par `encounters`. Tous **patrouillent** entre le centre de leur salle et une salle voisine reliée par un lien non verrouillé (navmesh dynamique, marche ; poursuite/attaque via l'IA ennemie).
 - **Marqueur d'entrée** : `ANidalheimDungeonEntranceMarker` (TargetPoint posé dans le niveau, en haut des escaliers) — cible de la **flèche de guidage 3D** (`ANidalheimObjectiveArrowActor`, spawnée par le PlayerController) affichée haut-centre pendant la première mission et supprimée à l'arrivée.
@@ -95,7 +95,7 @@ Un échec d'extension n'est jamais définitif : à la reconnexion, le client dé
 
 ## HUD
 
-- **Panneau objectifs** (bas-droite, voile noir translucide) : `0 / 1 <objet>` + `N / ? Secrets trouvés` — le total des secrets n'est **jamais** révélé. Visible uniquement entre `mission_started` et la validation.
+- **Panneau objectifs** (haut-droite, voile noir translucide) : `0 / 1 <objet>` + `N / ? Secrets trouvés` — le total des secrets n'est **jamais** révélé. Visible uniquement entre `mission_started` et la validation.
 - **Flèche de guidage 3D** : pointe l'entrée du donjon (marqueur) pendant la première mission uniquement.
 
 ## Persistance & reset
@@ -113,6 +113,15 @@ Tout l'état vit dans `slice.json` (+ l'inventaire dans `SaveGames/`). Une **bas
 ## Déterminisme (fiabilité démo)
 
 Tous les appels LLM (dialogue, décision, expansion) tournent à `temperature: 0` avec un seed fixe : mêmes entrées → mêmes sorties. Combiné aux règles déterministes, un script de démo (mêmes phrases, état reset) est **rejouable à l'identique**.
+
+## Mises à jour (2026-12)
+
+- **Récompense de mission (F11, #462)** : `rewardXP` (150 par défaut), `rewardItemId` et `rewardItemQuantity` dans
+  `slice.json`, règle pure `System/NidalheimMissionReward`. Sac plein : l'objet tombe aux pieds du joueur. Les missions
+  générées par le LLM gardent la valeur par défaut.
+- Le suivi des missions **survit à la mort du joueur** (`OnPossessedPawnChanged`, #458).
+- Commandes de test : `Nidalheim.ClearDungeon`, `Nidalheim.DumpPlan`, `Nidalheim.ResetAll`, `Nidalheim.Verify.Reward`
+  (cette dernière écrit dans la sauvegarde réelle : la copier avant).
 
 ## Voir aussi
 

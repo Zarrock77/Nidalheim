@@ -1,0 +1,135 @@
+---
+title: Organisation du village (api-game)
+---
+
+# Organisation du village (api-game)
+
+Le village est tenu par douze PNJ joués par un LLM : un dirigeant, son bras droit et dix gardes. Ils ont un planning, des consignes et une chaîne de commandement, et **prennent eux-mêmes les décisions de gestion**. Le client UE5 exécute (déplacements, porte, gestes) ; `api-game` garde l'état, fabrique les prompts et applique ce que les personnages décident.
+
+La référence détaillée (formes JSON complètes, ordre des sections du prompt, fait `attendance`, relève d'un poste) est `services/api-game/docs/village-organisation.md`. Cette page en garde le principe, les procédures et les pièges.
+
+## Principe : aucune règle de gestion dans le code
+
+Le code fournit seulement :
+
+- des **faits** mesurés (présence au poste, attaque, mort) ;
+- des **verbes** génériques ;
+- l'**exécution** de ces verbes ;
+- les **limites du réel** : autorité sur les subordonnés directs seulement, personne ou lieu existant, quelqu'un au treuil pour manœuvrer la porte.
+
+Il n'existe aucune règle « si tel fait alors telle décision », et **il ne faut pas en ajouter**. S'il manque une information au personnage pour bien décider, on l'expose dans son prompt. Ajouter un métier se fait avec des lignes de données, pas du code.
+
+## Villageois et chaîne `reports_to`
+
+Un villageois est une ligne de `npcs` qui a **à la fois** `village_id` et `role`. Tout autre PNJ (`default`, `sigrid`) garde exactement son ancien prompt ; `tests/systemPrompt.test.ts` le compare à des sorties figées.
+
+| id | rôle | supérieur (`reports_to`) |
+|---|---|---|
+| `ragnvald` | `chief`, dirigeant | aucun |
+| `gunnar` | `second`, bras droit, rend compte chaque soir | `ragnvald` |
+| `olaf`, `sten`, `bjorn`, `leif`, `torvald`, `eirik`, `harald`, `ivar`, `ulf`, `knut` | `guard`, porte les épreuves du donjon | `gunnar` |
+
+L'autorité ne porte que sur les subordonnés **directs** : le dirigeant commande le bras droit, qui commande les gardes ; le dirigeant ne peut pas affecter un garde lui-même. Le prompt d'un villageois est **généré** (`villagePrompt.ts`) ; `npcs.system_prompt` ne sert plus qu'en secours, si le contexte du village ne se charge pas.
+
+## Messages sur `/text`
+
+| Sens | Type | Rôle |
+|---|---|---|
+| client → serveur | `world_sync` | heure, porte, registre des lieux, position des PNJ, ce que le joueur entend, perception du PNJ adressé |
+| client → serveur | `village_event` | `day_started`, `night_started`, `villager_attacked`, `npc_killed`, et les événements de scène (`gate_approach`, `relief`…) |
+| client → serveur | `say` | message tapé, avec `to` (celui que le joueur regarde, ou `null`) et `hearers` |
+| client → serveur | `speech_target` | envoyé au début du micro : même rôle que `say` pour la prochaine phrase dite à voix haute |
+| serveur → client | `village_state` | révision, jour, PNJ, créneaux, décision sur la porte ; à chaque connexion texte (même `?npc=default`) et à chaque changement |
+| serveur → client | `npc_say` | une réplique d'une conversation de groupe, sous-titrée |
+| serveur → client | `village_act` | un geste à jouer (`speak`, `approach`, `go`, `gate`, `seize`, `relieved`) |
+
+Il n'y a **pas de PNJ central** : une seule connexion par joueur, quel que soit `?npc=`. Celui à qui l'on parle répond ; sinon un arbitre LLM choisit qui répond, puis décide si un auditeur intervient (il faut une vraie raison, jugée selon les valeurs du village de `villages.customs`). Toute réplique est dite à voix haute avec la voix de celui qui parle (`audio_start.speaker` sur `/audio`), même en réponse à un message tapé.
+
+Clés lues sans tenir compte de la casse ; un champ mal formé est ignoré ; un message inexploitable ne ferme jamais la connexion. **Toute modification de ces formes se coordonne avec le client UE5.**
+
+## Verbes
+
+Seules actions qu'un LLM peut émettre. `villageVerbs.ts` valide, `villageService.ts` exécute.
+
+| Verbe | Limite du réel |
+|---|---|
+| `say_to` | destinataire = supérieur direct ou subordonné direct |
+| `assign` / `unassign` | subordonné direct ; lieu du registre ; heures entières, de 0 à 24 |
+| `set_role` | subordonné direct ; rôle existant ; vaut pour ce joueur seulement |
+| `instruct` / `revoke_instruction` | subordonné direct ou rôle qu'il exerce ; seul l'émetteur révoque |
+| `set_gate` | un villageois vivant se tient à un lieu tagué `gate_control` ; une manœuvre par décision |
+| `say_aloud`, `approach`, `go_to` | parler à portée de voix, rejoindre quelqu'un qu'on voit, aller à un lieu |
+| `seize` | saisir quelqu'un de visible et proche, et l'emmener d'un côté de la grande porte |
+| `reflex` | préparer une réaction immédiate à un fait futur (au plus 6 réflexes, 3 actions chacun, valables 10 min, un seul usage) |
+| `note` | toujours permis (journal du villageois) |
+
+- **Au plus 8 verbes par décision** (`MAX_VERBS_PER_DECISION`).
+- Un verbe refusé renvoie sa raison au LLM, qui corrige : **trois essais**. Ensuite, seuls les verbes valables sont appliqués. **Rien n'est jamais appliqué de force.**
+- Les textes sont refusés s'ils sont vides, trop longs ou contiennent un identifiant technique : ils finissent dans le prompt des autres personnages.
+
+## Quand un LLM décide
+
+- **Après chaque tour de dialogue** d'un villageois (texte et voix) : extraction des actions que la réplique annonce réellement. L'appel part après la réponse au joueur et ne la bloque jamais.
+- **`day_started`** : ceux qui commandent décident, du haut de la chaîne vers le bas.
+- **`night_started`** : les rôles `reports_daily` rédigent leur compte rendu (du bas vers le haut), puis ceux qui ont reçu quelque chose décident.
+- Entre deux décisions, rien ne tourne côté serveur. Un villageois mort d'après le dernier `world_sync` ne décide pas.
+
+## Missions partagées par rôle
+
+L'état des missions du donjon est commun à tous les villageois d'un rôle `gives_missions`, pour un joueur donné : la clé de `missionState` est `village:<village>:role:<rôle>`, pas l'id du PNJ. Le joueur peut donc s'adresser à n'importe quel garde. Un villageois d'un autre rôle ne confie et ne valide rien. `default` garde son propre état.
+
+## État par joueur
+
+Tout l'état mutable est **par joueur**. Les lignes de `village_assignments` et `village_instructions` dont `user_id` est `NULL` sont un **gabarit** : à la première connexion texte, `ensureState` crée la ligne `village_state` du joueur et copie le gabarit à son nom, dans une transaction. `clear_history` efface tout ce qui appartient au joueur et recopie le gabarit ; `revision` continue de croître pour que le client n'ignore pas l'état remis à zéro.
+
+Restent **en mémoire du processus**, et donc perdus au redémarrage : le monde décrit par `world_sync` (revient avec le prochain), les mesures de présence en cours, ce qui s'est dit autour du joueur, les plafonds d'appels.
+
+## Tables et migrations
+
+- `villages`, `village_roles` (`db/src/schema/villages.ts`) ; `village_state`, `village_members`, `village_assignments`, `village_instructions`, `village_messages`, `village_facts`, `village_journal` (`village-organisation.ts`).
+- `npcs` gagne `village_id`, `role`, `reports_to`, `display_name`, `persona`, `home`.
+- `0012_village_organisation` crée le tout et seede les douze villageois (`olaf` y devient garde). Elle est rejouable (`IF NOT EXISTS`, blocs `DO`) et tolère les objets d'une ancienne tentative (`village_standing`, `directives`, `village_events`, `npcs.rank`, `npcs.title`), qu'elle laisse en place sans les lire.
+- `0013` à `0020` : ajustements de données (porte la nuit, coutumes du village dans `0014`, relève, ordres, salutations).
+
+### Ajouter un métier
+
+1. Une ligne dans `village_roles` (id, libellé, description du métier, `gives_missions`, `reports_daily`).
+2. Des lignes dans `npcs` avec `village_id`, `role`, `reports_to`, `persona`, `home`.
+3. Les lieux sont déclarés par le client dans `world_sync`, jamais en base.
+4. Des lignes de gabarit (`user_id` à `NULL`) dans `village_assignments` et `village_instructions`.
+
+Le tout dans une migration de données (`pnpm migrate`), puis **redémarrer `api-game`** : `npcStore` et l'annuaire du village gardent les PNJ en cache.
+
+## Variables d'environnement
+
+| Variable | Défaut du code | Compose (prod) | Effet |
+|---|---|---|---|
+| `VILLAGE_DECISIONS` | activé | non transmise | `0` coupe tous les appels LLM du village |
+| `VILLAGE_REFLEXES` | activé | non transmise | `0` coupe la préparation des réflexes |
+| `VILLAGE_DECISIONS_PER_DAY` | `240` | non transmise | plafond d'appels par jour de jeu et par joueur, essais de correction compris |
+| `VILLAGE_FLOOR_CALLS_PER_DAY` | `80` | non transmise | plafond de l'arbitre de parole par jour de jeu et par joueur |
+| `VILLAGE_LLM_MODEL` | modèle OpenAI du chat | `gpt-6-luna` | modèle OpenAI des décisions et de l'extraction |
+| `VILLAGE_LLM_REASONING` | vide (température 0, graine fixe) | `medium` | effort de raisonnement |
+| `VILLAGE_LLM_SERVICE_TIER` | vide | non transmise | `priority` : environ deux fois plus rapide pour deux fois le prix |
+| `VILLAGE_SPEECH_MS_PER_CHAR` | `50` | non transmise | temps compté pour dire une réplique (12 s au plus) |
+| `VILLAGE_SCENE_GATHER_MS` | `2500` | non transmise | délai de regroupement des événements d'une scène |
+| `VILLAGE_ANTICIPATION_MIN_MS` | `20000` | non transmise | intervalle minimal entre deux anticipations d'un même villageois |
+
+Les clés et le modèle Groq de secours sont ceux du chat (`OPENAI_API_KEY`, `LLM_API_KEY`, `CHAT_LLM_MODEL`).
+
+## Pièges
+
+- **Ne pas coder de décision.** Une demande du type « si le garde est absent, le bras droit le remplace » se traite en exposant le fait dans le prompt, jamais par un `if`.
+- **En prod, les interrupteurs de coût ne passent pas** : le compose ne transmet à `api-game` que `VILLAGE_LLM_MODEL` et `VILLAGE_LLM_REASONING`. Poser `VILLAGE_DECISIONS=0` dans `infra/.env` n'a aucun effet ; il faut l'ajouter au bloc `environment` d'`api-game` dans `infra/docker-compose.yml`.
+- **La doc de référence et le `CLAUDE.md` du backend sont en retard sur le code** : ils annoncent 8 verbes, 4 par décision et un plafond de 60 ; le code (vérifié le 2026-12-15) a 13 verbes, 8 par décision et un plafond par défaut de 240.
+- **Migration avant le service** : démarré avant `0012`, `api-game` se comporte comme s'il n'y avait pas de village et réessaie chaque minute ; une connexion ouverte avant reste hors village jusqu'à sa fermeture. D'où le redémarrage après migration.
+- **Un joueur déjà initialisé ne reçoit pas les nouvelles lignes du gabarit**, sauf par `clear_history`.
+- **Rien n'a été exécuté contre une vraie base ni un vrai modèle** au 2026-11-28 (dernière mention dans `CLAUDE.md`, rien de plus récent trouvé) : les tests simulent le pool Postgres et le client LLM, le SQL de `0012` n'a été vérifié que par l'analyseur de Postgres, et `scripts/e2e-village.mjs` est écrit mais n'a pas été lancé.
+
+## Voir aussi
+
+- [api-game](/docs/backend/services/api-game)
+- [Voice pipeline](/docs/backend/voice-pipeline)
+- [Base de données](/docs/backend/services/database)
+- [Variables d'environnement](/docs/backend/env)
+- [CI, tests et protection de branche](/docs/backend/ci-qualite)

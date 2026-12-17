@@ -3,13 +3,16 @@ import http from "http";
 import { config } from "dotenv";
 import type { IncomingMessage } from "http";
 import type { Duplex } from "stream";
+import { parseAudioClientMessage } from "./audioMessage.js";
 import { VoicePipeline } from "./voicePipeline.js";
 import { assertJwtSecretConfigured, userFromJwtPayload, verifyToken } from "./auth.js";
 import { ConversationStore } from "./conversationStore.js";
 import { GlossaryStore, loadGlossaryEvent } from "./glossaryStore.js";
+import { startHeartbeat } from "./heartbeat.js";
 import { HttpRouter, sendJson } from "./httpRouter.js";
 import { getNpc } from "./npcStore.js";
 import { ChatEngine } from "./providers/chatEngine.js";
+import { chatProviders } from "./chatModels.js";
 import { buildSystemPrompt } from "./systemPrompt.js";
 import { applyDeterministicMissionActions } from "./missionTool.js";
 import { acquireMissionState, releaseMissionState, parseMissionSync, parseInventorySync, parsePlayerSync, type MissionState } from "./missionState.js";
@@ -17,84 +20,81 @@ import { generateDungeonExtension, type CatalogItem } from "./dungeonExpansion.j
 import { QuestGenerator } from "./questGenerator.js";
 import { registerQuestRoutes } from "./questRoutes.js";
 import { QuestStore } from "./questStore.js";
+import {
+  afterVillageTurn,
+  handleVillageEvent,
+  handleWorldSync,
+  loadVillageView,
+  onTextClosed,
+  onTextConnected,
+  resetVillage,
+  resolveMembership,
+} from "./villageService.js";
+import { DEFAULT_VILLAGE_ID, type VillageMembership } from "./villageTypes.js";
+import { clearConversation, handleSay, parseRouting, setRouting } from "./villageConversation.js";
 import type { AuthenticatedUser, ChatMessage, Npc } from "./types.js";
 
 config({ path: "../../infra/.env" });
 
 assertJwtSecretConfigured();
 
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
-
 // Generation d'extension en cours par joueur (une seule a la fois, l'appel LLM prend plusieurs secondes).
 const expansionInFlight = new Set<string>();
 // Sans etat : une seule instance pour tous les joueurs (le glossaire se lit en base a chaque demande).
 const glossaryStore = new GlossaryStore();
 
-function startHeartbeat(ws: WebSocket): void {
-  let interval: NodeJS.Timeout;
-  ws.on("close", () => clearInterval(interval));
-
-  interval = setInterval(() => {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.ping();
-    } else {
-      clearInterval(interval);
-    }
-  }, 30000);
+// Moteur de chat unifie texte + vocal : les deux canaux prennent fournisseurs et modeles de
+// chatProviders(npc), seul endroit ou npcs.llm_model est consomme.
+function makeChatEngine(npc: Npc): ChatEngine {
+  return new ChatEngine(chatProviders(npc));
 }
-
-// Moteur de chat unifie texte + vocal : OpenAI en primaire, Groq en secours (ordre fixe dans
-// ChatEngine.respond(), pas ici) — OPENAI_FALLBACK_MODEL nomme donc le modele PRIMAIRE.
-// Modele dedie au chat (function-calling fiable) — distinct du LLM_MODEL du generateur de quetes.
-// Sans OPENAI_FALLBACK_MODEL, ce canal /text tourne sur gpt-4o-mini la ou /audio (voicePipeline.ts)
-// retombe sur le default interne de ChatEngine, gpt-5.4-mini.
-const chatEngine = new ChatEngine({
-  groqApiKey: process.env.LLM_API_KEY,
-  groqBaseUrl: process.env.LLM_BASE_URL,
-  groqModel: process.env.CHAT_LLM_MODEL || "llama-3.3-70b-versatile",
-  openaiApiKey: OPENAI_API_KEY,
-  openaiModel: process.env.OPENAI_FALLBACK_MODEL || "gpt-4o-mini",
-});
 
 async function handleTextConnection(
   websocket: WebSocket,
   user: AuthenticatedUser,
   npc: Npc,
+  member: VillageMembership | null,
 ): Promise<void> {
   console.log(`Client connected to text endpoint (user: ${user.username}, npc: ${npc.id})`);
   startHeartbeat(websocket);
 
   const store = new ConversationStore({ maxHistory: 20 });
+  const chatEngine = makeChatEngine(npc);
   // Etat des missions partage avec le canal vocal du meme joueur (cf. missionState.ts).
-  const missionState = acquireMissionState(user.id, npc.id);
+  const missionKey = member?.missionKey ?? npc.id;
+  const villageId = member?.villageId ?? DEFAULT_VILLAGE_ID;
+  const missionState = acquireMissionState(user.id, missionKey);
 
   websocket.on("message", async (message) => {
     const userText = message.toString().trim();
     if (!userText) return;
 
     // Messages de controle JSON du client (ex: mission_sync, clear_history) — ne passent jamais par le LLM.
-    if (userText.startsWith("{") && handleTextControlMessage(websocket, user, npc, missionState, store, userText)) {
+    if (userText.startsWith("{") && handleTextControlMessage(websocket, user, npc, missionState, store, userText, villageId)) {
       return;
     }
     console.log(`[text ${user.username}/${npc.id}] user: ${userText}`);
 
     // Recharge l'historique partage a CHAQUE tour -> sync live vocal<->texte.
     let history: ChatMessage[] = [];
+    const villagePromise = loadVillageView(user.id, member);
     try {
       history = await store.loadRecent(user.id, npc.id);
     } catch (err) {
       console.error(`[text ${user.username}/${npc.id}] history load failed:`, (err as Error)?.message ?? err);
     }
+    const village = await villagePromise;
+    const givesMissions = village ? village.role.givesMissions : member ? member.givesMissions : true;
 
     // Regles DETERMINISTES : le CODE confie/valide les epreuves (garanties demo), le LLM annonce.
-    const actions = applyDeterministicMissionActions(missionState);
+    const actions = givesMissions ? applyDeterministicMissionActions(missionState) : { events: [], notes: [] };
     for (const ev of actions.events) {
       if (websocket.readyState === WebSocket.OPEN) { websocket.send(JSON.stringify(ev)); }
       console.log(`[text ${user.username}/${npc.id}] ${ev.type} ${ev.missionId ?? "-"} (auto)`);
     }
 
     const messages = [
-      { role: "system" as const, content: buildSystemPrompt(npc, missionState.all(), missionState.getInventory(), missionState.getPlayer()) },
+      { role: "system" as const, content: buildSystemPrompt(npc, givesMissions ? missionState.all() : [], missionState.getInventory(), missionState.getPlayer(), village) },
       ...history,
       { role: "user" as const, content: userText },
       ...actions.notes.map((n) => ({ role: "system" as const, content: n })),
@@ -115,16 +115,21 @@ async function handleTextConnection(
     store
       .appendTurn(user.id, npc.id, userText, reply, "text")
       .catch((err) => console.error(`[text ${user.username}/${npc.id}] save failed:`, (err as Error)?.message ?? err));
+
+    afterVillageTurn(user.id, member, userText, reply);
   });
 
   websocket.on("close", () => {
-    releaseMissionState(user.id, npc.id);
+    releaseMissionState(user.id, missionKey);
+    onTextClosed(user.id, websocket);
     console.log(`Client disconnected from text endpoint (user: ${user.username}, npc: ${npc.id})`);
   });
 
   websocket.on("error", (error) => {
     console.log(`Text WebSocket error: ${error}`);
   });
+
+  void onTextConnected(user.id, websocket, villageId, missionState);
 }
 
 /**
@@ -140,6 +145,7 @@ function handleTextControlMessage(
   missionState: MissionState,
   store: ConversationStore,
   raw: string,
+  villageId: string,
 ): boolean {
   let ctrl: { type?: unknown; missions?: unknown };
   try {
@@ -153,6 +159,41 @@ function handleTextControlMessage(
     const missions = parseMissionSync(ctrl as { missions?: unknown });
     missionState.replaceAll(missions);
     console.log(`[text ${user.username}/${npc.id}] mission_sync -> ${missions.length} mission(s)`);
+    return true;
+  }
+
+  if (ctrl.type === "world_sync") {
+    handleWorldSync(user.id, npc.id, ctrl);
+    return true;
+  }
+
+  if (ctrl.type === "say") {
+    const channel = {
+      userId: user.id,
+      missionState,
+      kind: "text" as const,
+      sendEvent: (event: Record<string, unknown>) => {
+        if (websocket.readyState === WebSocket.OPEN) websocket.send(JSON.stringify(event));
+      },
+    };
+    void handleSay(channel, ctrl)
+      .then((handled) => {
+        if (!handled) console.warn(`[text ${user.username}/${npc.id}] say ignore (forme inconnue)`);
+      })
+      .catch((err) => console.error(`[text ${user.username}/${npc.id}] say failed:`, (err as Error)?.message ?? err));
+    return true;
+  }
+
+  if (ctrl.type === "speech_target") {
+    const routing = parseRouting(ctrl);
+    if (routing) setRouting(user.id, routing);
+    return true;
+  }
+
+  if (ctrl.type === "village_event") {
+    if (!handleVillageEvent(user.id, ctrl, villageId)) {
+      console.warn(`[text ${user.username}/${npc.id}] village_event ignore (forme inconnue)`);
+    }
     return true;
   }
 
@@ -229,6 +270,8 @@ function handleTextControlMessage(
       .clearHistory(user.id)
       .then(() => console.log(`[text ${user.username}/${npc.id}] clear_history -> historique efface`))
       .catch((err) => console.error(`[text ${user.username}/${npc.id}] clear_history failed:`, (err as Error)?.message ?? err));
+    resetVillage(user.id, villageId);
+    clearConversation(user.id);
     return true;
   }
 
@@ -237,7 +280,7 @@ function handleTextControlMessage(
   return true;
 }
 
-function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc: Npc): void {
+function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc: Npc, member: VillageMembership | null): void {
   console.log(`Client connected to audio endpoint (user: ${user.username}, npc: ${npc.id})`);
   startHeartbeat(clientWs);
 
@@ -250,13 +293,10 @@ function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc
     elevenlabsVoiceId: npc.voiceId || process.env.ELEVENLABS_VOICE_ID,
     cartesiaKey: process.env.CARTESIA_API_KEY,
     cartesiaVoiceId: npc.voiceId || process.env.CARTESIA_VOICE_ID,
-    cartesiaModel: npc.ttsModel || process.env.CARTESIA_MODEL || "sonic-2",
+    cartesiaModel: npc.ttsModel || process.env.CARTESIA_MODEL || "sonic-3.6",
     ttsLanguageCode: process.env.TTS_LANGUAGE_CODE || "fr",
 
-    openaiKey: OPENAI_API_KEY,
-    llmApiKey: process.env.LLM_API_KEY || process.env.GROQ_API_KEY,
-    llmModel: process.env.CHAT_LLM_MODEL || "llama-3.3-70b-versatile",
-    llmBaseUrl: process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1",
+    villageMember: member,
   });
 
   pipeline.start().catch((err) => {
@@ -268,29 +308,10 @@ function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc
   });
 
   clientWs.on("message", (message) => {
-    const str = message.toString();
-    if (str === "COMMIT" || str.includes("COMMIT")) {
-      pipeline.onClientCommit();
-      return;
-    }
-    if (str.startsWith("{")) {
-      try {
-        const ctrl = JSON.parse(str) as { type?: string };
-        if (ctrl && typeof ctrl.type === "string") {
-          if (ctrl.type === "audio_config") {
-            void pipeline.onClientAudioConfig(ctrl as { sample_rate?: number; device?: string; bluetooth_hfp?: boolean });
-            return;
-          }
-        }
-      } catch { /* fall through — treat as audio */ }
-    }
-    if (str.length < 100) return;
-    try {
-      const pcm = Buffer.from(str, "base64");
-      if (pcm.length > 0) pipeline.onClientAudio(pcm);
-    } catch (err) {
-      console.warn(`[pipeline ${user.username}] audio decode error:`, (err as Error)?.message ?? err);
-    }
+    const parsed = parseAudioClientMessage(message.toString());
+    if (parsed.kind === "commit") pipeline.onClientCommit();
+    else if (parsed.kind === "audio_config") void pipeline.onClientAudioConfig(parsed.config);
+    else if (parsed.kind === "audio") pipeline.onClientAudio(parsed.pcm);
   });
 
   clientWs.on("close", () => {
@@ -304,7 +325,7 @@ function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc
   });
 }
 
-function main(): void {
+function main(): http.Server {
   const questGenerator = new QuestGenerator();
   const questStore = new QuestStore();
   const router = new HttpRouter();
@@ -321,7 +342,7 @@ function main(): void {
 
       const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
       if (url.pathname === "/text" || url.pathname === "/audio") {
-        console.log(`[http ${ip}] ${req.method} ${req.url} - not a WebSocket upgrade, rejecting`);
+        console.log(`[http ${ip}] ${req.method} ${url.pathname} - not a WebSocket upgrade, rejecting`);
         res.writeHead(426, { "Content-Type": "text/plain", "Upgrade": "websocket" });
         res.end("Upgrade Required");
         return;
@@ -347,7 +368,8 @@ function main(): void {
     const token = url.searchParams.get("token");
     const npcIdParam = url.searchParams.get("npc");
 
-    console.log(`[upgrade ${clientIp}] ${request.method} ${request.url} (host=${request.headers.host})`);
+    // Jamais request.url en clair : sa query porte le JWT du joueur.
+    console.log(`[upgrade ${clientIp}] ${request.method} ${path} npc=${npcIdParam ?? "-"} (host=${request.headers.host})`);
 
     if (!token) {
       console.log(`[auth ${clientIp}] REJECTED ${path}: missing token`);
@@ -378,13 +400,15 @@ function main(): void {
 
     console.log(`[auth ${clientIp}] OK ${path} user=${user.username} npc=${npc.id} token=${tokenPreview}`);
 
+    const member = path === "/text" || path === "/audio" ? await resolveMembership(user.id, npc.id) : null;
+
     if (path === "/text") {
       wss.handleUpgrade(request, socket, head, (ws) => {
-        void handleTextConnection(ws, user, npc);
+        void handleTextConnection(ws, user, npc, member);
       });
     } else if (path === "/audio") {
       wss.handleUpgrade(request, socket, head, (ws) => {
-        handleAudioConnection(ws, user, npc);
+        handleAudioConnection(ws, user, npc, member);
       });
     } else {
       console.log(`[auth ${clientIp}] REJECTED ${path}: unknown endpoint (user=${user.username})`);
@@ -401,13 +425,21 @@ function main(): void {
     console.log(`/audio`);
   });
 
-  process.on("SIGINT", () => {
+  // Docker arrete un conteneur par SIGTERM. Sans fermer les clients, server.close() attend leurs
+  // connexions sans fin et le conteneur finit tue (SIGKILL) au bout du delai de grace.
+  const shutdown = (): void => {
     console.log("Stopping WebSocket server.");
+    for (const client of wss.clients) client.close(1001, "server shutting down");
     server.close(() => {
       console.log("Server stopped.");
       process.exit(0);
     });
-  });
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+
+  return server;
 }
 
-main();
+// Exporte pour les tests d'integration, qui doivent pouvoir fermer le serveur.
+export const server = main();

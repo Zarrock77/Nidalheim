@@ -1,0 +1,55 @@
+---
+title: Forêt PCG
+---
+
+# Forêt PCG de MainLevel
+
+La forêt de `MainLevel` (sapins, bouleaux, buissons, herbe, rochers) est générée par le graphe PCG **`PCG_Forest`**
+(`Content/Nidalheim/Maps/PCG/`). Habillage du monde, **extension** hors périmètre beta comme le village et l'eau.
+
+Référence technique (réglages du graphe, chiffres, pièges) : `client/Tools/Environment/PCG/CLAUDE.md`. Marche à suivre :
+`client/Tools/Environment/PCG/README.md`. Pour Claude Code : skill [`nidalheim-pcg`](/docs/skills).
+
+## Principe
+
+- Le volume `PCG_Forest` couvre **tout le terrain** (4 km de côté). Son composant est **partitionné** en 256 cellules
+  de 256 m, générées **dans l'éditeur** et enregistrées avec la carte : rien n'est généré en jeu, World Partition charge
+  les cellules comme le reste.
+- Environ **1,94 million d'instances** (au 2026-12-15) : ~86 000 arbres, le reste en buissons, herbe et rochers.
+- **Altitude** : la végétation se raréfie entre 290 et 350 m ; au-dessus, il ne reste que la neige.
+- **Pente** : pas d'arbre au-delà de 35°, rien au-delà de 40° (mesuré par un rayon vers le terrain, la normale du terrain
+  lue par PCG n'étant pas fiable ici).
+- **Distances d'affichage** réglées par type (herbe ~60 m, buissons ~120 m, rochers ~300 m, arbres ~500 m) : sans elles
+  la forêt saturait le GPU.
+- **Buissons à baies** (sorbier, genévrier, if) : 5 % des buissons de la forêt. Ils ne sont cueillables qu'au village.
+
+## Zones dégagées
+
+La forêt évite les zones marquées par des **splines de dégagement**, sans toucher au graphe :
+
+| Tag | Forme | Effet | Exemples |
+|---|---|---|---|
+| `TownOutside` | spline **fermée** | vide l'intérieur, plus ~25 m autour | village, rempart, entrée du donjon, lacs et étangs |
+| `Water` | spline **ouverte** | vide ±20 m autour de la ligne | rivières ; trois lignes (axe et rives) pour le grand fleuve |
+
+**Ajouter une zone** : dupliquer `Donjon_Degagement` (dossier `Foret/Degagements`), garder le tag et la boucle fermée,
+déplacer ses points, régénérer, enregistrer.
+
+Les splines `Road` et `Street` ne dégagent probablement rien hors des zones `TownOutside` (leur chaîne multiplie une
+étendue nulle) : non mesuré, pas corrigé.
+
+## Régénérer
+
+Avec les outils Python de `client/Tools/Environment/PCG/` (`run_in_editor.py`, `pcg_forest.py`), éditeur ouvert sur
+`MainLevel` : charger les 256 cellules, `repartition()`, attendre un compte stable (255 cellules pleines sur 256), vérifier
+(`check()`, `slope()`), puis `save()`, qui n'enregistre **que** le graphe, le volume et les cellules.
+
+## Pièges à connaître
+
+- **Jamais « Tout enregistrer » après une génération** : elle marque les 256 morceaux de terrain comme modifiés sans
+  changer leur relief ; les enregistrer pollue le changelist.
+- **Éditeur au premier plan** pendant la génération : en arrière-plan, elle peut rester bloquée à 0 cellule.
+- **`generate()` garde parfois son cache** : préférer `repartition()`, et le relancer s'il reste à 0 cellule pleine.
+- **Après un redémarrage, l'éditeur ne charge que ~24 cellules** : tout charger avant de régénérer.
+- **Un compte stable n'est pas toujours complet** : le comparer au dernier total connu avant d'enregistrer.
+- **Un seul éditeur** ouvert sur le projet.

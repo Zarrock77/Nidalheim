@@ -10,6 +10,7 @@
     "dev": "tsx watch src/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest",
+    "test:coverage": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --coverage",
     "test:watch": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --watch"
   },
   "keywords": [],
@@ -21,13 +22,8 @@
     "jsonwebtoken": "^9.0.3",
     "openai": "^6.21.0",
     "pg": "^8.13.1",
-    "nidalheim-voice-turn-pipeline": "github:Zarrock77/NidalheimVoiceTurnPipelineBackendNodejs#3789b47",
-    "ws": "^8.19.0"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "nidalheim-voice-turn-pipeline"
-    ]
+    "nidalheim-voice-turn-pipeline": "^0.1.0",
+    "ws": "^8.22.0"
   },
   "devDependencies": {
     "@jest/globals": "^29.7.0",

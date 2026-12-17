@@ -78,6 +78,76 @@
       "when": 1791277368008,
       "tag": "0010_olaf_codex",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1792935638429,
+      "tag": "0011_npc_voices",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795898007826,
+      "tag": "0012_village_organisation",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795956804938,
+      "tag": "0013_village_gate_night",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795958600581,
+      "tag": "0014_village_customs",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1795967128230,
+      "tag": "0015_village_gate_custom",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1795972625196,
+      "tag": "0016_village_relief",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795976225196,
+      "tag": "0017_village_gate_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795979825196,
+      "tag": "0018_village_intruder_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795983425196,
+      "tag": "0019_village_intruder_now",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795987025196,
+      "tag": "0020_village_greetings",
+      "breakpoints": true
     }
   ]
 }

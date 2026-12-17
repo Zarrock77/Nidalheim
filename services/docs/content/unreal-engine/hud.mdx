@@ -37,12 +37,13 @@ UNidalheimPlayerHUDWidget          (HUD GAS — créé par ANidalheimPlayerContr
     │    └─ UNidalheimAbilityWidget × N  +  UNidalheimEmptyAbilityWidget × (complément)
     ├─ UNidalheimCrosshairWidget      (centre — visible si arme à distance, hors visée)
     ├─ AimDot (UImage)                (centre — visible en mode visée)
-    └─ UNidalheimPlayerVitalsWidget   (bas-gauche : vie / stamina / faim / soif + avatar)
+    ├─ UNidalheimPlayerVitalsWidget   (haut-gauche : vie / stamina / faim / soif + avatar)
+    └─ colonne haut-droite, invite d'interaction, buffs d'élixir, boussole, bulle d'aide, barre de dépeçage / cuisson
 
 UNidalheimHUDWidget                (HUD inventaire — porté de WBP_HUD)
   CanvasPanel
     ├─ UNidalheimInventoryWidget      (bas-droite, masqué par défaut, touche I)
-    └─ UNidalheimHotbarWidget         (bas-centre)
+    └─ UNidalheimQuickAccessWidget    (accès rapide)
 ```
 
 `UNidalheimStatusWidget` et `UNidalheimStatusEffectWidget` existent mais ne sont rattachés à aucune des deux racines dans le code C++ lu (voir leur section).
@@ -75,7 +76,7 @@ void UNidalheimPlayerHUDWidget::RefreshCrosshairState()
 
 ## NidalheimHUDWidget — conteneur inventaire / hotbar
 
-Seconde racine, portée de `WBP_HUD`. Compose le panneau d'inventaire (`UNidalheimInventoryWidget`, ancré bas-droite, masqué par défaut) et la hotbar (`UNidalheimHotbarWidget`, bas-centre).
+Seconde racine, portée de `WBP_HUD`. Compose le panneau d'inventaire (`UNidalheimInventoryWidget`, ancré bas-droite, masqué par défaut) et l'accès rapide (`UNidalheimQuickAccessWidget`).
 
 - **Affiche** : inventaire + hotbar.
 - **Données** : délègue aux widgets enfants. `ToggleInventory()` (touche I via `ANidalheimPlayerController::ToggleInventory`) relaie à `Inventory->ToggleVisibility()` ; l'animation de slide est gérée par le widget inventaire lui-même.
@@ -236,8 +237,17 @@ tant que `bInitialized` est faux (sinon tout l'inventaire défilerait au lanceme
 quantité annoncée est celle **réellement entrée**, pas celle offerte — un stack plafonné ne ment pas.
 
 La barre de progression de dépeçage se branche sur `UNidalheimSkinnableComponent::OnSkinProgress` /
-`OnSkinEnded` (voir [IA ennemie & animale](/docs/unreal-engine/ai-enemy)) — les délégués existent,
-le widget reste à écrire.
+`OnSkinEnded` (voir [IA ennemie & animale](/docs/unreal-engine/ai-enemy)) : c'est `SkinProgressBar` du HUD GAS, qui sert
+aussi à la cuisson au feu de camp.
+
+## Mises à jour (2026-12)
+
+- Le HUD GAS construit aussi l'**invite d'interaction** (`BuildInteractPrompt`), les **buffs d'élixir** actifs
+  (`BuildActiveBuffs`), la **boussole** (`NidalheimCompassComponent` / `Widget`) et la **bulle d'aide**
+  (`NidalheimControlHints*`).
+- Style du HUD : `UI/HUD/NidalheimHUDStyle.h` (distinct du style des menus).
+- Défaut connu : le fil des gains devenait muet après la première mort (`client/Source/Nidalheim/System/CLAUDE.md`) ; un
+  `RemoveDynamic` a été ajouté depuis, **à vérifier en jeu**.
 
 ## Voir aussi
 

@@ -15,6 +15,12 @@ export default {
   chat: "Chat & UI",
   persistence: "Persistance & systèmes de jeu",
   "rpg-guide": "Guide RPG (level design)",
+  "forest-pcg": "Forêt PCG",
+  water: "Eau (rivières, lacs)",
+  village: "Village et remparts",
+  crafting: "Craft et élixirs",
+  bestiary: "Bestiaire et glossaire",
+  "menus-settings": "Menus et réglages",
   commandlets: "Commandlets éditeur",
   conventions: "Conventions",
 };

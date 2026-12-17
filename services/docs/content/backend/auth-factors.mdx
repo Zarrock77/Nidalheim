@@ -1,0 +1,110 @@
+---
+title: Facteurs forts (TOTP, passkeys)
+---
+
+# Facteurs forts (TOTP, passkeys)
+
+`api-auth` propose deux facteurs forts : un **TOTP** (application d'authentification, plus des codes de secours) qui s'ajoute au mot de passe, et des **passkeys** (WebAuthn) qui le remplacent. Les comptes sans facteur ne voient aucun changement. Les comptes `admin` doivent en avoir un pour ouvrir la [console](/docs/backend/services/admin). Tables : `user_mfa`, `mfa_backup_codes`, `mfa_challenges`, `webauthn_credentials`, `webauthn_challenges` (migration `0008_auth_factors`).
+
+## Connexion en deux temps (TOTP)
+
+```
+POST /login { username, password }
+  ├─ pas de TOTP confirmé → { user, accessToken, refreshToken }   (inchangé)
+  └─ TOTP confirmé        → { mfaRequired: true, mfaToken, expiresIn, methods }
+                                │
+POST /mfa/verify { mfaToken, code }  ──▶ { user, accessToken, refreshToken, method }
+```
+
+- `methods` vaut `["totp", "backup_code"]` s'il reste des codes de secours, sinon `["totp"]`.
+- Le `mfaToken` n'autorise **rien** d'autre que finir cette connexion-là. Il vit **5 minutes**, meurt à la **5ᵉ erreur** (`attemptsLeft` est rendu à chaque échec) et **seul son SHA-256 est stocké** : une lecture de la base ne permet pas de finir une connexion en cours.
+- Il est consommé **avant** l'émission des jetons : même si la suite échoue, il ne se rejoue pas.
+- Un compte sanctionné entre les deux temps reçoit `403`.
+
+## Routes
+
+| Route | Auth | Rôle |
+|---|---|---|
+| `POST /mfa/verify` | aucune (le `mfaToken` fait foi) | deuxième temps du login |
+| `GET /mfa/status` | Bearer | état des facteurs du compte |
+| `POST /mfa/totp/setup` | Bearer | rend seed, URI `otpauth://` et QR code, **sans rien activer** |
+| `POST /mfa/totp/activate` | Bearer | un code valide active le TOTP et rend les codes de secours, une seule fois |
+| `POST /mfa/totp/disable` | Bearer + **mot de passe** | coupe le TOTP |
+| `POST /mfa/backup-codes` | Bearer + **mot de passe** | régénère les codes de secours |
+| `POST /webauthn/login/options`, `/verify` | aucune | connexion par passkey, sans identifiant ni mot de passe |
+| `POST /webauthn/register/options`, `/verify` | Bearer | enrôler une passkey |
+| `GET`, `PATCH`, `DELETE /webauthn/credentials[/:id]` | Bearer | lister, renommer, supprimer |
+| `DELETE /admin/users/:id/mfa` | admin | retirer tous les facteurs d'un autre compte (journalisé, coupe ses sessions) |
+
+Raisons qui ne se lisent pas dans les signatures :
+
+- **Enrôlement TOTP en deux temps** : tant que `/activate` n'a pas reçu un code valide, la connexion ne change pas. Sinon un enrôlement abandonné (QR jamais scanné) fermerait le compte à son propriétaire.
+- **Désactiver et régénérer redemandent le mot de passe** : ce sont les gestes qui abaissent la sécurité du compte, un access token volé ne doit pas y suffire.
+- **`/webauthn/login/options` ne demande pas d'identifiant** : le navigateur propose les passkeys qu'il connaît pour le domaine, et le serveur ne dit jamais à un anonyme si tel compte a une passkey.
+- **Pas de garde-fou « dernière passkey »** : le mot de passe reste un chemin valide, supprimer toutes ses passkeys n'enferme personne.
+
+## Pourquoi une passkey ne déclenche pas de second temps
+
+La passkey n'est pas un second facteur du mot de passe : c'est un **chemin de connexion distinct**. L'enrôlement impose `residentKey` et `userVerification` à `required`, donc une assertion prouve déjà la possession de l'authentificateur **et** une vérification locale (biométrie ou code). Elle est en plus liée à l'origine, donc insensible à l'hameçonnage, auquel un code à six chiffres reste exposé. Réclamer le TOTP en plus n'apporterait rien. C'est un choix délibéré, pas un trou.
+
+## Stockage
+
+### Seed TOTP chiffré (AES-256-GCM)
+
+Le seed doit être relu pour recalculer le code : bcrypt ne s'applique pas. En clair, un simple dump de la base suffirait à générer des codes valides indéfiniment. `services/secretBox.ts` le chiffre en AES-256-GCM (format `v1.iv.tag.ciphertext`) avec une clé qui vit dans l'environnement, pas dans Postgres.
+
+La clé vient de `MFA_ENCRYPTION_KEY` (32 octets : 64 caractères hex ou base64). **À défaut, elle est dérivée de `JWT_SECRET`** par HKDF-SHA256 (le service démarre et journalise un avertissement).
+
+### Anti-rejeu
+
+Le TOTP suit la RFC 6238 (6 chiffres, pas de 30 s, tolérance d'un pas de chaque côté). Le dernier pas de temps accepté est mémorisé (§5.2) : un code déjà utilisé est refusé, même encore dans sa fenêtre.
+
+### Codes de secours en SHA-256, pas bcrypt
+
+10 codes de 10 caractères tirés au hasard (alphabet sans caractères ambigus), à usage unique, stockés en SHA-256. Leur entropie est élevée : bcrypt n'ajouterait aucune protection contre la force brute, et coûterait cher à chaque essai sur `/mfa/verify`, une route **non authentifiée**. Ce serait offrir un levier de déni de service.
+
+## Limitation de débit
+
+`middleware/rateLimit.ts`, en **mémoire du processus**, fenêtre de 5 minutes, réponse `429` avec `Retry-After` :
+
+| Route | Seuil | Clé |
+|---|---|---|
+| `POST /login` | 30 | par IP |
+| `POST /login` | 10 | par IP + identifiant visé |
+| `POST /mfa/verify` | 20 | par IP |
+| `POST /webauthn/login/*` | 40 | par IP (options et verify partagent le compteur) |
+
+Pourquoi deux compteurs sur `/login` : compter sur le seul identifiant permettrait de verrouiller le compte d'un tiers en se trompant exprès ; compter sur la seule IP laisserait passer le balayage d'un mot de passe courant sur beaucoup de comptes.
+
+Pourquoi en mémoire : un compteur en base transformerait une attaque par force brute en charge Postgres. Contreparties : un redémarrage remet les compteurs à zéro, et **plusieurs répliques ne les partageraient pas**. Le jour où `api-auth` passe à plusieurs instances, ce module est le point à remplacer (Redis, ou `limit_req` de nginx en amont). Les défenses qui ne dépendent pas de cette mémoire restent : bcrypt, le quota de 5 essais par `mfaToken`, l'usage unique des codes de secours.
+
+## Exigence pour les admins et soupape
+
+`requireAdmin` refuse toute route `/admin/*` (`403`, `code: "admin_mfa_required"`) à un admin sans TOTP confirmé ni passkey. La connexion, elle, n'est jamais bloquée : l'admin non équipé se connecte au site et s'enrôle.
+
+Soupape : `ADMIN_MFA_REQUIRED=false` lève cette exigence sans changer le code, pour le jour où plus aucun admin ne peut s'enrôler (site en panne). Elle est lue **une fois au démarrage** et ne désarme que ce contrôle, pas le rôle. Procédure :
+
+1. Sur le VPS, ajouter `ADMIN_MFA_REQUIRED=false` à `~/Nidalheim/infra/.env`.
+2. `docker compose up -d api-auth` (un simple `restart` ne relit pas l'environnement).
+3. Rétablir la situation, puis retirer la ligne et relancer `api-auth`.
+
+## Côté clients
+
+- **Site** : connexion par passkey et saisie du code dans `components/auth/AuthForm.tsx` ; réglages sur **`/settings/security`** (enrôler ou révoquer une passkey, activer le TOTP, régénérer les codes). `@simplewebauthn/browser` est chargé en import dynamique.
+- **Docs et console** : un champ « code » toujours visible sur le formulaire de connexion (voir [Console d'administration](/docs/backend/services/admin)).
+- **Client UE5 : non touché.** Sans navigateur, il reste sur le [device flow](/docs/backend/auth#device-flow-ue5) ; c'est la page web `/device`, où le joueur approuve, qui passe par la connexion forte.
+
+## Pièges
+
+- **Rotation de `JWT_SECRET` sans `MFA_ENCRYPTION_KEY`** : la clé dérivée change, tous les seeds TOTP deviennent illisibles, et chaque compte doit réenrôler son application. Renseigner `MFA_ENCRYPTION_KEY` **avant** toute rotation (deploy.yml l'écrit depuis le secret GitHub du même nom). Changer `MFA_ENCRYPTION_KEY` elle-même a le même effet.
+- **Une clé mal formée ne fait pas échouer le démarrage** : elle n'est lue qu'au premier chiffrement ou déchiffrement, qui lève alors une erreur.
+- **`WEBAUTHN_RP_ID` lie les passkeys au domaine** : le changer **invalide toutes les passkeys** enrôlées. En prod il vaut `nidalheim.com` (en dur dans le compose), ce qui couvre aussi les sous-domaines. Vide, il est déduit de la première origine de `WEBAUTHN_ORIGINS`, puis de `CORS_ORIGINS`.
+- **`WEBAUTHN_ORIGINS` vaut seulement `https://www.nidalheim.com` en prod** : une passkey ne se présente que depuis le site, pas depuis la console ni les docs.
+- **Soupape oubliée** : `deploy.yml` réécrit `infra/.env` entier à chaque déploiement de `main` et n'y met pas `ADMIN_MFA_REQUIRED` ; le compose retombe alors sur `true`. Une soupape posée à la main disparaît donc au déploiement suivant, ce qui est voulu, mais il ne faut pas compter dessus pour durer.
+
+## Voir aussi
+
+- [Authentification](/docs/backend/auth)
+- [Console d'administration](/docs/backend/services/admin)
+- [api-auth](/docs/backend/services/api-auth)
+- [Variables d'environnement](/docs/backend/env)

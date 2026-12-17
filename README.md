@@ -12,7 +12,7 @@ Backend monorepo du jeu **Nidalheim** (UE5, dark fantasy nordique) : authentific
 | Sécurité | Signalement privé — [SECURITY.md](SECURITY.md) |
 | Versions | [CHANGELOG.md](CHANGELOG.md) |
 
-Projet étudiant (EIP Epitech, promo 2027). Les interfaces peuvent changer sans
+Projet étudiant. Les interfaces peuvent changer sans
 préavis tant que la version `1.0.0` n'est pas publiée.
 
 ## Architecture
@@ -45,8 +45,8 @@ nidalheim/
 | Observabilité | Sondes HTTP internes + collecteur systemd (`infra/ops`), lu en lecture seule par la console admin |
 | Auth | JWT HS256, bcrypt 12 rounds, refresh tokens en Redis |
 | Base de données | PostgreSQL 16 (via Drizzle ORM), Redis 7 |
-| IA — text chat | Groq (Llama 3.1 8B) via API OpenAI-compatible |
-| IA — voice chat | Deepgram (STT) → Groq Llama 3.3 70B (LLM) → Cartesia ou ElevenLabs (TTS) |
+| IA — text chat | OpenAI `gpt-5.4-mini` (primaire), Groq `openai/gpt-oss-120b` en secours |
+| IA — voice chat | Deepgram (STT) → OpenAI `gpt-5.4-mini` (LLM, secours Groq `openai/gpt-oss-120b`) → Cartesia ou ElevenLabs (TTS) |
 | Infra | Docker Compose, Nginx, GitHub Actions, GHCR |
 
 ## Démarrage rapide
