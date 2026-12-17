@@ -36,6 +36,8 @@ import type { AuthenticatedUser, ChatMessage, Npc } from "./types.js";
 export interface VoicePipelineConfig {
   deepgramKey?: string;
   debugAudioDump?: boolean;
+  /** Identifiant de session de la connexion, repris dans chaque ligne de journal du pipeline. */
+  sessionId?: string;
 
   ttsProvider?: string;
   elevenlabsKey?: string;
@@ -205,6 +207,7 @@ export class VoicePipeline {
     this.user = user;
     this.npc = npc;
     this.config = config;
+    const sid = config.sessionId ?? "-";
     // Etat des missions partage avec le canal texte du meme joueur (cf. missionState.ts).
     const member = config.villageMember ?? null;
     this.missionKey = member?.missionKey ?? npc.id;
@@ -268,7 +271,7 @@ export class VoicePipeline {
             ready(prepared.npc);
             for (const ev of prepared.events) sendRaw(ev);
             const full = await replierFor(prepared.npc).respond(prepared.messages, { stream: true, onDelta: timedDelta });
-            console.log(`[voice ${user.username}/${prepared.npc.id}] NPC reply: "${full}"`);
+            console.log(`[voice ${sid} ${user.username}/${prepared.npc.id}] NPC reply: "${full}"`);
             return full;
           } finally {
             ready(this.speaker);
@@ -282,14 +285,14 @@ export class VoicePipeline {
         try {
           history = await conversationStore.loadRecent(user.id, npc.id);
         } catch (err) {
-          console.error(`[voice ${user.username}/${npc.id}] history load failed:`, (err as Error)?.message ?? err);
+          console.error(`[voice ${sid} ${user.username}/${npc.id}] history load failed:`, (err as Error)?.message ?? err);
         }
         const village = await villagePromise;
         const givesMissions = village ? village.role.givesMissions : member ? member.givesMissions : true;
         const actions = givesMissions ? applyDeterministicMissionActions(this.missionState) : { events: [], notes: [] };
         for (const ev of actions.events) {
           send({ ...ev });
-          console.log(`[voice ${user.username}/${npc.id}] ${ev.type} ${ev.missionId ?? "-"} (auto)`);
+          console.log(`[voice ${sid} ${user.username}/${npc.id}] ${ev.type} ${ev.missionId ?? "-"} (auto)`);
         }
         const messages = [
           { role: "system" as const, content: buildSystemPrompt(npc, givesMissions ? this.missionState.all() : [], this.missionState.getInventory(), this.missionState.getPlayer(), village) },
@@ -298,7 +301,7 @@ export class VoicePipeline {
           ...actions.notes.map((n) => ({ role: "system" as const, content: n })),
         ];
         const full = await engine.respond(messages, { stream: true, onDelta: timedDelta });
-        console.log(`[voice ${user.username}/${npc.id}] NPC reply: "${full}"`);
+        console.log(`[voice ${sid} ${user.username}/${npc.id}] NPC reply: "${full}"`);
         return full;
       },
       onTurnComplete: async (userText, full) => {
@@ -324,7 +327,7 @@ export class VoicePipeline {
         const file = path.join(dir, `nidalheim-audio-${this.user.username}-${Date.now()}.raw`);
         this._debugStream = fs.createWriteStream(file);
         this._debugStreamPath = file;
-        console.log(`[voice ${this.user.username}] [debug] dumping PCM16LE @ 16kHz mono to ${file}`);
+        console.log(`[voice ${this.config.sessionId ?? "-"} ${this.user.username}] [debug] dumping PCM16LE @ 16kHz mono to ${file}`);
       }
       this._debugStream.write(pcm16Buffer);
     }
@@ -346,7 +349,7 @@ export class VoicePipeline {
     const total = t3 - this._tCommit;
     this._turn += 1;
     console.log(
-      `[latency] npc=${this.npc.id} turn=${this._turn} stt=${stt} llm=${llm} tts=${tts} total=${total}`,
+      `[latency] npc=${this.npc.id} turn=${this._turn} stt=${stt} llm=${llm} tts=${tts} total=${total} session=${this.config.sessionId ?? "-"}`,
     );
     this._tCommit = 0;
   }
@@ -362,7 +365,7 @@ export class VoicePipeline {
     releaseMissionState(this.user.id, this.missionKey);
     if (this._debugStream) {
       this._debugStream.end();
-      console.log(`[voice ${this.user?.username ?? "?"}] [debug] closed PCM dump ${this._debugStreamPath}`);
+      console.log(`[voice ${this.config.sessionId ?? "-"} ${this.user?.username ?? "?"}] [debug] closed PCM dump ${this._debugStreamPath}`);
       this._debugStream = null;
     }
   }
