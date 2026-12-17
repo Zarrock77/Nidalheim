@@ -325,7 +325,7 @@ function handleAudioConnection(clientWs: WebSocket, user: AuthenticatedUser, npc
   });
 }
 
-function main(): void {
+function main(): http.Server {
   const questGenerator = new QuestGenerator();
   const questStore = new QuestStore();
   const router = new HttpRouter();
@@ -437,6 +437,9 @@ function main(): void {
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
+
+  return server;
 }
 
-main();
+// Exporte pour les tests d'integration, qui doivent pouvoir fermer le serveur.
+export const server = main();

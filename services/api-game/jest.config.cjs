@@ -18,6 +18,8 @@ module.exports = {
     "./src/providers/chatEngine.ts": { statements: 85, branches: 70, functions: 80, lines: 88 },
     "./src/auth.ts": { statements: 70, branches: 38, functions: 70, lines: 73 },
     "./src/voicePipeline.ts": { statements: 60, branches: 38, functions: 52, lines: 62 },
+    // Serveur WebSocket (tests/server.test.ts, 2026-11-26) : cible 60 %, mesure 90 % des lignes.
+    "./src/index.ts": { statements: 89, branches: 67, functions: 71, lines: 90 },
   },
   transform: {
     "^.+\\.tsx?$": [
