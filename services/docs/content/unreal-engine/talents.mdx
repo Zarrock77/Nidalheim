@@ -217,7 +217,7 @@ UNidalheimTalentTreeWidget   (menu : 2 grilles Common / Axe + compteur de points
 
 ### Le menu — `UNidalheimTalentTreeWidget`
 
-Construit son visuel en C++ (`RebuildWidget` → `BuildLayout`) : deux colonnes de talents (Common / Axe), une bande de preview du personnage à droite, et un compteur « Talent Points Available: N » en bas. Au `NativeConstruct` il retrouve le composant sur le pawn (`FindComponentByClass`), s'abonne à `OnPointsChanged`, câble les nœuds (`WireTalents`) puis se replie (`Collapsed`).
+Construit son visuel en C++ (`RebuildWidget` → `BuildLayout`) : deux colonnes de talents (Common / Axe), une bande de preview du personnage à droite, et un compteur « Points de rune : N » en bas. Au `NativeConstruct` il retrouve le composant sur le pawn (`FindComponentByClass`), s'abonne à `OnPointsChanged`, câble les nœuds (`WireTalents`) puis se replie (`Collapsed`).
 
 ```cpp
 // Source/Nidalheim/UI/Talents/NidalheimTalentTreeWidget.cpp
@@ -303,6 +303,18 @@ void UNidalheimTalentDescriptionWidget::SetDetails()
 - La section **« Next Level (N) »** (or) et **« Points Required: N »** (orange) ne sont visibles que si la description du niveau suivant existe ; au niveau max (`NextLevel = -1`), elles sont repliées.
 
 Le tooltip est rafraîchi par le nœud : sur `OnTalentsChanged`, `UNidalheimTalentWidget::HandleTalentChanged` appelle à la fois `Refresh()` (le nœud) et `TalentDescriptionPopup->SetDetails()` (le tooltip).
+
+## Mises à jour (2026-12)
+
+- **Origine des points** : chaque niveau gagné donne `TalentPointsPerLevel` points (`UNidalheimExperienceComponent::AddExperience`
+  → `AddTalentPoints`). Les missions du donjon donnent de l'XP (voir [Donjon & missions](/docs/unreal-engine/quests)).
+- **Talents reconstruits en C++** : ils ne viennent pas d'assets `DA_Talent_*` mais de `UNidalheimGameInstance::DiscoverTalents`
+  (voir [Persistance](/docs/unreal-engine/persistence)).
+- **Onglet Compétences du menu en jeu** (`UI/Menu/NidalheimSkillsScreenWidget.cpp`) : trois colonnes (ARC, GÉNÉRAL, ÉPÉE),
+  titre « Points de rune ». `Multi-Shot`, `Piercing Arrow` et `Whirlwind` sont inertes tant que leurs data assets
+  n'existent pas. L'arbre complet reste sur la touche T.
+- L'arbre est en `FInputModeUIOnly` et se ferme par `IA_ToggleTalentTree` (`IMC_Default`) : ne pas l'aligner sur la mise
+  au silence des entrées des autres menus (`client/Source/Nidalheim/UI/CLAUDE.md`).
 
 ## Voir aussi
 

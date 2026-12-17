@@ -6,7 +6,7 @@ title: NPCCharacter
 
 Système des PNJ pilotés par IA. Deux classes complémentaires :
 
-- **`ANidalheimNPCCharacter`** — le "cerveau" : double WebSocket text+audio, identité backend, audio capture/playback
+- **`ANidalheimNPCCharacter`** — le "cerveau", non rendu : identité backend (`NpcId`), jeton d'auth, synchro missions/inventaire et événements de jeu. Le transport (WebSockets, micro, lecture TTS, reconnexion) est délégué à son composant `VoicePipeline` (`UNidalheimVoiceTurnPipelineComponent`, plugin `NidalheimVoiceTurnPipeline`)
 - **`ANidalheimInGameNPC`** — l'instance posée en niveau : InteractionSphere qui déclenche le proximity chat
 
 ## Hiérarchie
@@ -14,7 +14,7 @@ Système des PNJ pilotés par IA. Deux classes complémentaires :
 ```
 ACharacter (Unreal)
 └── ANidalheimCharacterBase           (GAS shared)
-    ├── ANidalheimNPCCharacter        (cerveau, double WebSocket vers api-game)
+    ├── ANidalheimNPCCharacter        (cerveau, WebSockets via le composant VoicePipeline)
     └── ANidalheimInGameNPC           (corps posé en niveau, InteractionSphere)
 ```
 
@@ -41,35 +41,14 @@ L'historique conversationnel est scopé `(user_id, npc_id)` côté Postgres → 
 
 ### Construction de l'URL WebSocket
 
-```cpp
+```
 wss://api-game.nidalheim.com/text?token=<JWT>&npc=<NpcId>
 wss://api-game.nidalheim.com/audio?token=<JWT>&npc=<NpcId>
 ```
 
-`api-game` vérifie le JWT en HS256 avec le `JWT_SECRET` partagé (cf [Auth backend](/docs/backend/auth#jwt-hs256)). Si `npc` est absent ou inconnu, fallback sur le seed `default` inclus dans la migration `0002_*`.
+L'URL est construite par `UNidalheimVoiceTurnPipelineComponent::BuildWsUrl` (plugin), pas par le PNJ. Le composant est générique : l'identifiant s'appelle `AgentId` (le PNJ y recopie son `NpcId`), et les noms des paramètres sont des propriétés (`TokenQueryParam = "token"`, `AgentQueryParam = "npc"`). Les URL de base viennent de `WebsocketTextBaseUrl` / `WebsocketAudioBaseUrl` dans la section `[Nidalheim]` de `DefaultGame.ini` (section = nom du projet), sauf si `TextBaseUrl` / `AudioBaseUrl` sont renseignés sur le composant.
 
-```cpp
-// BuildWsUrl
-FString ANidalheimNPCCharacter::BuildWsUrl(
-    const FString& BaseUrl,
-    const FString& AccessToken,
-    const FString& NpcId)
-{
-    if (BaseUrl.IsEmpty() || AccessToken.IsEmpty()) return BaseUrl;
-    FString Url = BaseUrl;
-    {
-        const TCHAR Joiner = Url.Contains(TEXT("?")) ? TEXT('&') : TEXT('?');
-        Url = FString::Printf(TEXT("%s%ctoken=%s"), *Url, Joiner,
-                              *FGenericPlatformHttp::UrlEncode(AccessToken));
-    }
-    if (!NpcId.IsEmpty())
-    {
-        Url = FString::Printf(TEXT("%s&npc=%s"), *Url,
-                              *FGenericPlatformHttp::UrlEncode(NpcId));
-    }
-    return Url;
-}
-```
+`api-game` vérifie le JWT en HS256 avec le `JWT_SECRET` partagé (cf [Auth backend](/docs/backend/auth#jwt-hs256)). Si `npc` est absent ou inconnu, le serveur retombe sur la ligne `default`.
 
 ### Switcher de PNJ runtime
 
@@ -78,7 +57,7 @@ UFUNCTION(BlueprintCallable, Category = "NPC")
 void SetNpcId(const FString& NewNpcId);
 ```
 
-Closes les deux WebSockets et reopens avec le nouveau `?npc=<id>`. No-op si `NewNpcId == NpcId`.
+Délègue à `VoicePipeline->SetAgentId()`, qui reconnecte les canaux avec le nouveau `?npc=<id>`. Ne fait rien si `NewNpcId` est vide ou égal à `NpcId`.
 
 ## API exposée Blueprint
 
@@ -97,7 +76,7 @@ void StopAudioCapture();
 UFUNCTION(BlueprintCallable, Category = "NPC|Audio")
 void CommitAudioBuffer();
 
-// Events
+// Events (relais des délégués du composant)
 UPROPERTY(BlueprintAssignable, Category = "NPC")
 FOnMessageReceivedSignature OnMessageReceivedDelegate;
 
@@ -107,16 +86,20 @@ FOnUserTranscriptionSignature OnUserTranscriptionDelegate;
 
 ## Pipeline audio
 
-Détails dans [Voice pipeline](/docs/backend/voice-pipeline) côté backend. Côté UE5 :
+Détails dans [Voice pipeline](/docs/backend/voice-pipeline) côté backend. Côté UE5, tout est dans `UNidalheimVoiceTurnPipelineComponent` ; le PNJ ne fait que relayer ses appels (`StartAudioCapture`, `CommitAudioBuffer`…) :
 
-1. **Capture** : la capture push-to-talk passe par **miniaudio** (header vendored `ThirdParty/miniaudio/`, WASAPI), qui ouvre un device au sample rate système avec une latence bien moindre que l'ancien `UAudioCaptureComponent`
-2. **Streaming** : envoi binaire frames PCM au WebSocket `/audio` (le client envoie un `audio_config` au début pour signaler le sample rate)
-3. **Commit** : `CommitAudioBuffer()` envoie un message texte `COMMIT` qui finalise l'utterance côté Deepgram
-4. **Playback** : les frames PCM TTS reçues (24 kHz mono) sont écrites dans un ring buffer miniaudio (`ma_pcm_rb`) lu par un device de playback miniaudio — la lecture ne passe pas par l'AudioMixer UE
+1. **Capture** : miniaudio (WASAPI, Win64 uniquement), dans le plugin (`ThirdParty/miniaudio/`). Le micro est rééchantillonné à `CaptureSampleRate` (48 kHz par défaut), annoncé au serveur par `audio_config`.
+2. **Streaming** : trames PCM16 envoyées sur `/audio`.
+3. **Commit** : `CommitAudioBuffer()` envoie `COMMIT`, qui finalise l'énoncé côté Deepgram.
+4. **Lecture** : TTS fixé à 24 kHz mono, joué par un device miniaudio, sans passer par l'AudioMixer d'UE (latence 150–400 ms évitée).
 
-La capture ET le playback sont donc entièrement gérés par **miniaudio** (latence 150–400 ms évitée vs `UAudioCaptureComponent` + AudioMixer/USynthComponent).
+> ⚠️ `UNidalheimAudioCaptureComponent` et le module `AudioCapture` ont été supprimés. Le plugin est un dépôt MIT miroir (`Zarrock77/NidalheimVoiceTurnPipelinePluginUE5`) : toute modification faite sous Perforce doit y être reportée.
 
-> ⚠️ **Refactor récent** : `UNidalheimAudioCaptureComponent` (et le module `AudioCapture`) ont été **supprimés** — la capture est désormais gérée par **miniaudio** (latence 150–400 ms évitée vs AudioMixer + USynthComponent).
+### Voix 3D
+
+Le PNJ active `bSpatialize` : la voix sort du corps `ANidalheimInGameNPC` de même `NpcId` (le plus proche du joueur), et au village, de celui qui parle (`speaker` de `audio_start`). Le rendu (tête et oreilles mesurées, distance jusqu'à 60 m, obstacles, murs, sol) est fait **dans** le callback miniaudio : passer par l'AudioMixer a déjà été essayé, latence inacceptable. Aucune réverbération dehors : essayée puis rejetée à l'écoute, ne pas y revenir.
+
+Mesurer sans écouter : `NidalheimVoice.Probe <pnj...>` (comment la voix arriverait), `NidalheimVoice.LogScene 1` (niveau à chaque oreille, chaque seconde), `NidalheimVoice.Silent 1` (tout calculé, rien joué). Réglages et état d'écoute : `client/Plugins/NidalheimVoiceTurnPipeline/CLAUDE.md`. Au 2026-12-01, la voix lointaine plus sourde n'a pas encore été écoutée : non validé.
 
 ## Proximity chat (`ANidalheimInGameNPC`)
 
@@ -128,7 +111,7 @@ ANidalheimInGameNPC
   └── NpcId = "olaf"  (configuré en BP)
 
 Joueur entre dans la sphère
-  → ChatSubsystem->ShowChatWithNpc(NpcId)
+  → ChatSubsystem->ShowChatWithNpc(NpcId)   (câblé en Blueprint, pas dans le C++ du PNJ)
   → NPCCharacter->SetNpcId(NpcId) si différent
   → ChatWidget visible
 
@@ -140,45 +123,95 @@ Le NPCCharacter sous-jacent reste connecté ; seule la visibilité de l'UI et l'
 
 ### Création d'un nouveau PNJ
 
-1. **Côté backend** : INSERT dans la table `npcs` côté `services/db` (migration ou seed) avec `id`, `system_prompt`, `voice_id`, `llm_model`
-2. **Côté UE5** : créer un BP qui hérite de `ANidalheimInGameNPC`, set `NpcId` au même identifiant, le poser dans le niveau
-3. Optionnel : ajuster `InteractionRadius` selon la taille de la zone d'interaction souhaitée
+1. **Côté backend : une migration de données**, jamais un INSERT à la main. Modèle : `0011_npc_voices` (`INSERT ... ON CONFLICT DO NOTHING`, puis `UPDATE` pour la voix et la fiche de glossaire), appliquée par `pnpm migrate`. Un INSERT à la main disparaît de toute base reconstruite : c'est arrivé à `olaf` et `sigrid` (insérés en production le 2026-04-25, absents des migrations jusqu'au 2026-10-25).
+2. ⚠️ L'horodatage `when` de l'entrée de journal de la migration doit être **postérieur à la dernière migration appliquée** sur la base visée, sinon drizzle la saute en silence tout en affichant « Migrations complete ».
+3. **Redémarrer `api-game`** : `npcStore` garde les PNJ en cache pour la vie du processus, l'ancienne table reste servie sinon.
+4. **Côté UE5** : poser un `ANidalheimInGameNPC` (ou un Blueprint enfant) dans le niveau, `NpcId` = le même identifiant. Optionnel : `InteractionRadius` (500 cm par défaut), `RoutinePOIs`, `bCanFightBack`.
+5. **Vérifier** en PIE : l'approcher et lui parler ; il répond dans sa persona et garde un historique distinct des autres.
+
+Un villageois (organisation du village) suit une autre recette : voir [Village](/docs/unreal-engine/village).
+
+### PNJ en base
+
+| `npc` | PNJ |
+|---|---|
+| `default` | Olaf, gardien du village (repli des id inconnus) |
+| `olaf` | Olaf, garde du village depuis `0012_village_organisation` (forgeron avant) ; `BP_Olaf` dans `MainLevel` |
+| `sigrid` | Sigrid la sorcière ; `BP_Sigrid` dans `MainLevel` (CL 371) |
+| `ragnvald`, `gunnar`, gardes | Les douze villageois de `0012_village_organisation` (dirigeant, bras droit, dix gardes dont `olaf`), posés en `BP_Villager` |
+
+Chacun a sa propre voix Cartesia (`0011_npc_voices`).
+
+> ⚠️ `BP_Sigrid` réutilise le mesh d'Olaf (`SK_VikingNPC`) : placeholder assumé, le projet n'a aucun mesh féminin assemblé.
 
 ## Lifecycle
 
 ```
-BeginPlay
-  → Init capture audio miniaudio (device WASAPI)
-  → ConnectTextWebSocket / ConnectAudioWebSocket
-       └─ AuthSubsystem->EnsureFreshAccessToken
-              └─ OpenTextSocketWithToken / OpenAudioSocketWithToken
-                     └─ BuildWsUrl + FWebSocketsModule::Get().CreateWebSocket
+Constructeur
+  → VoicePipeline (composant) : bAutoConnect = false, bSpatialize = true
+
+BeginPlay (avant Super::BeginPlay)
+  → VoicePipeline->AgentId = NpcId
+  → VoicePipeline->TokenProvider  = ProvideAccessToken  (→ AuthSubsystem::EnsureFreshAccessToken)
+  → SourceLocationProvider / SpeakerLocationProvider (voix 3D)
+  → abonnement aux délégués du composant (messages, transcription, connexion, événements)
+Super::BeginPlay
+  → VoicePipeline->Connect()   (le composant demande un token frais à chaque canal)
 
 EndPlay
-  → bShuttingDown = true
-  → StopAudioCapture
-  → Close WebSockets
+  → désabonnement du QuestSubsystem
+  → l'EndPlay du composant ferme les sockets et le device audio
 ```
+
+`TokenProvider` doit être posé avant `Connect()`. Le PNJ est spawné et possédé par `UNidalheimChatSubsystem` : ne jamais le spawner ailleurs.
 
 ## Events serveur & synchronisation missions
 
-Sur le canal texte, le PNJ distingue une réplique (texte brut) d'un **event JSON** (message commençant par `{`) — un event n'est jamais affiché dans le chat. Events gérés (`TryHandleServerEvent`, aussi traités sur le canal audio) :
+Sur le canal texte, le PNJ distingue une réplique (texte brut) d'un **event JSON** (message commençant par `{`) — un event n'est jamais affiché dans le chat. Les événements que le composant ne reconnaît pas sortent par `OnUnhandledServerEvent` ; le PNJ traite (sur les deux canaux) :
 
 | Event | Effet client |
 |---|---|
 | `mission_started` | `QuestSubsystem->MarkMissionStarted` → HUD objectifs visible, état persisté |
 | `mission_validation_result` | `MarkMissionCompleted` + consommation de l'objet + demande d'expansion (`dungeon_expand`) |
 | `dungeon_extension` | fusion/validation du plan étendu (`ApplyExtensionInWorld`) → le donjon s'étend en place |
-| `user_transcript` / `user_transcript_partial` | transcription affichée dans le chat |
-| `audio` | chunk PCM TTS → ring buffer de playback |
 
-Dans l'autre sens, le PNJ pousse au backend : `mission_sync` (état des missions, à la connexion et à chaque `OnMissionsChanged`), `inventory_sync` (inventaire entier, à chaque changement), `dungeon_expand` (après une validation), `clear_history` (reset). Détails du flux : [Donjon & missions](/docs/unreal-engine/quests).
+Les événements génériques (`text`, `user_transcript`, `audio_start`, `audio`, `audio_end`) sont traités par le composant lui-même. D'autres abonnés écoutent `OnUnhandledServerEvent` : `village_state` (`UNidalheimVillageSubsystem`), `npc_say` (`UNidalheimChatSubsystem`, sous-titres), `glossary` (`UNidalheimGlossarySubsystem`). Le PNJ ignore ces types sans avertissement ; tout autre type inconnu est consommé avec un warning plutôt qu'affiché comme une réplique.
 
-## Reconnect logic
+Dans l'autre sens, le PNJ pousse au backend : `mission_sync` (état des missions, à la connexion et à chaque `OnMissionsChanged`), `inventory_sync` (inventaire entier, à chaque changement), `dungeon_expand` (après une validation), `clear_history` (reset), `player_sync` (niveau). Le village envoie `world_sync` et `village_event`, le chat `say` / `speech_target`, le glossaire `glossary_request`, tous par `SendRawJson` du même composant. Détails du flux : [Donjon & missions](/docs/unreal-engine/quests).
 
-- **Canal texte** : reconnexion **toutes les 500 ms** tant que la socket n'est pas rétablie (`ScheduleTextReconnect`). Les messages **techniques** (syncs, `dungeon_expand`, `clear_history`) émis pendant une coupure sont mis en file et partent à la reconnexion (`FlushPendingTextSends`). Les **messages de chat du joueur ne sont jamais mis en file** : envoyés hors connexion, ils sont perdus (le joueur réessaie) — un texte rejoué en différé produirait une réponse hors contexte.
-- **Canal audio** : une reconnexion est retentée une fois (`bAudioReconnectAttempted`) après une fermeture serveur.
-- À chaque reconnexion texte : `mission_sync` + `inventory_sync` complets, et reprise d'une extension de donjon manquante (`TryResumeDungeonExpand`).
+## Reconnexion
+
+Gérée par le composant du plugin :
+
+- **Canal texte** : nouvel essai toutes les `TextReconnectDelaySeconds` (0,5 s) tant qu'il n'est pas rétabli. Les messages techniques envoyés par `SendRawJson` pendant une coupure sont mis en file et partent à la reconnexion (`FlushPendingTextSends`) ; `TrySendRawJson` ne met rien en file. Les **messages de chat du joueur ne sont jamais mis en file** : rejoués en différé, ils produiraient une réponse hors contexte.
+- **Canal audio** : un seul nouvel essai après une coupure. Quand le canal texte se reconnecte, il relance aussi l'audio s'il est tombé, sinon les réponses resteraient muettes jusqu'au prochain micro.
+- À chaque reconnexion texte, le PNJ renvoie `mission_sync` + `inventory_sync` complets et reprend une extension de donjon manquante (`TryResumeDungeonExpand`).
+
+## Routine (PNJ vivants)
+
+`ANidalheimNPCRoutineController` (`Source/Nidalheim/NPC/`, posé via `AIControllerClass` sur `ANidalheimInGameNPC`) donne aux PNJ amicaux une vie **locale**, sans appel backend :
+
+- `RoutinePOIs` vide : le PNJ reste figé (comportement historique).
+- Sinon il visite au hasard des `ANidalheimNPCPointOfInterest` (banc, forge, puits…) : jamais le même deux fois de suite, jamais un point occupé (`TryClaim` / `Release`, un PNJ par point). Sur place, il joue `ActivityMontage` pendant un temps tiré entre `MinDwellTime` et `MaxDwellTime` ; sans montage, il jette des regards tranquilles.
+- `NightRoutinePOIs` (ex. son lit) remplace `RoutinePOIs` la nuit (`IsNight()`), évalué seulement au choix d'une nouvelle destination : pas de téléportation en pleine tâche.
+- Le joueur entre dans la sphère : pause, le PNJ lui fait face sans lâcher son point.
+- `RequestMoveTo(Location)` (`BlueprintCallable`) interrompt la routine et tient la position à l'arrivée. C'est le point d'entrée prévu pour un futur tool-call LLM, **pas encore câblé**.
+- Exception : quand le serveur envoie `village_state`, les villageois suivent leurs créneaux (`SetDuty`) au lieu de leurs `RoutinePOIs` (voir [Village](/docs/unreal-engine/village)).
+
+**Locomotion** : `ANidalheimInGameNPC` pose toujours au `BeginPlay` une AnimBP à vélocité (`LocomotionAnimClass`, défaut `VK_ABP_Unarmed`, copie d'`ABP_Unarmed` retargetée sur le squelette du viking). Le mesh est tourné de -90° en C++ (le viking regarde +Y). Un PNJ sur un autre squelette fournit sa propre `LocomotionAnimClass`. La rotation sur place vient de `UNidalheimLocomotionAnimInstance`.
+
+## Riposte
+
+Un PNJ attaqué par le joueur se défend (`bCanFightBack`, vrai par défaut ; le mettre à `false` donne un PNJ pacifiste) :
+
+- Le PNJ écoute l'attribut **`Damage`**, pas `Health` : c'est le seul endroit où l'instigator du coup est encore lisible.
+- Seul le pion du joueur déclenche la riposte. `EnterCombat(Attacker)` prime sur la routine et la conversation ; le PNJ poursuit et frappe avec `DefendAbility` (par défaut `UNidalheimEnemyMeleeAttackAbility`, sans arme).
+- Il abandonne si la cible meurt ou après `DefendDisengageTime` sans nouveau coup.
+- Portée volontairement limitée : pas de réputation ni d'alarme de faction.
+
+## Glossaire
+
+La page Personnages du glossaire (extension) demande la liste au backend par `glossary_request` sur le canal texte du PNJ et reçoit `glossary`. Voir `client/Source/Nidalheim/Glossary/CLAUDE.md`.
 
 ## Voir aussi
 

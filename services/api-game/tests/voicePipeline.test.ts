@@ -1,6 +1,7 @@
 import { jest } from "@jest/globals";
 import type WebSocket from "ws";
 import type { AuthenticatedUser, Npc } from "../src/types.js";
+import type { VillageMembership } from "../src/villageTypes.js";
 
 let capturedConfig: any;
 class FakeSession {
@@ -11,10 +12,22 @@ class FakeSession {
   onClientAudioConfig = jest.fn(async () => {});
   shutdown = jest.fn();
 }
+const voices: string[] = [];
+class FakeCartesia {
+  onAudio = (_: string) => {};
+  onFinal = () => {};
+  onError = (_: Error) => {};
+  constructor(_key: unknown, opts: { voiceId: string }) { voices.push(opts.voiceId); }
+  start = jest.fn(async () => {});
+  beginUtterance = jest.fn();
+  sendText = jest.fn();
+  flush = jest.fn();
+  close = jest.fn();
+}
 jest.unstable_mockModule("nidalheim-voice-turn-pipeline", () => ({
   VoiceTurnSession: FakeSession,
   DeepgramStreamingSTT: class { constructor() {} },
-  CartesiaStreamingTTS: class { constructor() {} },
+  CartesiaStreamingTTS: FakeCartesia,
   ElevenLabsStreamingTTS: class { constructor() {} },
 }));
 
@@ -28,25 +41,54 @@ jest.unstable_mockModule("../src/conversationStore.js", () => ({ ConversationSto
   loadRecent = loadRecent; appendTurn = appendTurn;
 } }));
 const releaseMissionState = jest.fn();
+const acquireMissionState = jest.fn((_userId: string, _key: string) => ({ all: () => [], getInventory: () => [], getPlayer: () => ({ level: 1, maxLevel: 1 }) }));
 jest.unstable_mockModule("../src/missionState.js", () => ({
-  acquireMissionState: () => ({ all: () => [], getInventory: () => [], getPlayer: () => ({ level: 1, maxLevel: 1 }) }),
+  acquireMissionState,
   releaseMissionState,
 }));
-jest.unstable_mockModule("../src/missionTool.js", () => ({
-  applyDeterministicMissionActions: () => ({ events: [{ type: "mission_started", missionId: "m1" }], notes: ["note"] }),
+const applyDeterministicMissionActions = jest.fn(() => ({ events: [{ type: "mission_started", missionId: "m1" }], notes: ["note"] }));
+jest.unstable_mockModule("../src/missionTool.js", () => ({ applyDeterministicMissionActions }));
+const buildSystemPrompt = jest.fn((..._args: unknown[]) => "NPC test prompt");
+jest.unstable_mockModule("../src/systemPrompt.js", () => ({ buildSystemPrompt }));
+const loadVillageView = jest.fn(async (_userId: string, _member: unknown): Promise<unknown> => null);
+const afterVillageTurn = jest.fn();
+jest.unstable_mockModule("../src/villageService.js", () => ({ loadVillageView, afterVillageTurn }));
+const STEN = { id: "sten", voiceId: "voix-sten" } as Npc;
+const routing = { to: "sten", hearers: [{ id: "sten", distance: 3 }, { id: "ulf", distance: 6 }], at: 0 };
+const currentRouting = jest.fn((_userId: string): unknown => null);
+const beginRoutedTurn = jest.fn(async (): Promise<unknown> => ({ responder: "sten", epoch: 1, routing }));
+const prepareReply = jest.fn(async (): Promise<unknown> => ({ npc: STEN, member: null, messages: [{ role: "system", content: "sten" }], events: [] }));
+const finishRoutedTurn = jest.fn();
+const releaseStage = jest.fn();
+jest.unstable_mockModule("../src/villageConversation.js", () => ({
+  acquireStage: jest.fn(async () => releaseStage),
+  attachVoiceOutlet: jest.fn(() => () => {}),
+  beginRoutedTurn,
+  currentRouting,
+  finishRoutedTurn,
+  prepareReply,
+  replierFor: () => ({ respond }),
 }));
-jest.unstable_mockModule("../src/systemPrompt.js", () => ({ buildSystemPrompt: () => "NPC test prompt" }));
 
 const { VoicePipeline } = await import("../src/voicePipeline.js");
 
-beforeEach(() => { respond.mockClear(); appendTurn.mockClear(); loadRecent.mockClear(); releaseMissionState.mockClear(); capturedConfig = undefined; });
+beforeEach(() => {
+  respond.mockClear(); appendTurn.mockClear(); loadRecent.mockClear(); releaseMissionState.mockClear(); capturedConfig = undefined;
+  acquireMissionState.mockClear(); applyDeterministicMissionActions.mockClear(); buildSystemPrompt.mockClear();
+  loadVillageView.mockReset(); loadVillageView.mockResolvedValue(null); afterVillageTurn.mockClear();
+  currentRouting.mockReset(); currentRouting.mockReturnValue(null); beginRoutedTurn.mockClear(); prepareReply.mockClear();
+  finishRoutedTurn.mockClear(); releaseStage.mockClear(); voices.length = 0;
+});
 
-function makePipeline() {
+function makePipeline(villageMember: VillageMembership | null = null) {
   const events: Record<string, unknown>[] = [];
   const ws = { readyState: 1, send: (s: string) => events.push(JSON.parse(s)), close: jest.fn() } as unknown as WebSocket;
-  const pipeline = new VoicePipeline(ws, { id: "u", username: "test" } as AuthenticatedUser, { id: "olaf" } as Npc, {});
+  const pipeline = new VoicePipeline(ws, { id: "u", username: "test" } as AuthenticatedUser, { id: "olaf", voiceId: "voix-olaf" } as Npc, { villageMember, cartesiaKey: "k" });
   return { pipeline, events, ws };
 }
+
+const GUARD: VillageMembership = { villageId: "nidalheim", npcId: "olaf", role: "guard", givesMissions: true, missionKey: "village:nidalheim:role:guard" };
+const SECOND: VillageMembership = { villageId: "nidalheim", npcId: "olaf", role: "second", givesMissions: false, missionKey: "olaf" };
 
 test("onUtterance loads history, applies mission actions, and calls the chat engine", async () => {
   const { events } = makePipeline();
@@ -71,4 +113,103 @@ test("shutdown releases the shared mission state", async () => {
   const { pipeline } = makePipeline();
   pipeline.shutdown();
   expect(releaseMissionState).toHaveBeenCalledWith("u", "olaf");
+});
+
+test("outside the village nothing changes: own mission state, no village view, no extraction target", async () => {
+  makePipeline();
+  await capturedConfig.onUtterance("Bonjour PNJ", () => {});
+  await capturedConfig.onTurnComplete("Bonjour PNJ", "Bonjour.");
+  expect(acquireMissionState).toHaveBeenCalledWith("u", "olaf");
+  expect(loadVillageView).toHaveBeenCalledWith("u", null);
+  expect(buildSystemPrompt.mock.calls[0][4]).toBeNull();
+  expect(applyDeterministicMissionActions).toHaveBeenCalledTimes(1);
+  expect(afterVillageTurn).toHaveBeenCalledWith("u", null, "Bonjour PNJ", "Bonjour.");
+});
+
+test("a guard shares the mission state of his role and speaks with his village view", async () => {
+  const view = { role: { givesMissions: true } };
+  loadVillageView.mockResolvedValue(view);
+  const { pipeline, events } = makePipeline(GUARD);
+  await capturedConfig.onUtterance("Je peux entrer ?", () => {});
+  expect(acquireMissionState).toHaveBeenCalledWith("u", "village:nidalheim:role:guard");
+  expect(loadVillageView).toHaveBeenCalledWith("u", GUARD);
+  expect(buildSystemPrompt.mock.calls[0][4]).toBe(view);
+  expect(events.some((e) => e.type === "mission_started")).toBe(true);
+  pipeline.shutdown();
+  expect(releaseMissionState).toHaveBeenCalledWith("u", "village:nidalheim:role:guard");
+});
+
+test("a villager whose role gives no mission triggers no mission action", async () => {
+  loadVillageView.mockResolvedValue({ role: { givesMissions: false } });
+  const { events } = makePipeline(SECOND);
+  await capturedConfig.onUtterance("Qui commande ici ?", () => {});
+  expect(applyDeterministicMissionActions).not.toHaveBeenCalled();
+  expect(events.some((e) => e.type === "mission_started")).toBe(false);
+  const messages = respond.mock.calls[0][0] as Array<{ role: string; content: string }>;
+  expect(messages.at(-1)).toMatchObject({ role: "user", content: "Qui commande ici ?" });
+});
+
+test("the role of the membership decides when the village view could not be loaded", async () => {
+  makePipeline(SECOND);
+  await capturedConfig.onUtterance("Bonjour", () => {});
+  expect(applyDeterministicMissionActions).not.toHaveBeenCalled();
+  expect(buildSystemPrompt.mock.calls[0][4]).toBeNull();
+});
+
+test("once the turn is stored, it is handed to the village for extraction", async () => {
+  makePipeline(GUARD);
+  await capturedConfig.onTurnComplete("Ouvre la porte.", "Ulf ! Ouvre !");
+  expect(appendTurn).toHaveBeenCalledWith("u", "olaf", "Ouvre la porte.", "Ulf ! Ouvre !", "audio");
+  expect(afterVillageTurn).toHaveBeenCalledWith("u", GUARD, "Ouvre la porte.", "Ulf ! Ouvre !");
+});
+
+test("an addressed villager answers with his own voice, his reply is shown as his, and the turn goes to the village", async () => {
+  currentRouting.mockReturnValue(routing);
+  const { events } = makePipeline();
+  const tts = capturedConfig.ttsRoute.create();
+  const pending = capturedConfig.onUtterance("Sten, je peux entrer ?", () => {});
+  const started = tts.start();
+  const full = await pending;
+  await started;
+  expect(full).toBe("Bonjour.");
+  expect(beginRoutedTurn).toHaveBeenCalledWith("u", routing, "Sten, je peux entrer ?");
+  expect(voices).toEqual(["voix-sten"]);
+  capturedConfig.send({ type: "audio_start", request_id: "r1" });
+  capturedConfig.send({ type: "text", data: "Bonjour." });
+  expect(events).toContainEqual({ type: "audio_start", request_id: "r1", speaker: "sten" });
+  expect(events).toContainEqual({ type: "npc_say", npc: "sten", text: "Bonjour." });
+  expect(events.some((e) => e.type === "text")).toBe(false);
+  await capturedConfig.onTurnComplete("Sten, je peux entrer ?", "Bonjour.");
+  expect(finishRoutedTurn).toHaveBeenCalledTimes(1);
+  expect(appendTurn).not.toHaveBeenCalled();
+  tts.close();
+  expect(releaseStage).toHaveBeenCalledTimes(1);
+});
+
+test("when nobody answers, nothing is said nor stored", async () => {
+  currentRouting.mockReturnValue({ ...routing, to: null });
+  beginRoutedTurn.mockResolvedValueOnce({ responder: null, epoch: 2, routing });
+  const { events } = makePipeline();
+  const full = await capturedConfig.onUtterance("Bonjour ?", () => {});
+  expect(full).toBe("");
+  capturedConfig.send({ type: "text", data: "" });
+  expect(events.some((e) => e.type === "text" || e.type === "npc_say")).toBe(false);
+  await capturedConfig.onTurnComplete("Bonjour ?", "");
+  expect(finishRoutedTurn).not.toHaveBeenCalled();
+  expect(appendTurn).not.toHaveBeenCalled();
+});
+
+test("what the client sends on the audio channel reaches the voice session", async () => {
+  const { pipeline } = makePipeline();
+  const session = (pipeline as unknown as { session: Record<string, jest.Mock> }).session;
+  await pipeline.start();
+  const pcm = Buffer.from([1, 2, 3, 4]);
+  pipeline.onClientAudio(pcm);
+  pipeline.onClientCommit();
+  const settings = { type: "audio_config", sample_rate: 48000 };
+  await pipeline.onClientAudioConfig(settings as never);
+  expect(session.start).toHaveBeenCalledTimes(1);
+  expect(session.onClientAudio).toHaveBeenCalledWith(pcm);
+  expect(session.onClientCommit).toHaveBeenCalledTimes(1);
+  expect(session.onClientAudioConfig).toHaveBeenCalledWith(settings);
 });

@@ -1,0 +1,83 @@
+---
+title: CI, tests et protection de branche
+---
+
+# CI, tests et protection de branche
+
+Deux workflows contrôlent chaque PR : `.github/workflows/ci.yml` (typecheck, tests, lint, build) et `.github/workflows/gitleaks.yml` (scan de secrets). Ils produisent **7 checks**, exigés par la protection de `main` et `staging`. Le déploiement (`deploy.yml`) est un troisième workflow, **indépendant** des deux autres.
+
+## Les 7 checks
+
+| Check (nom exact) | Workflow | Ce qu'il lance |
+|---|---|---|
+| `api-auth — typecheck, tests, build` | `ci.yml`, job `backend` | `npm ci`, `typecheck`, `test:coverage`, `build` |
+| `api-game — typecheck, tests, build` | `ci.yml`, job `backend` | idem en pnpm |
+| `site — lint, build` | `ci.yml`, job `web` | `pnpm lint`, `pnpm build` |
+| `docs — lint, build` | `ci.yml`, job `web` | idem |
+| `admin — lint, build` | `ci.yml`, job `web` | idem |
+| `db — typecheck du schéma` | `ci.yml`, job `db` | `pnpm exec tsc --noEmit` |
+| `Scan de l'historique Git` | `gitleaks.yml`, job `scan` | `gitleaks git` sur **tout** l'historique (`fetch-depth: 0`) |
+
+Détails utiles :
+
+- `ci.yml` tourne sur toute PR, sur les push vers `main` et `staging`, et à la main. Node 22, pnpm 10. Un nouveau run annule le précédent sur la même ref.
+- **Aucun secret réel en CI** : `JWT_SECRET` (tests) et `AUTH_SECRET` (builds Next.js) sont tirés au hasard à chaque run. Un build qui passe en local mais casse en CI signale souvent une valeur de prod glissée dans le code.
+- Le résumé de couverture est publié dans le résumé du run, et `coverage-summary.json` gardé 30 jours en artefact.
+- `gitleaks.yml` tourne aussi **chaque lundi à 4 h 17 UTC** : une règle ajoutée entre-temps peut révéler une fuite ancienne. La version du binaire est figée et son SHA-256 vérifié. L'upload SARIF vers l'onglet Security est en `continue-on-error` ; l'échec du job, lui, est bien bloquant.
+
+## Hook pre-commit
+
+À lancer **une fois** après le clone :
+
+```bash
+./scripts/install-git-hooks.sh   # git config core.hooksPath .githooks
+```
+
+`.githooks/pre-commit` scanne les fichiers indexés avec gitleaks (règles `.gitleaks.toml`, exclusions justifiées dans `.gitleaksignore`). Il prend le binaire `GITLEAKS_BIN`, sinon `gitleaks` du PATH, sinon l'image Docker. Secret détecté : commit refusé.
+
+Sans gitleaks ni Docker, le hook **avertit sans bloquer**. Pour rendre cette absence bloquante : `git config nidalheim.gitleaksRequired true`. `git commit --no-verify` ne se justifie que sur un faux positif déjà analysé, et la CI rescannera de toute façon.
+
+Secret poussé : le **révoquer chez le fournisseur** d'abord. Le supprimer du code ne suffit pas, il reste dans l'historique.
+
+## Protection de branche
+
+Depuis le 2026-11-26 sur `main` et `staging` : les 7 checks verts, branche à jour avec sa base, force-push et suppression interdits. Pas encore exigés : une relecture approuvée ; et les admins ne sont pas soumis à la règle (`enforce_admins: false`).
+
+## Tests
+
+Jest + ts-jest en ESM, uniquement dans `api-auth` et `api-game`, fichiers `services/<service>/tests/<module>.test.ts`.
+
+```bash
+cd services/api-auth && npm test        # ou npm run test:coverage
+cd services/api-game && pnpm test       # ou pnpm test:coverage
+```
+
+**Jamais `npx jest`** : les scripts passent `NODE_OPTIONS=--experimental-vm-modules` (via `cross-env`), sans quoi Jest ne charge pas les modules ESM.
+
+Au 2026-12-15 : **8 suites** dans `api-auth`, **24 suites** dans `api-game` (fichiers `*.test.ts`), dont 10 pour l'organisation du village.
+
+### Planchers de couverture
+
+`jest.config.cjs` de chaque service fixe des seuils **globaux** et **par fichier** du chemin critique (parcours d'authentification pour `api-auth` ; `chatEngine.ts`, `auth.ts`, `voicePipeline.ts` pour `api-game`). La CI lance `test:coverage` : un seuil non tenu fait échouer le check. Fixés au niveau mesuré le 2026-10-17.
+
+**On les relève quand on ajoute des tests ; on ne les baisse jamais pour faire passer une PR.** Attention : le « global » de Jest ne compte pas les fichiers qui ont leur propre plancher.
+
+### Ce que les tests ne couvrent pas
+
+- **Les tests d'`api-game` simulent Postgres** (faux pool) : aucun test automatique n'exécute le SQL. Une requête fausse passe la CI. Le SQL se vérifie à la main contre une base jetable, et la PR le dit.
+- Aucun test n'appelle OpenAI, Groq, Deepgram ni Cartesia : clients factices injectés.
+- **Aucun test sur `db`, `site`, `docs` ni `admin`** : typecheck pour `db`, lint et build pour les trois services web.
+
+## Pièges
+
+- **Renommer un job de `ci.yml` ou `gitleaks.yml` bloque toutes les PR** : la protection attend l'ancien nom, qui ne viendra plus jamais. Mettre la protection à jour dans le même temps : `gh api -X PUT repos/Zarrock77/Nidalheim/branches/<branche>/protection`. Même chose pour un nom de matrice (`service`), qui entre dans le nom du check.
+- **`deploy.yml` ne dépend pas de la CI** : un push sur `main` build et déploie en parallèle de `ci.yml`, sans l'attendre. La garantie vient seulement de la protection de branche, et un admin peut la contourner (`gh pr merge --admin`).
+- **Un test qui n'a jamais échoué ne prouve rien** : casser volontairement le code protégé et vérifier qu'il échoue avant de fusionner.
+- ESLint ne couvre que les services web ; pas de Prettier ; fins de ligne mixtes.
+
+## Voir aussi
+
+- [Déploiement](/docs/backend/deploy)
+- [Conventions](/docs/backend/conventions)
+- [Suivi des tâches (Scrum)](/docs/suivi-des-taches)
+- `CONTRIBUTING.md` du backend, sections « Qualité » et « Tests »

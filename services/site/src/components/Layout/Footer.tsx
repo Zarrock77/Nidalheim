@@ -79,7 +79,7 @@ export const Footer: React.FC = () => {
 
       <div className="mx-auto mt-10 flex max-w-[1040px] flex-wrap justify-between gap-3 border-t border-border pt-6">
         <p className="mono-note m-0">
-          &copy; 2026 Nidalheim &mdash; Epitech EIP &middot; open beta
+          &copy; 2026 Nidalheim &middot; open beta
         </p>
         <AssetNote>
           og:image &agrave; produire &middot; 1200&times;630 &middot; mot-marque

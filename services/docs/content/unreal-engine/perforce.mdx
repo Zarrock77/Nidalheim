@@ -10,12 +10,12 @@ Le client UE5 est versionné sous **Perforce**, pas Git. Les `.uasset` (Blueprin
 
 | | |
 |---|---|
-| **Depot** | `main` |
-| **Serveur** | VPS Epitech (déployé via le stack Docker `infra/p4d/` du repo backend, lifecycle séparé du reste du backend) |
-| **Stream** dev local | `JJ_main` (configurable — c'est le nom du workspace côté client P4) |
-| **Chemin local par défaut** | `C:\Users\jj\Perforce\JJ_main\` |
+| **Stream** | `//nidalheim_client/main` |
+| **Serveur** | `p4d` sur le VPS du projet, stack Docker `infra/p4d/` du dépôt backend (cycle de vie séparé du reste du backend) |
+| **Revue de code** | Helix Swarm, sur le même VPS (`infra/p4d/`, procédure dans `infra/p4d/README.md`) |
+| **Workspace de JJ** | `JJ_main`, racine `C:\Users\jj\Nidalheim\client` |
 
-Le `JJ_main` est juste le nom du stream/workspace côté client — chaque dev peut le nommer comme il veut. Le depot lui-même reste `main` côté serveur.
+Le nom du workspace est propre à chaque développeur ; le stream, lui, est commun.
 
 ## Commandes essentielles
 
@@ -25,6 +25,7 @@ p4 add <file>               # marquer un nouveau fichier pour add
 p4 delete <file>            # marquer un fichier pour delete
 p4 revert <file>            # annuler une modif locale (avant submit)
 p4 opened                   # voir tout ce qui est en pending
+p4 opened -a <file>         # qui d'autre a ouvert ce fichier
 p4 change                   # créer un changelist nommé (ouvre l'éditeur)
 p4 reopen -c <CL> <files>   # déplacer des fichiers entre changelists
 p4 submit -c <CL>           # commit + push (Perforce n'a pas de push séparé)
@@ -60,12 +61,8 @@ Si l'intégration Perforce est activée dans `Project Settings > Source Control`
 
 ## Submitting
 
-`Ctrl+Shift+S` ou `File > Submit to Source Control` dans UE Editor :
-- Liste tous les fichiers en pending
-- Demande un message de commit
-- Submit la default changelist
+> ⚠️ **Ne jamais soumettre le changelist par défaut sans l'inspecter.** Il contient souvent les fichiers de niveau (`__ExternalActors__`) d'un coéquipier : le CL 357 a embarqué ainsi des fichiers qui n'étaient pas les siens. Le bouton « Submit » de l'éditeur soumet justement ce changelist par défaut. Toujours passer par un changelist numéroté avec des noms de fichiers explicites.
 
-Côté CLI :
 ```bash
 # Voir ce qui pend
 p4 opened
@@ -80,6 +77,16 @@ p4 reopen -c 42 Source/Nidalheim/Character/NidalheimPlayerCharacter.h \
 # Submit le CL
 p4 submit -c 42
 ```
+
+**Description du changelist** : ce qui change, le pourquoi si le diff ne le dit pas, et l'**URL de l'issue** du tracker. Perforce ne ferme aucune issue : après la soumission, la fermer à la main en citant le numéro (`CL 347`). Documentation et tests vont dans le même changelist que le changement ; ne soumettre qu'une fois les tests verts.
+
+### Fichiers jamais ajoutés
+
+Des `.cpp`/`.h` ou des assets peuvent n'avoir **jamais été ajoutés** à Perforce malgré leur âge apparent. `p4 fstat <file>` répond alors « no such file(s) ». Un tel fichier est déjà modifiable (pas de `p4 edit`) mais il faut un `p4 add`, sinon il ne part pas. Un asset que l'éditeur n'arrive ni à lire ni à supprimer est souvent dans ce cas : vérifier `p4 fstat` avant de s'acharner.
+
+### Fins de ligne
+
+Les fichiers texte du workspace sont en CRLF. Les outils d'édition de Claude Code (et `sed -i` sous Git Bash) les réécrivent en LF : `p4 diff` montre alors le fichier **entier** comme modifié. Avant chaque `p4 submit`, `file -b <f>` doit dire « CRLF » ; sinon `sed -i 's/\r$//; s/$/\r/' <f>`.
 
 ## Resolve de conflits
 
@@ -111,38 +118,36 @@ p4 reopen -c 50 Source/Nidalheim/Character/NidalheimPlayerCharacter.{h,cpp}
 p4 submit -c 50
 
 # CL pour les assets BP
-p4 change   # → CL 51, description "feat(content): wire Enhanced Input in BP_PlayerCharacter"
-p4 reopen -c 51 Content/Nidalheim/Characters/Heroes/BP_PlayerCharacter.uasset
+p4 change   # → CL 51, description "feat(content): wire Enhanced Input in BP_NidalheimMetaHumanPlayer"
+p4 reopen -c 51 Content/Nidalheim/Characters/Player/MetaHuman/BP_NidalheimMetaHumanPlayer.uasset
 p4 submit -c 51
 ```
 
 Avantages :
 - Historique propre (un CL = un changement logique)
-- Rollback ciblé si besoin (`p4 unsubmit -c <CL>`)
+- Rollback ciblé si besoin (`p4 undo @=<CL>` ouvre l'inverse du CL, à soumettre ensuite)
 - Code review plus facile (les diffs sont scopés)
 
-## Files générés à NE JAMAIS committer
+## Fichiers ignorés (`.p4ignore`)
 
-Le `.p4ignore` doit lister :
+`client/.p4ignore` exclut entre autres :
+
 ```
-Binaries/
-Intermediate/
-DerivedDataCache/
-Saved/
-*.suo
-*.user
-.vs/
+Binaries/  DerivedDataCache/  Intermediate/  Saved/  Build/
+.vs/  .idea/  obj/  *.pdb  *.sln  *.suo  *.vcxproj*  *.DotSettings.user
+.claude/   (sauf !.claude/skills/ : les skills partagés de l'équipe sont versionnés)
+__pycache__/  *.pyc  *.blend1  *.blend2
 ```
 
-Ces dossiers sont régénérés à chaque build/run. Les committer pollue inutilement la depot.
+Le fichier fait foi : le lire avant d'ajouter un dossier généré. Les plugins Nwiro sont versionnés en sources seules, leurs `Binaries/` et `Intermediate/` tombent sous ces règles.
 
-## Mannequin assets supprimés
+## Assets de template
 
-> 📌 **Cleanup récent (CL63)** : tous les assets `Content/Nidalheim/Characters/Mannequins/` du template UE5 (Manny + Quinn + 130 anims) ont été supprimés — non utilisés en prod, le `Characters/Heroes/` a son propre `SK_NidalheimCharacter`.
+> 📌 **CL 63** : les assets `Content/Nidalheim/Characters/Mannequins/` (Manny, Quinn, anims) ont été supprimés. Il reste un dossier `Content/Characters/Mannequins/` (à la racine de `Content/`, hors `Nidalheim/`), toujours présent sur disque ; son usage n'a pas été vérifié.
 >
-> **Cleanup récent (CL64)** : `Content/StarterContent/` (Epic starter content : M_Metal_*, P_Fire, T_Fire_SubUV, etc.) supprimé — aucune référence dans les Maps/ ni Source/.
+> **CL 64** : `Content/StarterContent/` avait été supprimé ; il est de nouveau présent dans `Content/` (réajouté au CL 149 d'après l'audit, à vérifier).
 
-Si tu vois encore ces dossiers localement après un `p4 sync`, c'est qu'un fichier était locked par UE Editor au moment du submit — relance UE Editor fermé puis `p4 sync -f` pour forcer.
+Le joueur est `BP_NidalheimMetaHumanPlayer` (voir [PlayerCharacter](/docs/unreal-engine/characters/player)) : `Characters/Heroes/`, `BP_PlayerCharacter` et `SK_NidalheimCharacter` n'existent plus.
 
 ## Voir aussi
 

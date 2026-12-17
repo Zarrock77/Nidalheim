@@ -11,15 +11,16 @@ App **admin-only** : Nextra 4.6 avec catch-all route App Router et NextAuth cred
 - Next.js 16 + Nextra 4.6 + `nextra-theme-docs`
 - NextAuth 5 (credentials provider → `api-auth`)
 - Tailwind 4 (pour les pages hors Nextra)
-- Pagefind pour la search (build uniquement)
+- Pagefind pour la recherche (index généré au build par `postbuild`)
 
 ## Auth
 
-NextAuth avec credentials provider qui parle à `api-auth` :
+NextAuth avec credentials provider qui parle à `api-auth`. Le formulaire porte trois champs — e-mail (ou username), mot de passe et un champ **code** toujours visible — et `authorize` replie en un seul formulaire la connexion en deux temps d'`api-auth` :
 
 ```ts
-// services/docs/src/lib/auth.ts
+// services/docs/src/lib/auth.ts (simplifié)
 Credentials({
+  credentials: { email: {}, password: {}, code: {} },
   async authorize(credentials) {
     const res = await fetch(`${AUTH_API_URL}/login`, {
       method: "POST",
@@ -29,11 +30,22 @@ Credentials({
       }),
     });
     if (!res.ok) return null;
-    const data = await res.json();
+    let data = await res.json();
+    if (data.mfaRequired) {
+      // TOTP armé : second temps avec le code saisi, sinon échec
+      const verified = await fetch(`${AUTH_API_URL}/mfa/verify`, {
+        method: "POST",
+        body: JSON.stringify({ mfaToken: data.mfaToken, code: credentials.code }),
+      });
+      if (!verified.ok) return null;
+      data = await verified.json();
+    }
     return { id: data.user.id, name: data.user.username, email: data.user.email, role: data.user.role, ... };
   },
 }),
 ```
+
+Sans ce second temps, un mainteneur ayant armé son TOTP recevrait un challenge là où NextAuth attend une session, et serait enfermé hors de la documentation. La console d'administration utilise le même formulaire.
 
 Callback `authorized` dans `auth.ts` fait le gate :
 
@@ -46,6 +58,8 @@ authorized({ auth, request }) {
   return true;
 }
 ```
+
+⚠️ Le rôle `admin` ouvre **aussi** la console d'administration (`admin.nidalheim.com`, modération des comptes). Il n'existe **pas de rôle « lecteur »** : donner un compte à une personne extérieure pour lire la doc (le mentor, par exemple), c'est lui donner ce pouvoir.
 
 Référencé depuis `src/proxy.ts` (renommage Next 16 de `middleware.ts`) :
 
@@ -61,53 +75,57 @@ export const config = {
 
 ## Nextra — setup
 
-- **Config** : `next.config.ts` avec `nextra({ search: false, contentDirBasePath: "/docs" })`
+- **Config** : `next.config.ts` avec `nextra({ contentDirBasePath: "/docs" })` (recherche active, réglage par défaut) et `output: "standalone"`
 - **Content** : répertoire `content/` à la racine du package
 - **Catch-all route** : `src/app/docs/[[...mdxPath]]/page.tsx` utilise `importPage` de `nextra/pages` pour rendre le MDX du répertoire `content/`
 - **Layout Nextra** : `src/app/docs/layout.tsx` (navbar, sidebar, footer, search)
 
 ## Recherche
 
-Désactivée en dev (`search={null}` dans le `<Layout>`). La recherche Nextra 4 utilise **pagefind**, qui nécessite un build : `postbuild` script dans `package.json:10` lance `pagefind --site .next/server/app`.
+**Active.** La recherche Nextra 4 utilise **Pagefind**, dont l'index se génère au build : le script `postbuild` de `package.json` lance `pagefind --site .next/server/app --output-path public/_pagefind`. Ni `next.config.ts` ni `src/app/docs/layout.tsx` ne la désactivent.
 
-Pour activer en prod :
-1. Retirer `search={null}` dans `src/app/docs/layout.tsx`
-2. Remettre `search: true` (ou retirer la ligne) dans `next.config.ts`
-3. `pnpm build && pnpm start` — le postbuild générera `public/_pagefind/`
+En `pnpm dev`, l'index n'existe que si un `pnpm build` a déjà tourné : la recherche ne trouve rien sur une copie neuve.
 
 ## Structure du contenu MDX
 
+L'ordre et les titres de la navigation viennent des `_meta.ts` de chaque dossier : une page absente du `_meta.ts` apparaît quand même, en fin de liste. Une nouvelle page s'ajoute donc dans le dossier **et** dans son `_meta.ts`.
+
 ```
 services/docs/content/
-├── _meta.ts                          # nav root : { index, backend, "unreal-engine" }
+├── _meta.ts                          # nav root : index, getting-started, suivi-des-taches, backend, unreal-engine, skills, mentorat
 ├── index.mdx                         → /docs
+├── getting-started.mdx               → /docs/getting-started
+├── suivi-des-taches.mdx              → /docs/suivi-des-taches
+├── skills.mdx                        → /docs/skills
 ├── backend/
-│   ├── _meta.ts                      # nav backend
-│   ├── setup-project.mdx             → /docs/backend/setup-project
-│   ├── architecture.mdx              → /docs/backend/architecture
-│   ├── services/
-│   │   ├── _meta.ts                  # nav services
-│   │   ├── api-auth.mdx              → /docs/backend/services/api-auth
-│   │   ├── api-game.mdx              → /docs/backend/services/api-game
-│   │   ├── database.mdx              → /docs/backend/services/database
-│   │   ├── site.mdx                  → /docs/backend/services/site
-│   │   └── docs.mdx                  → /docs/backend/services/docs
-│   ├── auth.mdx                      → /docs/backend/auth
-│   ├── voice-pipeline.mdx            → /docs/backend/voice-pipeline
-│   ├── deploy.mdx                    → /docs/backend/deploy
-│   └── conventions.mdx               → /docs/backend/conventions
-└── unreal-engine/
-    ├── _meta.ts                      # nav unreal-engine
-    ├── overview.mdx                  → /docs/unreal-engine/overview
-    ├── conventions.mdx               → /docs/unreal-engine/conventions
-    ├── auth.mdx                      → /docs/unreal-engine/auth
-    ├── characters/
-    │   ├── _meta.ts                  # nav characters
-    │   ├── player.mdx                → /docs/unreal-engine/characters/player
-    │   └── npc.mdx                   → /docs/unreal-engine/characters/npc
-    ├── chat.mdx                      → /docs/unreal-engine/chat
-    └── perforce.mdx                  → /docs/unreal-engine/perforce
+│   ├── _meta.ts                      # overview, setup-project, architecture, services, auth, auth-factors,
+│   │                                 # voice-pipeline, village, deploy, ci-qualite, env, conventions
+│   ├── overview.mdx                  → /docs/backend/overview
+│   ├── …                             # une page par entrée du _meta.ts
+│   └── services/
+│       ├── _meta.ts                  # api-auth, api-game, database, site, docs, admin
+│       └── api-auth.mdx …            → /docs/backend/services/<page>
+├── unreal-engine/
+│   ├── _meta.ts                      # une entrée par système du client (overview, perforce, auth, characters, gas…)
+│   ├── characters/                   # player, npc
+│   ├── gas/                          # index, attributes, abilities
+│   └── *.mdx                         → /docs/unreal-engine/<page>
+└── mentorat/
+    ├── _meta.ts                      # écrit à la main
+    ├── index.mdx                     # écrit à la main
+    └── *.mdx                         # GÉNÉRÉS par scripts/sync-mentoring.sh — ne pas éditer
 ```
+
+### Rubrique « Mentorat (Tech 5) »
+
+Les livrables du Track Technique remis au mentor sont des **copies générées** : la source est le dossier `paperase/` du dépôt du tracker. Ne pas éditer les `.mdx` de `content/mentorat/` (sauf `index.mdx` et `_meta.ts`, écrits à la main) : corriger dans `paperase/`, puis :
+
+```bash
+cd services/docs
+./scripts/sync-mentoring.sh <chemin du dossier paperase/ d'un clone du tracker>
+```
+
+Un nouveau document s'ajoute à la table du script **et** à `content/mentorat/_meta.ts`. Le script réécrit ce que MDX refuse dans du Markdown ordinaire (liens entre chevrons, signes de comparaison) et les liens entre documents.
 
 ## Dev
 

@@ -110,7 +110,7 @@ Sous PowerShell : `Copy-Item backend\workspace\CLAUDE.md CLAUDE.md`, et de même
   (`127.0.0.1:5353`). Ils ne répondent que si **l'éditeur Unreal est ouvert** avec les plugins chargés : un
   serveur injoignable veut d'abord dire « éditeur fermé », pas « configuration cassée ». Le fichier ne contient aucun secret.
 
-> **À savoir.** Si tu changes l'un de ces deux fichiers à la racine, mets à jour sa copie dans `backend/workspace/` **dans la même PR**. Voir le `README.md` de ce dossier.
+> **À savoir.** Si tu changes l'un de ces deux fichiers à la racine, mets à jour sa copie dans `backend/workspace/` **dans la même PR** : `workspace/README.md` en fait le miroir versionné de la racine, et une divergence est un défaut de doc à corriger. Vérification rapide depuis `Nidalheim/` : `diff CLAUDE.md backend/workspace/CLAUDE.md` ne doit rien afficher.
 
 ## 5 — Vérifier
 
@@ -134,12 +134,14 @@ p4 info
 
 ## Travailler ensuite
 
-Le suivi des tâches passe par le **GitHub Project** de l'équipe : une issue avant de commencer, fermée par la PR
-(backend) ou à la main avec le numéro de changelist (client). Les branches, commits et pull requests sont décrits
-dans le `CONTRIBUTING.md` du backend.
+Le suivi des tâches passe par le **GitHub Project** de l'équipe : une issue avant de commencer, rangée sous une
+user story du sprint en cours, fermée par la PR (backend) ou à la main avec le numéro de changelist (client). Le
+détail est dans [Suivi des tâches](/docs/suivi-des-taches). Les branches, commits et pull requests sont décrits
+dans le `CONTRIBUTING.md` du backend et dans [Conventions](/docs/backend/conventions).
 
 ## Voir aussi
 
+- [Suivi des tâches](/docs/suivi-des-taches) : GitHub Project, issues, sprints.
 - [Installation locale](/docs/backend/setup-project) : backend, variables d'environnement, migrations, services.
 - [Workflow Perforce](/docs/unreal-engine/perforce) : checkout, changelists, conflits.
 - [Aperçu Unreal Engine](/docs/unreal-engine/overview) : disposition des sources du client.

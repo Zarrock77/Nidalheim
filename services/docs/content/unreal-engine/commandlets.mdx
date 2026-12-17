@@ -4,7 +4,7 @@ title: Commandlets éditeur
 
 # Commandlets éditeur (maintenance d'assets)
 
-Le module runtime `Nidalheim` (`client/Source/Nidalheim/System/`) embarque trois `UCommandlet`
+Le module runtime `Nidalheim` (`client/Source/Nidalheim/System/`) embarque trois `UCommandlet` (AddAimSpinePitch, ResampleBlendSpace, SetMontageSlot)
 dédiés à la **chirurgie d'assets en batch** : ils touchent des propriétés ou des structures d'assets
 (AnimBP, BlendSpace, SkeletalMesh, AnimMontage) que l'API Python de l'éditeur n'expose pas, ou qui
 demandent une retriangulation/recompilation programmatique.
@@ -23,7 +23,6 @@ Ils ne font donc rien dans un build game/client.
 |------------|------|-------------|
 | `NidalheimAddAimSpinePitch` | Injecte la chaîne de visée verticale (variable `AimSpineRotation` + nœuds de conversion d'espace + 3 `ModifyBone` additifs sur `spine_02/03/04`) dans l'AnimGraph, puis recompile/resauve les enfants | `ABP_Unarmed` (+ enfants `ABP_Bow`, `ABP_Sword`) |
 | `NidalheimResampleBlendSpace` | Revalide et reconstruit la triangulation runtime (`BlendSpaceData`) d'un BlendSpace, puis resauve | un `UBlendSpace` (argument `-Asset=`) |
-| `NidalheimRestoreStaffSockets` | Recrée deux sockets perdus avec leurs transforms exacts d'origine, et active `bUsedWithSkeletalMesh` sur un matériau | `SKM_Quinn_Simple` + `MM_MasterMaterialLeartesStudios` |
 | `NidalheimSetMontageSlot` | Change le `SlotName` des pistes d'un ou plusieurs AnimMontage | un ou plusieurs `UAnimMontage` (argument `-Montages=`) |
 
 ## Lancement type
@@ -154,6 +153,18 @@ d'assets : terrain flatten (`NidalheimTerrainFlatten*`), Nanite (`NidalheimEnabl
 lui aussi de `UnrealEd` et n'est jamais lié en build game. Les commandlets décrits ici en sont le
 pendant côté module runtime, regroupés là parce qu'ils visent des assets d'animation/personnage
 proches du code gameplay.
+
+## Module `NidalheimEditor`
+
+Le module éditeur `client/Source/NidalheimEditor/` (jamais lié en build game) porte d'autres commandlets et bibliothèques :
+
+- **Commandlets** : `NidalheimCreateRecipes` (recettes de craft), `NidalheimCreateCreatures` (fiches du bestiaire, `-Force`
+  pour réécrire), `RenderIcon`, `ImportTexture`, `RetargetAnims`, `SetSkeleton`, `CreateBasicMaterial`, `CreatePickupGlow`,
+  `MeshBoundsProbe`, `FloorProbe`, `FlattenSelfTest`.
+- **Bibliothèques** : `PathAuthoring` (commande `Nidalheim.RebuildPaths`), `VillageAuthoring`, `LandscapeRecovery`,
+  `UIAuthoring`, `AnimAuthoring`, `PlayerAnimationSetup`.
+- `Nidalheim.Build.cs` lie aussi `Landscape` (village, rempart) en plus de `UnrealEd`, `AnimGraph` et `BlueprintGraph`.
+- `UnrealEditor-Cmd.exe` n'est pas dans le PATH : chemin complet `C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe`.
 
 ## Voir aussi
 
