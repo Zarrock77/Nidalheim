@@ -97,7 +97,7 @@ jest.unstable_mockModule("../src/villageStore.js", () => ({
   insertFact: async (userId: string, _villageId: string, npc: string, kind: string, payload: Record<string, unknown>, day: number) => {
     player(userId).facts.push({ id: `fact-${nextId++}`, npc, kind, payload, day, createdAt: new Date() });
   },
-  listJournal: async (userId: string, _villageId: string, npcId: string) => player(userId).journal.filter((n) => n.npc === npcId),
+  listJournal: async (userId: string, _villageId: string, npcId: string, limit: number) => player(userId).journal.filter((n) => n.npc === npcId).slice(-limit),
   insertJournal: async (userId: string, _villageId: string, npcId: string, day: number, text: string) => {
     player(userId).journal.push({ npc: npcId, day, text, createdAt: new Date() });
   },
@@ -1076,6 +1076,17 @@ describe("speech reaches only those within earshot", () => {
     const arrived = model.calls.find((c) => c.user.includes("tu viens d'arriver ici : la grande salle"));
     expect(arrived?.system).toContain("- Tu es venu ici (la grande salle) chercher Ragnvald : « La porte a tenu. ».");
     expect(sent).toContainEqual(expect.objectContaining({ type: "village_act", act: "speak", npc: "gunnar", who: "ragnvald" }));
+  });
+});
+
+describe("journal", () => {
+  test("a villager still knows his 40 most recent notes, oldest first", async () => {
+    await service.onTextConnected("u", socket().ws);
+    for (let i = 1; i <= 45; i++) player("u").journal.push({ npc: "olaf", day: i, text: `note ${i}`, createdAt: new Date() });
+    const view = await service.loadVillageView("u", await service.resolveMembership("u", "olaf"));
+    expect(view?.journal).toHaveLength(40);
+    expect(view?.journal[0].text).toBe("note 6");
+    expect(view?.journal.at(-1)?.text).toBe("note 45");
   });
 });
 
