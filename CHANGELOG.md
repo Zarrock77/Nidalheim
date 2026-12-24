@@ -61,6 +61,9 @@ Ce que chaque incrément signifie ici :
 - `.env.example` pour `api-game`, `db`, `site` et `docs`.
 - Ce changelog.
 
+- **Humeur dans la voix des PNJ** (extension) : le PNJ choisit son humeur et sa
+  voix la suit. Inactif jusqu'à la prochaine version du paquet vocal.
+
 ### Modifié
 - **`POST /login` a désormais deux issues** : le couple de jetons habituel, ou
   `{ mfaRequired: true, mfaToken }` si le compte a un second facteur confirmé.

@@ -190,6 +190,35 @@ test("an addressed villager answers with his own voice, his reply is shown as hi
   expect(releaseStage).toHaveBeenCalledTimes(1);
 });
 
+describe("with a voice that can carry an emotion", () => {
+  const setEmotion = jest.fn();
+  const proto = FakeCartesia.prototype as { setEmotion?: unknown };
+  beforeEach(() => { setEmotion.mockClear(); proto.setEmotion = setEmotion; });
+  afterEach(() => { delete proto.setEmotion; });
+
+  test.each([["direct", null], ["routed", routing]])("the mood reaches the voice and never the player (%s turn)", async (_name, route) => {
+    currentRouting.mockReturnValue(route);
+    respond.mockImplementationOnce(async (_messages, options) => { options.onDelta("[angry] "); options.onDelta("Dehors !"); return "[angry] Dehors !"; });
+    makePipeline();
+    const tts = capturedConfig.ttsRoute.create();
+    const heard: string[] = [];
+    const pending = capturedConfig.onUtterance("Je peux entrer ?", (d: string) => heard.push(d));
+    await tts.start();
+    expect(await pending).toBe("Dehors !");
+    expect(heard).toEqual(["Dehors !"]);
+    expect(setEmotion.mock.calls.at(-1)).toEqual(["angry"]);
+    tts.close();
+  });
+
+  test("the next turn starts without the previous mood", async () => {
+    makePipeline();
+    const tts = capturedConfig.ttsRoute.create();
+    await tts.start();
+    expect(setEmotion.mock.calls).toEqual([[null]]);
+    tts.close();
+  });
+});
+
 test("when nobody answers, nothing is said nor stored", async () => {
   currentRouting.mockReturnValue({ ...routing, to: null });
   beginRoutedTurn.mockResolvedValueOnce({ responder: null, epoch: 2, routing });

@@ -261,6 +261,12 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
     jamais. L'id de ligne est fixé avant le premier essai (`ON CONFLICT DO NOTHING`), donc pas de doublon si la confirmation s'est perdue
   - Les écritures d'un joueur passent une par une, `clear_history` compris. La file est en mémoire : un arrêt du processus pendant les
     nouveaux essais perd ces répliques (table d'attente écartée, trop lourde pour ce cas)
+- **Humeur dans la voix (#164, extension)** : le LLM commence sa réponse par `[angry]`, `[calm]`…, la balise est retirée en flux et l'humeur
+  donnée à Cartesia avant le premier mot. `respondWithEmotion` (`emotionTag.ts`) ajoute la consigne ET retire la balise : tout nouveau chemin
+  qui fait parler un PNJ passe par elle, jamais par une consigne posée dans `buildSystemPrompt` (la balise fuiterait ailleurs)
+  - ⚠️ **Inactif tant que `nidalheim-voice-turn-pipeline` reste en `0.1.0`** : `setEmotion` n'existe que sur sa branche `dev`. Sans cette
+    méthode (ou avec ElevenLabs), aucune consigne n'est envoyée et rien ne change. **Effet à l'oreille et latence non vérifiés**
+  - Les voix sont réutilisées d'un tour à l'autre : l'humeur est remise à `null` au début de chaque réplique
 - Chaque PNJ a son propre `system_prompt` + `voice_id` + `llm_model` dans la table `npcs` (cache mémoire process via `npcStore`)
 - **Les trois PNJ sont seedés par migration depuis le 2026-10-25** (`0011_npc_voices`, #248) : `default` (Olaf, gardien du village, voix Antoine), `olaf` (Olaf le forgeron, voix Joris) et `sigrid` (Sigrid la sorcière, voix narratrice). `olaf` et `sigrid` avaient été **insérés à la main en base de production le 2026-04-25** et n'existaient dans aucune migration : une base reconstruite n'aurait eu que `default`. La migration les fige avec `ON CONFLICT DO NOTHING`, donc elle ne touche pas les lignes déjà en place. Depuis `0012_village_organisation`, `olaf` n'est plus forgeron : il est garde du village (même voix, nom « Olaf », fiche de glossaire réécrite), et onze autres villageois existent ; `default` et `sigrid` ne sont pas touchés
 - **Sans `voice_id`, tous les PNJ parlent avec la même voix**, celle de `CARTESIA_VOICE_ID`. C'était le cas des trois jusqu'au 2026-10-25. Les identifiants de voix se prennent dans le catalogue live (`GET https://api.cartesia.ai/voices/?limit=100`, 77 voix françaises), jamais de mémoire, et se valident par un `POST /tts/bytes` avant d'être écrits dans une migration
