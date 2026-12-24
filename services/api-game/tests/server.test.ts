@@ -47,10 +47,10 @@ const respond = jest.fn<(messages: Msg[], options: unknown) => Promise<string>>(
 jest.unstable_mockModule("../src/providers/chatEngine.js", () => ({ ChatEngine: class { respond = respond; } }));
 
 const loadRecent = jest.fn(async () => [] as Msg[]);
-const appendTurn = jest.fn(async (..._args: unknown[]) => {});
+const append = jest.fn(async (..._args: unknown[]) => {});
 const clearHistory = jest.fn(async (_userId: string) => {});
 jest.unstable_mockModule("../src/conversationStore.js", () => ({
-  ConversationStore: class { loadRecent = loadRecent; appendTurn = appendTurn; clearHistory = clearHistory; },
+  ConversationStore: class { loadRecent = loadRecent; append = append; clearHistory = clearHistory; },
 }));
 
 const loadGlossaryEvent = jest.fn(async (_store: unknown, _userId: string) => ({ type: "glossary", entries: [{ npcId: "default" }] }));
@@ -130,7 +130,7 @@ beforeEach(() => {
   invalidateAll();
   respond.mockReset();
   respond.mockImplementation(async () => "Skal, voyageur.");
-  for (const m of [loadRecent, appendTurn, clearHistory, loadGlossaryEvent, generateDungeonExtension]) m.mockClear();
+  for (const m of [loadRecent, append, clearHistory, loadGlossaryEvent, generateDungeonExtension]) m.mockClear();
 });
 afterEach(() => {
   for (const ws of opened.splice(0)) ws.terminate();
@@ -242,8 +242,8 @@ describe("choix du PNJ", () => {
     expect(npcQueries).toEqual(["fantome", "default"]);
     expect(respond.mock.calls[0][0][0].content).toContain("Tu es Olaf");
     // Le tour est range sous l'identifiant RESOLU, pas sous celui demande.
-    await until(() => appendTurn.mock.calls.length === 1, "sauvegarde du tour");
-    expect(appendTurn.mock.calls[0].slice(0, 2)).toEqual([PLAYER.sub, "default"]);
+    await until(() => append.mock.calls.length === 2, "sauvegarde du tour");
+    expect(append.mock.calls[0].slice(0, 2)).toEqual([PLAYER.sub, "default"]);
   });
 
   it("sans parametre npc, le PNJ par defaut repond", async () => {
@@ -273,8 +273,13 @@ describe("canal texte", () => {
     expect(messages[0].role).toBe("system");
     expect(messages).toContainEqual({ role: "assistant", content: "Encore toi ?" });
     expect(messages).toContainEqual({ role: "user", content: "Ou est le donjon ?" });
-    await until(() => appendTurn.mock.calls.length === 1, "sauvegarde du tour");
-    expect(appendTurn).toHaveBeenCalledWith(PLAYER.sub, "sigrid", "Ou est le donjon ?", "Skal, voyageur.", "text");
+    await until(() => append.mock.calls.length === 2, "sauvegarde du tour");
+    expect(append.mock.calls).toEqual([
+      [PLAYER.sub, "sigrid", "user", "Ou est le donjon ?", "text"],
+      [PLAYER.sub, "sigrid", "assistant", "Skal, voyageur.", "text"],
+    ]);
+    expect(loadRecent.mock.invocationCallOrder[0]).toBeLessThan(append.mock.invocationCallOrder[0]);
+    expect(append.mock.invocationCallOrder[0]).toBeLessThan(respond.mock.invocationCallOrder[0]);
   });
 
   it("une panne de l'historique n'empeche pas de repondre", async () => {
@@ -283,11 +288,11 @@ describe("canal texte", () => {
     expect(await chat(ws, "Bonjour")).toBe("Skal, voyageur.");
   });
 
-  it("une panne du LLM renvoie un message d'erreur et ne sauvegarde rien", async () => {
+  it("une panne du LLM renvoie un message d'erreur et ne garde que la replique du joueur", async () => {
     respond.mockRejectedValueOnce(new Error("OpenAI et Groq en panne"));
     const ws = await connected(`/text?token=${token()}`);
     expect(await chat(ws, "Bonjour")).toBe("Error generating response.");
-    expect(appendTurn).not.toHaveBeenCalled();
+    expect(append.mock.calls.map((c) => c[2])).toEqual(["user"]);
   });
 
   it("les messages de controle ne partent jamais au LLM", async () => {

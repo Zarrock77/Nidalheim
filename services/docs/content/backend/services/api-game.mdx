@@ -51,7 +51,7 @@ Un JSON dont le `type` est inconnu est **consommé et journalisé**, jamais tran
 #### Glossaire (extension, page Personnages)
 
 Une entrée = un PNJ **rencontré** par le joueur **et** doté d'une fiche (`npcs.codex_title` et `npcs.codex_description` non vides). La rencontre est
-enregistrée à son premier tour de conversation, texte ou vocal, dans `ConversationStore.appendTurn` (même transaction que le tour). Les dates sont des
+enregistrée à sa première réponse, texte ou vocale, dans `ConversationStore.append`. Les dates sont des
 chaînes ISO 8601 UTC formatées par SQL ; Postgres est supposé tourner en UTC.
 
 ⚠️ La clé est l'identifiant **résolu** du PNJ : un `npc` inconnu retombe sur la ligne `default`, et ses conversations sont rangées sous `default`.
@@ -174,7 +174,7 @@ services/api-game/src/
 ├── missionTool.ts            # Règles déterministes (confier / valider) + notes système
 ├── missionCatalog.ts         # Définitions de tools mission — plus référencé nulle part
 ├── dungeonExpansion.ts       # Génération LLM de l'extension du donjon (+ validation, auto-réparation)
-├── conversationStore.ts      # Persistence chat_messages (loadRecent, appendTurn, clearHistory) + rencontres de PNJ
+├── conversationStore.ts      # Persistence chat_messages (loadRecent, append, clearHistory) + rencontres de PNJ
 ├── glossaryStore.ts          # Entrées du glossaire (PNJ rencontrés + fiche + dernière réplique), event `glossary`
 ├── questGenerator|Store|Routes|Validator|Tags|Types.ts   # Canal REST /quests/* (séparé, non consommé par le client)
 ├── village*.ts               # Organisation du village : service, store, verbes, décisions LLM, conversation de groupe, prompt…

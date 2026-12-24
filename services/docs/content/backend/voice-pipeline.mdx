@@ -14,8 +14,8 @@ L'orchestration générique (ouverture STT, file d'attente, tours sérialisés, 
 
 `services/api-game/src/voicePipeline.ts` (classe `VoicePipeline`) le câble avec la logique Nidalheim par deux callbacks :
 
-- **`onUtterance(userText, onDelta)`** : appelé une fois par tour de parole finalisé. Recharge l'historique, construit le prompt (`buildSystemPrompt`), applique les règles déterministes de missions, puis appelle `ChatEngine.respond(messages, { stream: true, onDelta })`. Chaque delta part au TTS.
-- **`onTurnComplete(userText, full)`** : persiste le tour (`ConversationStore.appendTurn(..., "audio")`) et prévient le village (`afterVillageTurn`).
+- **`onUtterance(userText, onDelta)`** : appelé une fois par tour de parole finalisé. Recharge l'historique, enregistre la réplique du joueur (sans attendre la base), construit le prompt (`buildSystemPrompt`), applique les règles déterministes de missions, puis appelle `ChatEngine.respond(messages, { stream: true, onDelta })`. Chaque delta part au TTS.
+- **`onTurnComplete(userText, full)`** : enregistre la réponse du PNJ (`ConversationStore.append`) et prévient le village (`afterVillageTurn`).
 
 `voicePipeline.ts` fournit aussi les messages d'erreur en français (le paquet a des messages anglais par défaut) et le tri des messages entrants vit dans `src/audioMessage.ts` (`parseAudioClientMessage`, testé).
 
@@ -126,7 +126,7 @@ Quand le joueur parle à un groupe de villageois, le client a annoncé sur `/tex
 
 - La réponse est synthétisée avec **la voix de celui qui parle** : `audio_start.speaker` porte son id, et la synthèse attend que la parole soit libre (un seul locuteur à la fois par joueur).
 - Le texte complet arrive en `npc_say` (`{ npc, text }`) au lieu de `text`.
-- La persistance passe par le village (`finishRoutedTurn`), pas par `appendTurn`.
+- La persistance passe par le village (`prepareReply` pour la réplique du joueur, `finishRoutedTurn` pour la réponse).
 
 Détail dans [Village](/docs/backend/village).
 

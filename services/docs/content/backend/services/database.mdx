@@ -91,9 +91,9 @@ Historique des dialogues PNJ, alimenté par `api-game/src/conversationStore.ts` 
 
 Index composite `idx_chat_messages_user_npc_created` sur `(user_id, npc_id, created_at)` pour servir le `ORDER BY created_at DESC LIMIT 20` de `ConversationStore.loadRecent(userId, npcId)`.
 
-Insertion des paires user+assistant en transaction (`appendTurn`) pour éviter un état désynchronisé si le process crash entre les deux inserts.
+La réplique du joueur est écrite avant l'appel au LLM, celle du PNJ après : si le processus tombe entre les deux, ce que le joueur a dit reste. Une écriture qui échoue est retentée trois fois (250 ms, 1 s, 4 s) puis abandonnée avec une ligne de log ; la réponse au joueur n'attend jamais la base.
 
-`ConversationStore` (`api-game/src/conversationStore.ts`) : `loadRecent(userId, npcId)` (20 derniers messages, ordre chronologique), `appendTurn(userId, npcId, userText, reply, channel)` (tour + rencontre du PNJ, en transaction), `clearHistory(userId)` (tous PNJ confondus, rencontres comprises).
+`ConversationStore` (`api-game/src/conversationStore.ts`) : `loadRecent(userId, npcId)` (20 derniers messages, ordre chronologique), `append(userId, npcId, role, content, channel)` (une réplique, et la rencontre du PNJ sur sa réponse ; écritures d'un même joueur dans l'ordre), `clearHistory(userId)` (tous PNJ confondus, rencontres comprises).
 
 ### `npcs`
 
@@ -119,7 +119,7 @@ Insertion des paires user+assistant en transaction (`appendTurn`) pour éviter u
 
 ### `npc_discoveries`
 
-PNJ rencontrés par un joueur (glossaire en jeu). Écrite par `ConversationStore.appendTurn`, dans la transaction du tour, au premier échange avec le PNJ.
+PNJ rencontrés par un joueur (glossaire en jeu). Écrite par `ConversationStore.append` à la première réponse du PNJ.
 
 | Colonne | Type | Notes |
 |---------|------|-------|
