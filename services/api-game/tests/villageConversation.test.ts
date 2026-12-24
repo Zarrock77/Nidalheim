@@ -205,6 +205,29 @@ test("speaking to nobody in particular lets the group decide who answers", async
   expect(appended[0]).toEqual(["u", "sten", "Quelqu'un peut m'aider ?", "Reponse de Sten.", "text"]);
 });
 
+test("in a group, the mood goes to the voice: never shown, never stored, forgotten by the next line", async () => {
+  const { sent } = setup(() => ({ speaker: null }));
+  replies.olaf = "[angry] Dehors !";
+  const moods: unknown[] = [];
+  const spoken: string[] = [];
+  const tts = {
+    onAudio: () => {}, onFinal: () => {}, onError: () => {},
+    sendText: (text: string) => { spoken.push(text); },
+    flush() { this.onFinal(); },
+    close: () => {},
+    setEmotion: (mood: unknown) => { moods.push(mood); },
+  };
+  const detach = conversation.attachVoiceOutlet("u", { send: () => {}, ttsFor: () => ({ tts, persistent: true }) });
+  await conversation.handleSay(channel(), { type: "say", to: "olaf", text: "Je peux entrer ?", hearers: [{ id: "olaf", distance: 2 }] });
+  await settle();
+  detach();
+  expect(moods).toEqual([null, "angry"]);
+  expect(spoken).toEqual(["Dehors !"]);
+  expect(said(sent)).toEqual(["olaf: Dehors !"]);
+  expect(JSON.stringify(appended)).not.toContain("angry");
+  expect(prompts.olaf[0]).toContain("[calm]");
+});
+
 test("a sleeping villager neither answers nor interjects, and a lone addressee never triggers the arbiter", async () => {
   const { calls, sent } = setup(() => ({ speaker: "bjorn", to: "voyageur", reason: "x" }));
   await conversation.handleSay(channel(), { type: "say", to: "olaf", text: "Bonjour", hearers: [{ id: "olaf", distance: 2 }, { id: "bjorn", distance: 5 }] });

@@ -11,6 +11,7 @@ import {
   type AudioConfigMessage,
 } from "nidalheim-voice-turn-pipeline";
 import { chatProviders } from "./chatModels.js";
+import { respondWithEmotion, type ExpressiveTTS, type NpcEmotion } from "./emotionTag.js";
 import { ChatEngine } from "./providers/chatEngine.js";
 import { buildSystemPrompt } from "./systemPrompt.js";
 import { ConversationStore } from "./conversationStore.js";
@@ -69,6 +70,11 @@ class VoicePool {
 
   constructor(private readonly config: VoicePipelineConfig, private readonly fallback: Npc) {}
 
+  get expressive(): boolean {
+    if ((this.config.ttsProvider || "cartesia").toLowerCase() === "elevenlabs") return false;
+    return typeof (CartesiaStreamingTTS.prototype as ExpressiveTTS).setEmotion === "function";
+  }
+
   ttsFor(npc: Npc): VoiceTts {
     const config = this.config;
     if ((config.ttsProvider || "cartesia").toLowerCase() === "elevenlabs") {
@@ -119,6 +125,7 @@ class SpeakerTTS implements StreamingTTS {
   private began = false;
   private ended = false;
   private closed = false;
+  private emotion: NpcEmotion | null = null;
 
   constructor(private readonly userId: string, private readonly speaker: () => Promise<Npc>, private readonly pool: VoicePool) {}
 
@@ -132,6 +139,8 @@ class SpeakerTTS implements StreamingTTS {
     this.release = release;
     const inner = this.pool.ttsFor(npc);
     this.inner = inner;
+    // Toujours pose, meme a null : la voix est reutilisee et garderait l'humeur du tour precedent.
+    inner.tts.setEmotion?.(this.emotion);
     inner.tts.onAudio = (pcm) => this.onAudio(pcm);
     inner.tts.onFinal = () => {
       this.ended = true;
@@ -142,6 +151,11 @@ class SpeakerTTS implements StreamingTTS {
       this.onError(error);
     };
     await inner.tts.start?.();
+  }
+
+  setEmotion(emotion: NpcEmotion | null): void {
+    this.emotion = emotion;
+    this.inner?.tts.setEmotion?.(emotion);
   }
 
   beginUtterance(): void {
@@ -199,6 +213,7 @@ export class VoicePipeline {
   private speakerReady: Promise<Npc>;
   private routed: { turn: RoutedTurn; prepared: PreparedReply } | null = null;
   private routedMode = false;
+  private voice: SpeakerTTS | null = null;
 
   constructor(clientWs: WebSocket, user: AuthenticatedUser, npc: Npc, config: VoicePipelineConfig) {
     this.clientWs = clientWs;
@@ -242,7 +257,7 @@ export class VoicePipeline {
       send,
       close: (code, reason) => { try { this.clientWs.close(code, reason); } catch { /* ignore */ } },
       stt: new DeepgramStreamingSTT(config.deepgramKey),
-      ttsRoute: { persistent: false, create: () => new SpeakerTTS(user.id, () => this.speakerReady, this.pool) },
+      ttsRoute: { persistent: false, create: () => (this.voice = new SpeakerTTS(user.id, () => this.speakerReady, this.pool)) },
       messages: FRENCH_MESSAGES,
       onUtterance: async (userText, onDelta) => {
         this._tStt = Date.now();
@@ -250,6 +265,12 @@ export class VoicePipeline {
           if (this._tLlm === 0) this._tLlm = Date.now();
           onDelta(delta);
         };
+        const setEmotion = this.pool.expressive
+          ? (emotion: NpcEmotion | null): void => {
+              this.voice?.setEmotion(emotion);
+              console.log(`[voice ${user.username}/${this.speaker.id}] emotion=${emotion ?? "-"}`);
+            }
+          : null;
         this.routed = null;
         const routing = currentRouting(user.id);
         this.routedMode = routing !== null;
@@ -267,7 +288,7 @@ export class VoicePipeline {
             this.speaker = prepared.npc;
             ready(prepared.npc);
             for (const ev of prepared.events) sendRaw(ev);
-            const full = await replierFor(prepared.npc).respond(prepared.messages, { stream: true, onDelta: timedDelta });
+            const full = await respondWithEmotion(replierFor(prepared.npc), prepared.messages, timedDelta, setEmotion);
             console.log(`[voice ${user.username}/${prepared.npc.id}] NPC reply: "${full}"`);
             return full;
           } finally {
@@ -297,7 +318,7 @@ export class VoicePipeline {
           { role: "user" as const, content: userText },
           ...actions.notes.map((n) => ({ role: "system" as const, content: n })),
         ];
-        const full = await engine.respond(messages, { stream: true, onDelta: timedDelta });
+        const full = await respondWithEmotion(engine, messages, timedDelta, setEmotion);
         console.log(`[voice ${user.username}/${npc.id}] NPC reply: "${full}"`);
         return full;
       },

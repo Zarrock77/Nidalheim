@@ -1,5 +1,7 @@
 import { describe, expect, test } from "@jest/globals";
-import { parseEmotionTag, stripEmotionTag, EmotionTagStripper } from "../src/emotionTag.js";
+import { jest } from "@jest/globals";
+import type { ChatPromptMessage } from "../src/providers/chatEngine.js";
+import { parseEmotionTag, stripEmotionTag, EmotionTagStripper, respondWithEmotion } from "../src/emotionTag.js";
 
 describe("parseEmotionTag", () => {
   test("lit une emotion connue en tete et retire la balise", () => {
@@ -57,5 +59,31 @@ describe("EmotionTagStripper en flux", () => {
   test("une reponse vide ne casse rien", () => {
     expect(run([]).out).toBe("");
     expect(run([""]).out).toBe("");
+  });
+});
+
+describe("respondWithEmotion", () => {
+  const messages: ChatPromptMessage[] = [{ role: "system", content: "Tu es Olaf." }, { role: "user", content: "Bonjour" }];
+  const replier = (deltas: string[]) => ({
+    respond: jest.fn(async (_messages: ChatPromptMessage[], opts: { onDelta?: (d: string) => void }) => {
+      for (const d of deltas) opts.onDelta?.(d);
+      return deltas.join("");
+    }),
+  });
+
+  test("sans voix expressive, le prompt et la reponse sont intacts", async () => {
+    const r = replier(["Bonjour."]);
+    expect(await respondWithEmotion(r, messages, () => {}, null)).toBe("Bonjour.");
+    expect(r.respond.mock.calls[0][0]).toBe(messages);
+  });
+
+  test("demande l humeur, la donne a la voix avant le premier mot, et ne laisse rien fuiter", async () => {
+    const order: string[] = [];
+    const r = replier(["[an", "gry] ", "Dehors", " !"]);
+    const full = await respondWithEmotion(r, messages, (d) => order.push(d), (e) => order.push(`humeur=${e}`));
+    expect(order).toEqual(["humeur=angry", "Dehors", " !"]);
+    expect(full).toBe("Dehors !");
+    expect(r.respond.mock.calls[0][0][0].content).toMatch(/^Tu es Olaf\.[\s\S]*angry/);
+    expect(r.respond.mock.calls[0][0][1]).toEqual(messages[1]);
   });
 });

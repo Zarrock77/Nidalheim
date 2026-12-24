@@ -1,3 +1,6 @@
+import type { StreamingTTS } from "nidalheim-voice-turn-pipeline";
+import type { ChatPromptMessage } from "./providers/chatEngine.js";
+
 export const NPC_EMOTIONS = ["neutral", "calm", "angry", "content", "sad", "scared"] as const;
 
 export type NpcEmotion = (typeof NPC_EMOTIONS)[number];
@@ -59,4 +62,32 @@ export class EmotionTagStripper {
     this.onEmotion(hadTag ? this.emotion : null);
     return out;
   }
+}
+
+// setEmotion n'existe que dans les versions du paquet vocal posterieures a la 0.1.0 : sans lui, on ne
+// demande aucune balise au LLM.
+export type ExpressiveTTS = StreamingTTS & { setEmotion?: (emotion: string | null) => unknown };
+
+const EMOTION_RULE = `Commence CHAQUE reponse par ton humeur entre crochets, choisie parmi ${NPC_EMOTIONS.join(", ")}, puis un espace, puis ta replique. Exemple : [calm] Entre, voyageur. C'est la SEULE balise autorisee : elle donne le ton de ta voix, le joueur ne la voit pas et elle ne compte pas dans ta limite de phrases.`;
+
+/** La consigne et le retrait de la balise vont ensemble : aucun chemin ne peut demander l'humeur et la laisser fuiter. */
+export async function respondWithEmotion(
+  replier: { respond: (messages: ChatPromptMessage[], opts: { stream?: boolean; onDelta?: (delta: string) => void }) => Promise<string> },
+  messages: ChatPromptMessage[],
+  onDelta: (delta: string) => void,
+  setEmotion: ((emotion: NpcEmotion | null) => void) | null,
+): Promise<string> {
+  if (!setEmotion) return replier.respond(messages, { stream: true, onDelta });
+  const stripper = new EmotionTagStripper(setEmotion);
+  const [system, ...rest] = messages;
+  const full = await replier.respond([{ ...system, content: `${system.content}\n\n${EMOTION_RULE}` }, ...rest], {
+    stream: true,
+    onDelta: (delta) => {
+      const out = stripper.push(delta);
+      if (out) onDelta(out);
+    },
+  });
+  const tail = stripper.finish();
+  if (tail) onDelta(tail);
+  return stripEmotionTag(full);
 }

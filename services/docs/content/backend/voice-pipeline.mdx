@@ -120,6 +120,10 @@ L'historique **n'est pas hydraté une fois pour toutes** : `onUtterance` appelle
 
 Si le joueur change de micro (Bluetooth HFP ↔ micro intégré), le client renvoie un nouveau `audio_config` avec le nouveau sample rate. Entre deux phrases, `VoiceTurnSession` fait un `stt.reconfigure()` transparent ; si une phrase est en cours, l'entrée vocale échoue avec « Le format du microphone a change. Reessayez. ».
 
+## Humeur dans la voix (extension)
+
+Quand la voix sait porter une émotion (`setEmotion`, Cartesia, absent de la version `0.1.0` du paquet vocal), `respondWithEmotion` (`src/emotionTag.ts`) demande au LLM de commencer par son humeur entre crochets (`neutral`, `calm`, `angry`, `content`, `sad`, `scared`), retire cette balise en flux et la transmet à la voix avant le premier mot. Une humeur inconnue ou absente donne une voix neutre. Sans `setEmotion`, le prompt et la réponse sont inchangés.
+
 ## Conversation de groupe (village)
 
 Quand le joueur parle à un groupe de villageois, le client a annoncé sur `/text` à qui il s'adresse (`speech_target`, avec `to` et `hearers`). Le tour vocal est alors **routé** : au lieu du PNJ de la connexion, un arbitre choisit le villageois qui répond (ou l'interlocuteur visé), puis le même arbitre décide si un auditeur intervient.

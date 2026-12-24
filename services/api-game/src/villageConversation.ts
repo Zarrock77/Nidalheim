@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { SpeechTurn, type StreamingTTS } from "nidalheim-voice-turn-pipeline";
+import { SpeechTurn } from "nidalheim-voice-turn-pipeline";
 import { chatProviders } from "./chatModels.js";
 import { ConversationStore } from "./conversationStore.js";
+import { respondWithEmotion, type ExpressiveTTS, type NpcEmotion } from "./emotionTag.js";
 import { applyDeterministicMissionActions } from "./missionTool.js";
 import type { MissionState } from "./missionState.js";
 import { getNpc } from "./npcStore.js";
@@ -56,7 +57,7 @@ export interface SceneLine {
 }
 
 export interface VoiceTts {
-  tts: StreamingTTS;
+  tts: ExpressiveTTS;
   persistent: boolean;
 }
 
@@ -331,22 +332,26 @@ export function acquireStage(userId: string): Promise<() => void> {
 export async function speak(
   userId: string,
   npc: Npc,
-  produce: (write: (delta: string) => void) => Promise<string>,
+  produce: (write: (delta: string) => void, setEmotion: ((emotion: NpcEmotion | null) => void) | null) => Promise<string>,
   subtitled = true,
 ): Promise<string> {
   const release = await acquireStage(userId);
   let turn: SpeechTurn | null = null;
+  let setEmotion: ((emotion: NpcEmotion | null) => void) | null = null;
   try {
     const outlet = stageOf(userId).outlet;
     if (outlet) {
       try {
         const { tts, persistent } = outlet.ttsFor(npc);
+        // Remise a null : la voix est reutilisee et garderait l'humeur de la replique precedente.
+        tts.setEmotion?.(null);
+        if (tts.setEmotion) setEmotion = (emotion) => void tts.setEmotion?.(emotion);
         turn = new SpeechTurn(tts, (event) => outlet.send(event.type === "audio_start" ? { ...event, speaker: npc.id } : event), !persistent);
       } catch (err) {
         fail(`voix de ${npc.id}`, err);
       }
     }
-    const full = (await produce((delta) => turn?.write(delta))).trim();
+    const full = (await produce((delta) => turn?.write(delta), setEmotion)).trim();
     if (soundsEnglish(full)) console.warn(`[village-conversation] ${npc.id} a parle anglais : ${full}`);
     if (full && subtitled) pushToUser(userId, { type: "npc_say", npc: npc.id, text: full });
     await turn?.finishText();
@@ -618,7 +623,7 @@ export async function handleSay(channel: TurnChannel, raw: unknown): Promise<boo
   if (!prepared) return true;
   for (const event of prepared.events) channel.sendEvent(event);
   const replier = replierFor(prepared.npc);
-  const reply = await speak(userId, prepared.npc, (write) => replier.respond(prepared.messages, { stream: true, onDelta: write }));
+  const reply = await speak(userId, prepared.npc, (write, setEmotion) => respondWithEmotion(replier, prepared.messages, write, setEmotion));
   if (reply) finishRoutedTurn(channel, turn, prepared, say.text, reply);
   return true;
 }
@@ -664,9 +669,9 @@ async function runInterjections(channel: TurnChannel, turn: RoutedTurn, firstSpe
     const replier = replierFor(prepared.npc);
     const who = decision.to === VOYAGEUR ? PLAYER_ID : (decision.to ?? "");
     const speaker = decision.speaker;
-    const line = await speak(userId, prepared.npc, (write) => {
+    const line = await speak(userId, prepared.npc, (write, setEmotion) => {
       pushToUser(userId, { type: "village_act", act: "speak", npc: speaker, who, ms: INTERJECTION_GESTURE_MS, loud: false });
-      return replier.respond(prepared.messages, { stream: true, onDelta: write });
+      return respondWithEmotion(replier, prepared.messages, write, setEmotion);
     });
     if (!line) return;
     addLine(userId, { speaker, to: decision.to, text: line, hearers: voiceOf(userId, speaker, turn.routing.hearers.map((h) => h.id)), storedFor: null });
