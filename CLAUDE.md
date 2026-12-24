@@ -294,6 +294,8 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
     première connexion du joueur et par `clear_history`. Le monde décrit par le client et les mesures de présence en cours sont en
     mémoire du processus.
   - **Verbes** (`villageVerbs.ts`) : `say_to`, `assign`, `unassign`, `set_role`, `instruct`, `revoke_instruction`, `set_gate`, `note`.
+  - **Mémoire longue** : un villageois relit ses 40 dernières notes de journal (`JOURNAL_NOTES`, `villageService.ts`), 12 avant le 2026-12-24.
+    En production, deux villageois avaient déjà 11 notes pour un même joueur dès le premier jour de jeu. Coût en latence **non mesuré**.
     Quatre au plus par décision ; un refus revient au LLM avec sa raison, trois essais, jamais d'application forcée.
   - **Un LLM décide** après chaque tour d'un villageois (extraction, texte et voix, sans bloquer la réponse) et aux moments
     `day_started` (ceux qui commandent, du haut vers le bas) et `night_started` (comptes rendus des rôles `reports_daily`, puis

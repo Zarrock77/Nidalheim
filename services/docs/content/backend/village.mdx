@@ -61,7 +61,7 @@ Seules actions qu'un LLM peut émettre. `villageVerbs.ts` valide, `villageServic
 | `say_aloud`, `approach`, `go_to` | parler à portée de voix, rejoindre quelqu'un qu'on voit, aller à un lieu |
 | `seize` | saisir quelqu'un de visible et proche, et l'emmener d'un côté de la grande porte |
 | `reflex` | préparer une réaction immédiate à un fait futur (au plus 6 réflexes, 3 actions chacun, valables 10 min, un seul usage) |
-| `note` | toujours permis (journal du villageois) |
+| `note` | toujours permis (journal du villageois, qui relit ses 40 dernières notes) |
 
 - **Au plus 8 verbes par décision** (`MAX_VERBS_PER_DECISION`).
 - Un verbe refusé renvoie sa raison au LLM, qui corrige : **trois essais**. Ensuite, seuls les verbes valables sont appliqués. **Rien n'est jamais appliqué de force.**
