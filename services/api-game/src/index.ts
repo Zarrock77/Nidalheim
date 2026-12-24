@@ -83,6 +83,8 @@ async function handleTextConnection(
     } catch (err) {
       console.error(`[text ${user.username}/${npc.id}] history load failed:`, (err as Error)?.message ?? err);
     }
+    // Apres la lecture de l'historique (sinon la replique y serait en double), avant l'appel au LLM.
+    void store.append(user.id, npc.id, "user", userText, "text");
     const village = await villagePromise;
     const givesMissions = village ? village.role.givesMissions : member ? member.givesMissions : true;
 
@@ -112,10 +114,7 @@ async function handleTextConnection(
     console.log(`[text ${user.username}/${npc.id}] npc: ${reply}`);
     websocket.send(reply);
 
-    store
-      .appendTurn(user.id, npc.id, userText, reply, "text")
-      .catch((err) => console.error(`[text ${user.username}/${npc.id}] save failed:`, (err as Error)?.message ?? err));
-
+    void store.append(user.id, npc.id, "assistant", reply, "text");
     afterVillageTurn(user.id, member, userText, reply);
   });
 

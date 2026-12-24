@@ -43,8 +43,8 @@ const appended: Array<[string, string, string, string, string]> = [];
 jest.unstable_mockModule("../src/conversationStore.js", () => ({
   ConversationStore: class {
     loadRecent = async () => [];
-    appendTurn = async (userId: string, npcId: string, userText: string, reply: string, channel: string) => {
-      appended.push([userId, npcId, userText, reply, channel]);
+    append = async (userId: string, npcId: string, role: string, content: string, channel: string) => {
+      appended.push([userId, npcId, role, content, channel]);
     };
   },
 }));
@@ -171,7 +171,10 @@ test("the addressed villager answers, and by default nobody else speaks", async 
   await conversation.handleSay(channel(), { type: "say", to: "olaf", text: "Je peux entrer ?", hearers: [{ id: "olaf", distance: 2 }, { id: "sten", distance: 4 }] });
   await settle();
   expect(said(sent)).toEqual(["olaf: Reponse de Olaf."]);
-  expect(appended).toEqual([["u", "olaf", "Je peux entrer ?", "Reponse de Olaf.", "text"]]);
+  expect(appended).toEqual([
+    ["u", "olaf", "user", "Je peux entrer ?", "text"],
+    ["u", "olaf", "assistant", "Reponse de Olaf.", "text"],
+  ]);
   expect(calls).toHaveLength(1);
   expect(calls[0]).toContain("CEUX QUI ENTENDENT ET POURRAIENT PRENDRE LA PAROLE :");
   expect(calls[0]).toContain("- sten : Sten, garde, sous les ordres de Gunnar, a 4 m du voyageur");
@@ -193,7 +196,7 @@ test("a hearer with a reason speaks after the reply, knowing what he heard, and 
   expect(sten).toContain("parce que : il connait ce voyageur. Tu t'adresses au voyageur.");
   expect(calls).toHaveLength(2);
   expect(calls[1]).not.toContain("- sten :");
-  expect(appended.map((a) => a[1])).toEqual(["olaf"]);
+  expect(appended.map((a) => a[1])).toEqual(["olaf", "olaf"]);
 });
 
 test("speaking to nobody in particular lets the group decide who answers", async () => {
@@ -202,7 +205,10 @@ test("speaking to nobody in particular lets the group decide who answers", async
   await settle();
   expect(calls[0]).toContain("il s'adresse a tous ceux qui l'entendent");
   expect(said(sent)[0]).toBe("sten: Reponse de Sten.");
-  expect(appended[0]).toEqual(["u", "sten", "Quelqu'un peut m'aider ?", "Reponse de Sten.", "text"]);
+  expect(appended).toEqual([
+    ["u", "sten", "user", "Quelqu'un peut m'aider ?", "text"],
+    ["u", "sten", "assistant", "Reponse de Sten.", "text"],
+  ]);
 });
 
 test("a sleeping villager neither answers nor interjects, and a lone addressee never triggers the arbiter", async () => {
