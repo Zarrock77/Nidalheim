@@ -34,11 +34,11 @@ jest.unstable_mockModule("nidalheim-voice-turn-pipeline", () => ({
 const respond = jest.fn(async (_messages: unknown, options: { onDelta: (d: string) => void }) => {
   options.onDelta("Bonjour."); return "Bonjour.";
 });
-const appendTurn = jest.fn(async () => {});
+const append = jest.fn(async (..._args: unknown[]) => {});
 const loadRecent = jest.fn(async () => [] as unknown[]);
 jest.unstable_mockModule("../src/providers/chatEngine.js", () => ({ ChatEngine: class { respond = respond; } }));
 jest.unstable_mockModule("../src/conversationStore.js", () => ({ ConversationStore: class {
-  loadRecent = loadRecent; appendTurn = appendTurn;
+  loadRecent = loadRecent; append = append;
 } }));
 const releaseMissionState = jest.fn();
 const acquireMissionState = jest.fn((_userId: string, _key: string) => ({ all: () => [], getInventory: () => [], getPlayer: () => ({ level: 1, maxLevel: 1 }) }));
@@ -73,7 +73,7 @@ jest.unstable_mockModule("../src/villageConversation.js", () => ({
 const { VoicePipeline } = await import("../src/voicePipeline.js");
 
 beforeEach(() => {
-  respond.mockClear(); appendTurn.mockClear(); loadRecent.mockClear(); releaseMissionState.mockClear(); capturedConfig = undefined;
+  respond.mockClear(); append.mockClear(); loadRecent.mockClear(); releaseMissionState.mockClear(); capturedConfig = undefined;
   acquireMissionState.mockClear(); applyDeterministicMissionActions.mockClear(); buildSystemPrompt.mockClear();
   loadVillageView.mockReset(); loadVillageView.mockResolvedValue(null); afterVillageTurn.mockClear();
   currentRouting.mockReset(); currentRouting.mockReturnValue(null); beginRoutedTurn.mockClear(); prepareReply.mockClear();
@@ -103,10 +103,14 @@ test("onUtterance loads history, applies mission actions, and calls the chat eng
   expect(events.some((e) => e.type === "mission_started")).toBe(true);
 });
 
-test("onTurnComplete persists the turn", async () => {
+test("the player line is stored after the history is read and before the LLM call, the reply after it", async () => {
   makePipeline();
+  await capturedConfig.onUtterance("Bonjour PNJ", () => {});
+  expect(append.mock.calls).toEqual([["u", "olaf", "user", "Bonjour PNJ", "audio"]]);
+  expect(loadRecent.mock.invocationCallOrder[0]).toBeLessThan(append.mock.invocationCallOrder[0]);
+  expect(append.mock.invocationCallOrder[0]).toBeLessThan(respond.mock.invocationCallOrder[0]);
   await capturedConfig.onTurnComplete("Bonjour PNJ", "Bonjour.");
-  expect(appendTurn).toHaveBeenCalledWith("u", "olaf", "Bonjour PNJ", "Bonjour.", "audio");
+  expect(append.mock.calls[1]).toEqual(["u", "olaf", "assistant", "Bonjour.", "audio"]);
 });
 
 test("shutdown releases the shared mission state", async () => {
@@ -159,7 +163,7 @@ test("the role of the membership decides when the village view could not be load
 test("once the turn is stored, it is handed to the village for extraction", async () => {
   makePipeline(GUARD);
   await capturedConfig.onTurnComplete("Ouvre la porte.", "Ulf ! Ouvre !");
-  expect(appendTurn).toHaveBeenCalledWith("u", "olaf", "Ouvre la porte.", "Ulf ! Ouvre !", "audio");
+  expect(append).toHaveBeenCalledWith("u", "olaf", "assistant", "Ulf ! Ouvre !", "audio");
   expect(afterVillageTurn).toHaveBeenCalledWith("u", GUARD, "Ouvre la porte.", "Ulf ! Ouvre !");
 });
 
@@ -181,7 +185,7 @@ test("an addressed villager answers with his own voice, his reply is shown as hi
   expect(events.some((e) => e.type === "text")).toBe(false);
   await capturedConfig.onTurnComplete("Sten, je peux entrer ?", "Bonjour.");
   expect(finishRoutedTurn).toHaveBeenCalledTimes(1);
-  expect(appendTurn).not.toHaveBeenCalled();
+  expect(append).not.toHaveBeenCalled();
   tts.close();
   expect(releaseStage).toHaveBeenCalledTimes(1);
 });
@@ -225,7 +229,7 @@ test("when nobody answers, nothing is said nor stored", async () => {
   expect(events.some((e) => e.type === "text" || e.type === "npc_say")).toBe(false);
   await capturedConfig.onTurnComplete("Bonjour ?", "");
   expect(finishRoutedTurn).not.toHaveBeenCalled();
-  expect(appendTurn).not.toHaveBeenCalled();
+  expect(append).not.toHaveBeenCalled();
 });
 
 test("what the client sends on the audio channel reaches the voice session", async () => {

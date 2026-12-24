@@ -281,7 +281,7 @@ export class VoicePipeline {
           try {
             const turn = await beginRoutedTurn(user.id, routing, userText);
             const prepared = turn.responder
-              ? await prepareReply(user.id, turn.responder, userText, routing.hearers, this.missionState, { applyMissions: true })
+              ? await prepareReply(user.id, turn.responder, userText, routing.hearers, this.missionState, { applyMissions: true, channel: "audio" })
               : null;
             if (!prepared) return "";
             this.routed = { turn, prepared };
@@ -305,6 +305,8 @@ export class VoicePipeline {
         } catch (err) {
           console.error(`[voice ${user.username}/${npc.id}] history load failed:`, (err as Error)?.message ?? err);
         }
+        // Apres la lecture de l'historique (sinon la replique y serait en double), avant l'appel au LLM.
+        void conversationStore.append(user.id, npc.id, "user", userText, "audio");
         const village = await villagePromise;
         const givesMissions = village ? village.role.givesMissions : member ? member.givesMissions : true;
         const actions = givesMissions ? applyDeterministicMissionActions(this.missionState) : { events: [], notes: [] };
@@ -328,7 +330,7 @@ export class VoicePipeline {
           if (routed && full.trim()) finishRoutedTurn(channel, routed.turn, routed.prepared, userText, full);
           return;
         }
-        await conversationStore.appendTurn(user.id, npc.id, userText, full, "audio");
+        void conversationStore.append(user.id, npc.id, "assistant", full, "audio");
         afterVillageTurn(user.id, member, userText, full);
       },
     });

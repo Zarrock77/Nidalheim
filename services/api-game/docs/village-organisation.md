@@ -32,7 +32,7 @@ Ajouter un métier se fait par des lignes de données (voir « Ajouter un métie
 | consigne | table `village_instructions` | un ordre en mots, permanent jusqu'à révocation, pour un villageois ou un rôle |
 | message | table `village_messages` | parole d'un villageois à un autre, avec `handled_at` |
 | fait | table `village_facts` | une mesure du jeu : `attendance`, `attacked`, `killed` |
-| journal | table `village_journal` | notes qu'un villageois écrit lui-même |
+| journal | table `village_journal` | notes qu'un villageois écrit lui-même ; il relit ses 40 dernières |
 | état | table `village_state` | par joueur : jour de jeu, décision sur la porte, révision |
 | métier par joueur | table `village_members` | le rôle d'un villageois quand un personnage l'a muté pour ce joueur |
 

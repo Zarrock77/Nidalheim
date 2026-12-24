@@ -254,6 +254,13 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
 - Arrêt : `SIGTERM` (envoyé par Docker) et `SIGINT` ferment les clients WebSocket (code 1001) puis le serveur. Avant, seul `SIGINT` était écouté et `server.close()` attendait les connexions ouvertes : le conteneur était tué au bout du délai de grâce. **Non vérifié sur le VPS** (ni testé automatiquement : le code est dans `main()`)
 - Les journaux de connexion écrivent le chemin et le PNJ, jamais `request.url` : sa query porte le JWT. ⚠️ Le `access_log` de nginx (`infra/nginx/`, format `main`, champ `$request`) écrit encore l'URL complète
 - Historique conversationnel par PNJ partagé entre `/text` et `/audio` via `ConversationStore` (Postgres)
+  - **Ordre d'écriture (#449, 2026-12-24)** : la réplique du joueur est écrite avant l'appel au LLM, la réponse du PNJ après, sur les trois
+    chemins (texte, vocal, groupe). ⚠️ Toujours **après** `loadRecent`, sinon la réplique est en double dans le prompt. Jamais attendue :
+    la latence (F06) ne dépend pas de la base
+  - `append` retente trois fois (250 ms, 1 s, 4 s), puis journalise `replique '<role>' perdue` avec les ids du joueur et du PNJ ; il ne rejette
+    jamais. L'id de ligne est fixé avant le premier essai (`ON CONFLICT DO NOTHING`), donc pas de doublon si la confirmation s'est perdue
+  - Les écritures d'un joueur passent une par une, `clear_history` compris. La file est en mémoire : un arrêt du processus pendant les
+    nouveaux essais perd ces répliques (table d'attente écartée, trop lourde pour ce cas)
 - **Humeur dans la voix (#164, extension)** : le LLM commence sa réponse par `[angry]`, `[calm]`…, la balise est retirée en flux et l'humeur
   donnée à Cartesia avant le premier mot. `respondWithEmotion` (`emotionTag.ts`) ajoute la consigne ET retire la balise : tout nouveau chemin
   qui fait parler un PNJ passe par elle, jamais par une consigne posée dans `buildSystemPrompt` (la balise fuiterait ailleurs)
@@ -269,7 +276,7 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
   `error` si la base échoue). Une entrée = un PNJ **rencontré** par ce joueur ET qui a une fiche (`npcs.codex_title` et
   `npcs.codex_description` non vides). `GlossaryStore` (`glossaryStore.ts`). Dates en ISO 8601 UTC formatées en SQL (`to_char`), en
   supposant Postgres en UTC.
-  - **La rencontre s'enregistre dans `ConversationStore.appendTurn`**, dans la transaction du tour, par `INSERT ... SELECT ... FROM npcs
+  - **La rencontre s'enregistre dans `ConversationStore.append`**, à la réponse du PNJ, par `INSERT ... SELECT ... FROM npcs
     WHERE id = $2 ... ON CONFLICT DO NOTHING` : texte et vocal passent tous deux par là, un id inconnu n'insère rien (pas de violation de
     clé étrangère, donc jamais de tour perdu), les tours suivants ne dupliquent rien.
   - **La clé est l'identifiant RÉSOLU** : `npcStore.getNpc` retombe sur la ligne `default` pour un id inconnu, et les migrations ne créent
@@ -301,6 +308,8 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
     mémoire du processus.
   - **Verbes** (`villageVerbs.ts`) : `say_to`, `assign`, `unassign`, `set_role`, `instruct`, `revoke_instruction`, `set_gate`, `note`.
     Quatre au plus par décision ; un refus revient au LLM avec sa raison, trois essais, jamais d'application forcée.
+  - **Mémoire longue** : un villageois relit ses 40 dernières notes de journal (`JOURNAL_NOTES`, `villageService.ts`), 12 avant le 2026-12-24.
+    En production, deux villageois avaient déjà 11 notes pour un même joueur dès le premier jour de jeu. Coût en latence **non mesuré**.
   - **Un LLM décide** après chaque tour d'un villageois (extraction, texte et voix, sans bloquer la réponse) et aux moments
     `day_started` (ceux qui commandent, du haut vers le bas) et `night_started` (comptes rendus des rôles `reports_daily`, puis
     décisions). Une file par joueur, un seul appel en vol.
@@ -457,7 +466,7 @@ Les process staging sont lances manuellement et lisent `~/Nidalheim-staging/infr
 
 ## Points d'attention
 
-- Tests Jest : `api-auth` (9 suites, 165 tests au 2026-12-17 — gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn, parcours d'authentification complet, device flow de bout en bout) et `api-game` (25 suites, 351 tests au 2026-12-17, dont 8 suites pour l'organisation du village, le moteur de chat et sa bascule d'un fournisseur au suivant, `heartbeat.test.ts`, et le serveur WebSocket en intégration) —
+- Tests Jest : `api-auth` (9 suites, 165 tests au 2026-12-17 — gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn, parcours d'authentification complet, device flow de bout en bout) et `api-game` (26 suites, 360 tests au 2026-12-24, dont 8 suites pour l'organisation du village, le moteur de chat et sa bascule d'un fournisseur au suivant, `heartbeat.test.ts`, et le serveur WebSocket en intégration) —
   `npm test` / `pnpm test`. Les tests `api-game` SIMULENT le pool Postgres : aucun test automatique n'exécute le SQL. Celui du glossaire a été vérifié UNE FOIS à la main le 2026-10-06
   (Postgres 16.13 jetable en Docker, les 11 migrations appliquées, le vrai `ConversationStore` et `GlossaryStore` rejoués sur 15 scénarios : découverte unique,
   PNJ sans fiche, id inconnu, réplique la plus récente, dates UTC, reset, cascades) ; ce n'est pas rejouable en CI.

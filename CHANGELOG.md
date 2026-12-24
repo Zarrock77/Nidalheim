@@ -82,6 +82,13 @@ Ce que chaque incrément signifie ici :
   injoignable, pour que la console distingue « service debout » de « service
   debout mais base morte ».
 
+### Corrigé
+- **Les villageois se souviennent plus longtemps du joueur** : ils relisent
+  leurs 40 dernières notes de journal au lieu de 12 (extension).
+- **Un PNJ n'oublie plus un échange quand la base de données flanche** : la
+  réplique du joueur est enregistrée avant l'appel au LLM, celle du PNJ après,
+  et une écriture qui échoue est retentée trois fois avant d'être abandonnée.
+
 ### Sécurité
 - Scan de secrets gitleaks : hook `pre-commit` et rescan de tout l'historique en CI.
 

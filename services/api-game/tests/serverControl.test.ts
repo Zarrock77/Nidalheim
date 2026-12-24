@@ -31,10 +31,10 @@ type Msg = { role: string; content: string };
 const respond = jest.fn<(messages: Msg[], options: unknown) => Promise<string>>(async () => "Skal, voyageur.");
 jest.unstable_mockModule("../src/providers/chatEngine.js", () => ({ ChatEngine: class { respond = respond; } }));
 
-const appendTurn = jest.fn<(...args: unknown[]) => Promise<void>>(async () => {});
+const append = jest.fn<(...args: unknown[]) => Promise<void>>(async () => {});
 const clearHistory = jest.fn<(userId: string) => Promise<void>>(async () => {});
 jest.unstable_mockModule("../src/conversationStore.js", () => ({
-  ConversationStore: class { loadRecent = async () => [] as Msg[]; appendTurn = appendTurn; clearHistory = clearHistory; },
+  ConversationStore: class { loadRecent = async () => [] as Msg[]; append = append; clearHistory = clearHistory; },
 }));
 
 const handleWorldSync = jest.fn((..._args: unknown[]) => true);
@@ -111,7 +111,7 @@ const opened: WebSocket[] = [];
 beforeEach(() => {
   pipelines.length = 0;
   respond.mockClear();
-  for (const m of [appendTurn, clearHistory, handleWorldSync, handleVillageEvent, resetVillage, handleSay, setRouting, clearConversation]) m.mockClear();
+  for (const m of [append, clearHistory, handleWorldSync, handleVillageEvent, resetVillage, handleSay, setRouting, clearConversation]) m.mockClear();
 });
 afterEach(() => {
   for (const ws of opened.splice(0)) ws.terminate();
@@ -238,12 +238,11 @@ describe("tour de chat : regles deterministes des missions", () => {
     expect(messages[messages.length - 2]).toEqual({ role: "user", content: "Bonjour" });
   });
 
-  it("une sauvegarde d'historique qui echoue n'empeche pas la reponse ni les tours suivants", async () => {
-    appendTurn.mockRejectedValueOnce(new Error("ecriture impossible"));
+  it("une sauvegarde d'historique qui n'aboutit pas ne retient ni la reponse ni les tours suivants", async () => {
+    append.mockImplementationOnce(() => new Promise<void>(() => {}));
     const ws = await connected(`/text?token=${token()}`);
     ws.send("Un");
     await until(() => (inbox.get(ws) ?? []).length === 1, "premiere reponse");
-    await until(() => appendTurn.mock.calls.length === 1, "tentative de sauvegarde");
     ws.send("Deux");
     await until(() => (inbox.get(ws) ?? []).length === 2, "seconde reponse");
     expect(ws.readyState).toBe(WebSocket.OPEN);

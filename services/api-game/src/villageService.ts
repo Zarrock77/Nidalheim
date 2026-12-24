@@ -81,7 +81,8 @@ import { personName, type ReflexAction, type SeizeSide, type VillageVerb } from 
 import { applyWorldSync, clearAttendance, closeAttendance, trackAttendance, worldView, type AttendanceMeasure } from "./villageWorld.js";
 
 const HISTORY_DAYS = 2;
-const JOURNAL_NOTES = 12;
+// shortcut: au-dela de 40 notes les plus anciennes ne sont plus relues, les resumer si des joueurs y arrivent.
+const JOURNAL_NOTES = 40;
 const MAX_PENDING_JOBS = 24;
 const DEFAULT_DAILY_CAP = 240;
 const MAX_SCENE_DECIDERS = 6;
