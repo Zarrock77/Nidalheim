@@ -1081,6 +1081,7 @@ describe("speech reaches only those within earshot", () => {
 
 describe("journal", () => {
   test("a villager still knows his 40 most recent notes, oldest first", async () => {
+    await service.onTextConnected("u", socket().ws);
     for (let i = 1; i <= 45; i++) player("u").journal.push({ npc: "olaf", day: i, text: `note ${i}`, createdAt: new Date() });
     const view = await service.loadVillageView("u", await service.resolveMembership("u", "olaf"));
     expect(view?.journal).toHaveLength(40);
