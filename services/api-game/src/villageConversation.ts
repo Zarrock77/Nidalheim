@@ -556,7 +556,7 @@ export async function prepareReply(
   userText: string | null,
   company: Hearer[],
   missionState: MissionState,
-  opts: { note?: string; applyMissions: boolean },
+  opts: { note?: string; applyMissions: boolean; channel: "text" | "audio" },
 ): Promise<PreparedReply | null> {
   const npc = await getNpc(npcId);
   if (npc.id !== npcId) return null;
@@ -568,6 +568,8 @@ export async function prepareReply(
       return [];
     }),
   ]);
+  // Apres la lecture de l'historique (sinon la replique y serait en double), avant l'appel au LLM.
+  if (userText) void store.append(userId, npcId, "user", userText, opts.channel);
   const givesMissions = view ? view.role.givesMissions : member?.givesMissions ?? false;
   const actions = opts.applyMissions && givesMissions ? applyDeterministicMissionActions(missionState) : { events: [], notes: [] };
   const scene = view ? sceneSection(view, sceneFor(userId, npcId), company) : [];
@@ -601,7 +603,7 @@ export async function beginRoutedTurn(userId: string, routing: Routing, text: st
 export function finishRoutedTurn(channel: TurnChannel, turn: RoutedTurn, prepared: PreparedReply, userText: string, reply: string): void {
   const { userId } = channel;
   const responder = prepared.npc.id;
-  store.appendTurn(userId, responder, userText, reply, channel.kind).catch((err) => fail(`sauvegarde du tour de ${responder}`, err));
+  void store.append(userId, responder, "assistant", reply, channel.kind);
   addLine(userId, { speaker: responder, to: VOYAGEUR, text: reply, hearers: voiceOf(userId, responder, turn.routing.hearers.map((h) => h.id)), storedFor: responder });
   afterVillageTurn(userId, prepared.member, userText, reply);
   scheduleInterjections(channel, turn, responder);
@@ -614,7 +616,7 @@ export async function handleSay(channel: TurnChannel, raw: unknown): Promise<boo
   setRouting(userId, say.routing);
   const turn = await beginRoutedTurn(userId, say.routing, say.text);
   if (!turn.responder) return true;
-  const prepared = await prepareReply(userId, turn.responder, say.text, say.routing.hearers, channel.missionState, { applyMissions: true });
+  const prepared = await prepareReply(userId, turn.responder, say.text, say.routing.hearers, channel.missionState, { applyMissions: true, channel: channel.kind });
   if (!prepared) return true;
   for (const event of prepared.events) channel.sendEvent(event);
   const replier = replierFor(prepared.npc);
@@ -658,6 +660,7 @@ async function runInterjections(channel: TurnChannel, turn: RoutedTurn, firstSpe
     const prepared = await prepareReply(userId, decision.speaker, null, turn.routing.hearers, channel.missionState, {
       note: interjectionNote(snapshot, decision),
       applyMissions: false,
+      channel: channel.kind,
     });
     if (!prepared) return;
     const heard = heardBy(userId, [decision.speaker]).at(-1);

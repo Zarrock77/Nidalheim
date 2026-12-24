@@ -254,6 +254,13 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
 - Arrêt : `SIGTERM` (envoyé par Docker) et `SIGINT` ferment les clients WebSocket (code 1001) puis le serveur. Avant, seul `SIGINT` était écouté et `server.close()` attendait les connexions ouvertes : le conteneur était tué au bout du délai de grâce. **Non vérifié sur le VPS** (ni testé automatiquement : le code est dans `main()`)
 - Les journaux de connexion écrivent le chemin et le PNJ, jamais `request.url` : sa query porte le JWT. ⚠️ Le `access_log` de nginx (`infra/nginx/`, format `main`, champ `$request`) écrit encore l'URL complète
 - Historique conversationnel par PNJ partagé entre `/text` et `/audio` via `ConversationStore` (Postgres)
+  - **Ordre d'écriture (#449, 2026-12-24)** : la réplique du joueur est écrite avant l'appel au LLM, la réponse du PNJ après, sur les trois
+    chemins (texte, vocal, groupe). ⚠️ Toujours **après** `loadRecent`, sinon la réplique est en double dans le prompt. Jamais attendue :
+    la latence (F06) ne dépend pas de la base
+  - `append` retente trois fois (250 ms, 1 s, 4 s), puis journalise `replique '<role>' perdue` avec les ids du joueur et du PNJ ; il ne rejette
+    jamais. L'id de ligne est fixé avant le premier essai (`ON CONFLICT DO NOTHING`), donc pas de doublon si la confirmation s'est perdue
+  - Les écritures d'un joueur passent une par une, `clear_history` compris. La file est en mémoire : un arrêt du processus pendant les
+    nouveaux essais perd ces répliques (table d'attente écartée, trop lourde pour ce cas)
 - Chaque PNJ a son propre `system_prompt` + `voice_id` + `llm_model` dans la table `npcs` (cache mémoire process via `npcStore`)
 - **Les trois PNJ sont seedés par migration depuis le 2026-10-25** (`0011_npc_voices`, #248) : `default` (Olaf, gardien du village, voix Antoine), `olaf` (Olaf le forgeron, voix Joris) et `sigrid` (Sigrid la sorcière, voix narratrice). `olaf` et `sigrid` avaient été **insérés à la main en base de production le 2026-04-25** et n'existaient dans aucune migration : une base reconstruite n'aurait eu que `default`. La migration les fige avec `ON CONFLICT DO NOTHING`, donc elle ne touche pas les lignes déjà en place. Depuis `0012_village_organisation`, `olaf` n'est plus forgeron : il est garde du village (même voix, nom « Olaf », fiche de glossaire réécrite), et onze autres villageois existent ; `default` et `sigrid` ne sont pas touchés
 - **Sans `voice_id`, tous les PNJ parlent avec la même voix**, celle de `CARTESIA_VOICE_ID`. C'était le cas des trois jusqu'au 2026-10-25. Les identifiants de voix se prennent dans le catalogue live (`GET https://api.cartesia.ai/voices/?limit=100`, 77 voix françaises), jamais de mémoire, et se valident par un `POST /tts/bytes` avant d'être écrits dans une migration
@@ -263,7 +270,7 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
   `error` si la base échoue). Une entrée = un PNJ **rencontré** par ce joueur ET qui a une fiche (`npcs.codex_title` et
   `npcs.codex_description` non vides). `GlossaryStore` (`glossaryStore.ts`). Dates en ISO 8601 UTC formatées en SQL (`to_char`), en
   supposant Postgres en UTC.
-  - **La rencontre s'enregistre dans `ConversationStore.appendTurn`**, dans la transaction du tour, par `INSERT ... SELECT ... FROM npcs
+  - **La rencontre s'enregistre dans `ConversationStore.append`**, à la réponse du PNJ, par `INSERT ... SELECT ... FROM npcs
     WHERE id = $2 ... ON CONFLICT DO NOTHING` : texte et vocal passent tous deux par là, un id inconnu n'insère rien (pas de violation de
     clé étrangère, donc jamais de tour perdu), les tours suivants ne dupliquent rien.
   - **La clé est l'identifiant RÉSOLU** : `npcStore.getNpc` retombe sur la ligne `default` pour un id inconnu, et les migrations ne créent
@@ -453,7 +460,7 @@ Les process staging sont lances manuellement et lisent `~/Nidalheim-staging/infr
 
 ## Points d'attention
 
-- Tests Jest : `api-auth` (9 suites, 165 tests au 2026-12-17 — gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn, parcours d'authentification complet, device flow de bout en bout) et `api-game` (25 suites, 351 tests au 2026-12-17, dont 8 suites pour l'organisation du village, le moteur de chat et sa bascule d'un fournisseur au suivant, `heartbeat.test.ts`, et le serveur WebSocket en intégration) —
+- Tests Jest : `api-auth` (9 suites, 165 tests au 2026-12-17 — gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn, parcours d'authentification complet, device flow de bout en bout) et `api-game` (26 suites, 360 tests au 2026-12-24, dont 8 suites pour l'organisation du village, le moteur de chat et sa bascule d'un fournisseur au suivant, `heartbeat.test.ts`, et le serveur WebSocket en intégration) —
   `npm test` / `pnpm test`. Les tests `api-game` SIMULENT le pool Postgres : aucun test automatique n'exécute le SQL. Celui du glossaire a été vérifié UNE FOIS à la main le 2026-10-06
   (Postgres 16.13 jetable en Docker, les 11 migrations appliquées, le vrai `ConversationStore` et `GlossaryStore` rejoués sur 15 scénarios : découverte unique,
   PNJ sans fiche, id inconnu, réplique la plus récente, dates UTC, reset, cascades) ; ce n'est pas rejouable en CI.
