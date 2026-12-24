@@ -80,6 +80,10 @@ Ce que chaque incrément signifie ici :
   debout mais base morte ».
 
 ### Corrigé
+- **Un villageois n'oublie plus le début d'une longue discussion** : au-delà de
+  12 échanges sans pause, les premières répliques (le nom du joueur, par
+  exemple) disparaissaient avant d'être notées dans son journal. Il note aussi
+  bien plus sûrement ce que le joueur lui dit de lui-même.
 - **Les villageois se souviennent plus longtemps du joueur** : ils relisent
   leurs 40 dernières notes de journal au lieu de 12 (extension).
 - **Un PNJ n'oublie plus un échange quand la base de données flanche** : la

@@ -226,7 +226,7 @@ function momentInstruction(req: DecisionRequest): string[] {
       ...(req.scene ?? []),
       "",
       "Personne ne te demande rien. Ecris avec note ce que tu voudras te rappeler plus tard de ce que tu viens d'entendre et de voir, a ta facon et en peu de mots : un nom, qui est qui, ce que quelqu'un a fait, promis ou annonce, une nouvelle qui compte.",
-      "N'ecris que ce que tu as reellement entendu ou vu, sans rien supposer ni ajouter. Si rien ne merite d'etre retenu, ou si ton journal le dit deja, ne fais rien.",
+      "Ce que tu ne notes pas maintenant, tu l'oublieras : si quelqu'un t'a dit son nom, d'ou il vient ou quelque chose de lui-meme et que TON JOURNAL ne le dit pas encore, note-le, meme si tu en as deja parle avec lui. Quand il s'agit du voyageur, ecris-le (« Le voyageur s'appelle ... ») : un nom seul ne te dira plus que c'est lui. N'ecris que ce que tu as reellement entendu ou vu, sans rien supposer ni ajouter. Sinon, si rien ne merite d'etre retenu, ne fais rien.",
     ];
   }
   if (kind === "night_report") {
