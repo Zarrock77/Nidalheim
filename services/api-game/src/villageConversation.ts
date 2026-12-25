@@ -210,7 +210,10 @@ export function addLine(userId: string, line: Omit<SceneLine, "at">, now: number
   const conversation = conversationOf(userId);
   conversation.scene = conversation.scene.filter((l) => now - l.at <= SCENE_TTL_MS);
   conversation.scene.push({ ...line, at: now });
-  if (conversation.scene.length > SCENE_MAX_LINES) conversation.scene.splice(0, conversation.scene.length - SCENE_MAX_LINES);
+  const dropped = conversation.scene.slice(0, -SCENE_MAX_LINES);
+  // Une discussion sans pause n'atteint jamais MEMORY_QUIET_MS : sans ca, ses premieres repliques sortiraient sans etre notees.
+  if (dropped.some((l) => [l.speaker, ...l.hearers].some((id) => id !== VOYAGEUR && l.at > (conversation.remembered.get(id) ?? 0)))) flushMemories(userId, now);
+  conversation.scene.splice(0, dropped.length);
   if (conversation.memoryTimer) clearTimeout(conversation.memoryTimer);
   conversation.memoryTimer = setTimeout(() => flushMemories(userId), MEMORY_QUIET_MS);
   conversation.memoryTimer.unref?.();

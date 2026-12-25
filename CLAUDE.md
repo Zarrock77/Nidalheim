@@ -304,13 +304,19 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
     Quatre au plus par décision ; un refus revient au LLM avec sa raison, trois essais, jamais d'application forcée.
   - **Mémoire longue** : un villageois relit ses 40 dernières notes de journal (`JOURNAL_NOTES`, `villageService.ts`), 12 avant le 2026-12-24.
     En production, deux villageois avaient déjà 11 notes pour un même joueur dès le premier jour de jeu. Coût en latence **non mesuré**.
+    Les notes s'écrivent après 20 s de silence (`MEMORY_QUIET_MS`) **ou** quand une réplique pas encore notée sort des 24 de la scène
+    (`SCENE_MAX_LINES`, `addLine`). Sans ce second cas, au-delà de 12 échanges sans pause le nom du joueur était perdu (constaté sur staging le 2026-12-24).
+    La consigne de note (`villageDecision.ts`, `memory`) dit que ce qui n'est pas noté sera oublié. Mesuré le 2026-12-24 sur une même
+    scène de 25 répliques, avec le vrai modèle : nom retenu 20 fois sur 20, contre 4 sur 20 avant. Elle demande aussi d'écrire
+    « Le voyageur s'appelle … » : avec une note « Sigrun vient de … », le villageois ne comprend pas que c'est le joueur (nom redonné
+    0 fois sur 20, contre 20 sur 20). Remesurer avant de la reformuler.
   - **Un LLM décide** après chaque tour d'un villageois (extraction, texte et voix, sans bloquer la réponse) et aux moments
     `day_started` (ceux qui commandent, du haut vers le bas) et `night_started` (comptes rendus des rôles `reports_daily`, puis
     décisions). Une file par joueur, un seul appel en vol.
   - **Épreuves du donjon** : l'état des missions est commun à tous les villageois d'un rôle `gives_missions` (clé
     `village:<village>:role:<rôle>` dans `missionState`). Un villageois d'un autre rôle ne confie et ne valide rien.
-  - ⚠️ Jamais exécuté contre une vraie base ni un vrai modèle au 2026-11-28 : les tests simulent le pool et le client LLM, et le
-    SQL de la migration n'a été que vérifié par l'analyseur de Postgres. `scripts/e2e-village.mjs` est écrit, pas encore lancé.
+  - Les tests simulent le pool et le client LLM. `scripts/e2e-village.mjs` a tourné sur staging (vraie base, vrai modèle) le 2026-12-24 :
+    tous les contrôles durs passent sauf A10, qui attendait les horaires du treuil d'avant la migration `0016` (corrigé). ⚠️ Il efface l'historique du compte utilisé.
 
 ### db (Drizzle ORM + pnpm)
 - Schéma dans `src/schema/` : `users.ts`, `player-profiles.ts`, `chat-messages.ts`, `npcs.ts`, `npc-discoveries.ts` (migration `0009`, glossaire : PNJ rencontrés par joueur, clé `(user_id, npc_id)`, cascade sur `users` et `npcs`), `quests.ts`, `auth-sessions.ts`, `admin-audit-log.ts`, `auth-factors.ts`
