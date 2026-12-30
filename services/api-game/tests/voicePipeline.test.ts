@@ -13,14 +13,15 @@ class FakeSession {
   shutdown = jest.fn();
 }
 const voices: string[] = [];
+const spoken: string[] = [];
 class FakeCartesia {
   onAudio = (_: string) => {};
   onFinal = () => {};
   onError = (_: Error) => {};
   constructor(_key: unknown, opts: { voiceId: string }) { voices.push(opts.voiceId); }
   start = jest.fn(async () => {});
-  beginUtterance = jest.fn();
-  sendText = jest.fn();
+  beginUtterance() {}
+  sendText(text: string) { spoken.push(text); }
   flush = jest.fn();
   close = jest.fn();
 }
@@ -71,19 +72,20 @@ jest.unstable_mockModule("../src/villageConversation.js", () => ({
 }));
 
 const { VoicePipeline } = await import("../src/voicePipeline.js");
+const { deliveryTags } = await import("../src/pacedVoice.js");
 
 beforeEach(() => {
   respond.mockClear(); append.mockClear(); loadRecent.mockClear(); releaseMissionState.mockClear(); capturedConfig = undefined;
   acquireMissionState.mockClear(); applyDeterministicMissionActions.mockClear(); buildSystemPrompt.mockClear();
   loadVillageView.mockReset(); loadVillageView.mockResolvedValue(null); afterVillageTurn.mockClear();
   currentRouting.mockReset(); currentRouting.mockReturnValue(null); beginRoutedTurn.mockClear(); prepareReply.mockClear();
-  finishRoutedTurn.mockClear(); releaseStage.mockClear(); voices.length = 0;
+  finishRoutedTurn.mockClear(); releaseStage.mockClear(); voices.length = 0; spoken.length = 0;
 });
 
-function makePipeline(villageMember: VillageMembership | null = null) {
+function makePipeline(villageMember: VillageMembership | null = null, npc = { id: "olaf", voiceId: "voix-olaf" } as Npc) {
   const events: Record<string, unknown>[] = [];
   const ws = { readyState: 1, send: (s: string) => events.push(JSON.parse(s)), close: jest.fn() } as unknown as WebSocket;
-  const pipeline = new VoicePipeline(ws, { id: "u", username: "test" } as AuthenticatedUser, { id: "olaf", voiceId: "voix-olaf" } as Npc, { villageMember, cartesiaKey: "k" });
+  const pipeline = new VoicePipeline(ws, { id: "u", username: "test" } as AuthenticatedUser, npc, { villageMember, cartesiaKey: "k" });
   return { pipeline, events, ws };
 }
 
@@ -97,7 +99,7 @@ test("onUtterance loads history, applies mission actions, and calls the chat eng
   expect(loadRecent).toHaveBeenCalledWith("u", "olaf");
   expect(respond).toHaveBeenCalledTimes(1);
   const messages = respond.mock.calls[0][0] as Array<{ role: string; content: string }>;
-  expect(messages[0]).toMatchObject({ role: "system", content: "NPC test prompt" });
+  expect(messages[0]).toMatchObject({ role: "system", content: expect.stringMatching(/^NPC test prompt\n/) });
   expect(messages.some((m) => m.role === "user" && m.content === "Bonjour PNJ")).toBe(true);
   expect(messages.at(-1)).toMatchObject({ role: "system", content: "note" });
   expect(events.some((e) => e.type === "mission_started")).toBe(true);
@@ -190,33 +192,48 @@ test("an addressed villager answers with his own voice, his reply is shown as hi
   expect(releaseStage).toHaveBeenCalledTimes(1);
 });
 
-describe("with a voice that can carry an emotion", () => {
-  const setEmotion = jest.fn();
-  const proto = FakeCartesia.prototype as { setEmotion?: unknown };
-  beforeEach(() => { setEmotion.mockClear(); proto.setEmotion = setEmotion; });
-  afterEach(() => { delete proto.setEmotion; });
+async function sayAloud(...deltas: string[]): Promise<{ heard: string[]; full: string }> {
+  respond.mockImplementationOnce(async (_messages, options) => { deltas.forEach((d) => options.onDelta(d)); return deltas.join(""); });
+  const tts = capturedConfig.ttsRoute.create();
+  const heard: string[] = [];
+  const pending = capturedConfig.onUtterance("Je peux entrer ?", (d: string) => heard.push(d));
+  await tts.start();
+  const full = await pending;
+  tts.beginUtterance();
+  for (const d of heard) tts.sendText(d);
+  tts.onFinal();
+  tts.close();
+  return { heard, full };
+}
 
-  test.each([["direct", null], ["routed", routing]])("the mood reaches the voice and never the player (%s turn)", async (_name, route) => {
-    currentRouting.mockReturnValue(route);
-    respond.mockImplementationOnce(async (_messages, options) => { options.onDelta("[angry] "); options.onDelta("Dehors !"); return "[angry] Dehors !"; });
-    makePipeline();
-    const tts = capturedConfig.ttsRoute.create();
-    const heard: string[] = [];
-    const pending = capturedConfig.onUtterance("Je peux entrer ?", (d: string) => heard.push(d));
-    await tts.start();
-    expect(await pending).toBe("Dehors !");
-    expect(heard).toEqual(["Dehors !"]);
-    expect(setEmotion.mock.calls.at(-1)).toEqual(["angry"]);
-    tts.close();
-  });
+test.each([["direct", null], ["routed", routing]])("the mood sets the pace of the voice and never reaches the player (%s turn)", async (_name, route) => {
+  currentRouting.mockReturnValue(route);
+  makePipeline();
+  expect(await sayAloud("[angry] ", "Dehors", " !")).toEqual({ heard: ["Dehors", " !"], full: "Dehors !" });
+  expect(spoken).toEqual(['<speed ratio="1.15"/><volume ratio="1.35"/>Dehors', " !"]);
+});
 
-  test("the next turn starts without the previous mood", async () => {
-    makePipeline();
-    const tts = capturedConfig.ttsRoute.create();
-    await tts.start();
-    expect(setEmotion.mock.calls).toEqual([[null]]);
-    tts.close();
-  });
+test("the same voice forgets the mood of the previous line", async () => {
+  makePipeline();
+  await sayAloud("[sad] ", "Il est mort.");
+  await sayAloud("Bonjour.");
+  expect(voices).toEqual(["voix-olaf"]);
+  expect(spoken).toEqual(['<speed ratio="0.8"/><volume ratio="0.8"/>Il est mort.', "Bonjour."]);
+});
+
+test("a villager keeps his own pace, even when he shares his voice with another", async () => {
+  makePipeline(null, { id: "bjorn", voiceId: "voix-olaf", voiceSpeed: 0.85 } as Npc);
+  await sayAloud("Bonjour.");
+  currentRouting.mockReturnValue(routing);
+  prepareReply.mockResolvedValueOnce({ npc: { ...STEN, voiceId: "voix-olaf", voiceSpeed: 1.1 }, member: null, messages: [{ role: "system", content: "sten" }], events: [] });
+  await sayAloud("Salut.");
+  expect(spoken).toEqual(['<speed ratio="0.85"/>Bonjour.', '<speed ratio="1.1"/>Salut.']);
+});
+
+test("the pace stays within what the provider accepts", () => {
+  expect(deliveryTags(0.6, "sad")).toBe('<speed ratio="0.6"/><volume ratio="0.8"/>');
+  expect(deliveryTags(1.5, "scared")).toBe('<speed ratio="1.5"/><volume ratio="0.9"/>');
+  expect(deliveryTags(1, "neutral")).toBe("");
 });
 
 test("when nobody answers, nothing is said nor stored", async () => {

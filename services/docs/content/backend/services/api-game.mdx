@@ -14,7 +14,7 @@ L'auth échoue (destroy socket) si :
 - le token est manquant
 - le JWT ne vérifie pas avec `JWT_SECRET` (HS256)
 
-Le paramètre `npc` sélectionne le PNJ (table `npcs` : `system_prompt`, `voice_id`, `tts_model`, `llm_model`) ; fallback sur `default`, et un `npc` inconnu retombe dessus avec un avertissement. Les PNJ sont mis en cache mémoire par processus (`npcStore`) : une modification en base n'est vue qu'après redémarrage. `voice_id` et `tts_model` surchargent `CARTESIA_VOICE_ID` / `CARTESIA_MODEL` ; `llm_model` surcharge le modèle OpenAI primaire (voir plus bas).
+Le paramètre `npc` sélectionne le PNJ (table `npcs` : `system_prompt`, `voice_id`, `voice_speed`, `tts_model`, `llm_model`) ; fallback sur `default`, et un `npc` inconnu retombe dessus avec un avertissement. Les PNJ sont mis en cache mémoire par processus (`npcStore`) : une modification en base n'est vue qu'après redémarrage. `voice_id` et `tts_model` surchargent `CARTESIA_VOICE_ID` / `CARTESIA_MODEL` ; `llm_model` surcharge le modèle OpenAI primaire (voir plus bas).
 
 Les PNJ sont seedés par migration : `default` (Olaf, gardien du village) depuis `0002`, puis `0011_npc_voices` ajoute `olaf` et `sigrid` (Sigrid la sorcière) et donne une voix distincte aux trois ; puis `0012_village_organisation` fait d'`olaf` un garde du village et ajoute **onze autres villageois** (`ragnvald` dirigeant, `gunnar` bras droit, neuf autres gardes). `default` et `sigrid` ne sont pas touchés. Ajouter un PNJ : voir [Base de données](/docs/backend/services/database#ajouter-un-pnj).
 

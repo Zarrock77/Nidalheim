@@ -19,7 +19,7 @@ Tu peux ignorer `drizzle` — c'est de la plomberie.
 
 ## Tables
 
-Liste complète, d'après `src/schema/index.ts` (21 migrations, `0000` → `0020`) :
+Liste complète, d'après `src/schema/index.ts` (22 migrations, `0000` → `0021`) :
 
 | Fichier de schéma | Tables | Utilisée par |
 |---|---|---|
@@ -104,6 +104,7 @@ La réplique du joueur est écrite avant l'appel au LLM, celle du PNJ après : s
 | `system_prompt` | `text` NOT NULL | Personnalité ; pour un villageois, simple secours (prompt généré par `villagePrompt.ts`) |
 | `voice_id` | `varchar(100)` | Voix Cartesia ; à NULL, `CARTESIA_VOICE_ID` |
 | `tts_model` | `varchar(50)` | Modèle Cartesia ; à NULL, `CARTESIA_MODEL` |
+| `voice_speed` | `real` | Débit habituel de la voix, 1 = normal, 0,6 à 1,5 |
 | `llm_model` | `varchar(100)` | Modèle **OpenAI** primaire du PNJ ; à NULL, `OPENAI_FALLBACK_MODEL` puis `gpt-5.4-mini` |
 | `codex_title` | `varchar(120)` | Fiche du glossaire (migration `0009`) |
 | `codex_description` | `text` | Fiche du glossaire ; un PNJ dont l'une des deux colonnes est vide n'a pas d'entrée |

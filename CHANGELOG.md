@@ -61,8 +61,9 @@ Ce que chaque incrément signifie ici :
 - `.env.example` pour `api-game`, `db`, `site` et `docs`.
 - Ce changelog.
 
-- **Humeur dans la voix des PNJ** (extension) : le PNJ choisit son humeur et sa
-  voix la suit. Inactif jusqu'à la prochaine version du paquet vocal.
+- **Rythme et humeur dans la voix des PNJ** (extension) : chaque PNJ a son débit
+  habituel (`npcs.voice_speed`), et l'humeur qu'il choisit le fait parler plus vite,
+  plus lentement, plus fort ou plus bas.
 
 ### Modifié
 - **`POST /login` a désormais deux issues** : le couple de jetons habituel, ou

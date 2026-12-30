@@ -64,9 +64,8 @@ export class EmotionTagStripper {
   }
 }
 
-// setEmotion n'existe que dans les versions du paquet vocal posterieures a la 0.1.0 : sans lui, on ne
-// demande aucune balise au LLM.
-export type ExpressiveTTS = StreamingTTS & { setEmotion?: (emotion: string | null) => unknown };
+// ElevenLabs n'a pas setEmotion : on ne demande alors aucune balise au LLM.
+export type ExpressiveTTS = StreamingTTS & { setEmotion?: (emotion: NpcEmotion | null) => unknown };
 
 const EMOTION_RULE = `Commence CHAQUE reponse par ton humeur entre crochets, choisie parmi ${NPC_EMOTIONS.join(", ")}, puis un espace, puis ta replique. Exemple : [calm] Entre, voyageur. C'est la SEULE balise autorisee : elle donne le ton de ta voix, le joueur ne la voit pas et elle ne compte pas dans ta limite de phrases.`;
 

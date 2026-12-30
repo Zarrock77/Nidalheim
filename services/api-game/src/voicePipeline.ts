@@ -4,14 +4,14 @@ import path from "path";
 import {
   VoiceTurnSession,
   DeepgramStreamingSTT,
-  CartesiaStreamingTTS,
   ElevenLabsStreamingTTS,
   type StreamingTTS,
   type VoiceTurnSessionMessages,
   type AudioConfigMessage,
 } from "nidalheim-voice-turn-pipeline";
 import { chatProviders } from "./chatModels.js";
-import { respondWithEmotion, type ExpressiveTTS, type NpcEmotion } from "./emotionTag.js";
+import { respondWithEmotion, type NpcEmotion } from "./emotionTag.js";
+import { PacedCartesiaTTS } from "./pacedVoice.js";
 import { ChatEngine } from "./providers/chatEngine.js";
 import { buildSystemPrompt } from "./systemPrompt.js";
 import { ConversationStore } from "./conversationStore.js";
@@ -66,13 +66,12 @@ const FRENCH_MESSAGES: VoiceTurnSessionMessages = {
 };
 
 class VoicePool {
-  private readonly cartesia = new Map<string, CartesiaStreamingTTS>();
+  private readonly cartesia = new Map<string, PacedCartesiaTTS>();
 
   constructor(private readonly config: VoicePipelineConfig, private readonly fallback: Npc) {}
 
   get expressive(): boolean {
-    if ((this.config.ttsProvider || "cartesia").toLowerCase() === "elevenlabs") return false;
-    return typeof (CartesiaStreamingTTS.prototype as ExpressiveTTS).setEmotion === "function";
+    return (this.config.ttsProvider || "cartesia").toLowerCase() !== "elevenlabs";
   }
 
   ttsFor(npc: Npc): VoiceTts {
@@ -82,10 +81,11 @@ class VoicePool {
       return { tts: new ElevenLabsStreamingTTS(config.elevenlabsKey, { voiceId, languageCode: config.ttsLanguageCode ?? "fr" }), persistent: false };
     }
     const { voiceId, modelId } = this.cartesiaVoice(npc);
-    const key = voiceId + "|" + modelId;
+    const speed = npc.voiceSpeed ?? 1;
+    const key = `${voiceId}|${modelId}|${speed}`;
     let tts = this.cartesia.get(key);
     if (!tts) {
-      tts = this.newCartesia(voiceId, modelId);
+      tts = this.newCartesia(voiceId, modelId, speed);
       this.cartesia.set(key, tts);
     }
     return { tts, persistent: true };
@@ -94,7 +94,7 @@ class VoicePool {
   spareTtsFor(npc: Npc): VoiceTts {
     if ((this.config.ttsProvider || "cartesia").toLowerCase() === "elevenlabs") return this.ttsFor(npc);
     const { voiceId, modelId } = this.cartesiaVoice(npc);
-    return { tts: this.newCartesia(voiceId, modelId), persistent: false };
+    return { tts: this.newCartesia(voiceId, modelId, npc.voiceSpeed ?? 1), persistent: false };
   }
 
   private cartesiaVoice(npc: Npc): { voiceId: string; modelId: string } {
@@ -105,8 +105,8 @@ class VoicePool {
     };
   }
 
-  private newCartesia(voiceId: string, modelId: string): CartesiaStreamingTTS {
-    return new CartesiaStreamingTTS(this.config.cartesiaKey, { voiceId, language: this.config.ttsLanguageCode ?? "fr", modelId });
+  private newCartesia(voiceId: string, modelId: string, speed: number): PacedCartesiaTTS {
+    return new PacedCartesiaTTS(this.config.cartesiaKey, { voiceId, language: this.config.ttsLanguageCode ?? "fr", modelId }, speed);
   }
 
   close(): void {
