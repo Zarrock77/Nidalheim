@@ -90,6 +90,7 @@ Restent **en mémoire du processus**, et donc perdus au redémarrage : le monde 
 - `npcs` gagne `village_id`, `role`, `reports_to`, `display_name`, `persona`, `home`.
 - `0012_village_organisation` crée le tout et seede les douze villageois (`olaf` y devient garde). Elle est rejouable (`IF NOT EXISTS`, blocs `DO`) et tolère les objets d'une ancienne tentative (`village_standing`, `directives`, `village_events`, `npcs.rank`, `npcs.title`), qu'elle laisse en place sans les lire.
 - `0013` à `0020` : ajustements de données (porte la nuit, coutumes du village dans `0014`, relève, ordres, salutations).
+- `0021` : débit de voix de chaque villageois (`npcs.voice_speed`).
 
 ### Ajouter un métier
 

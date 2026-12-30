@@ -120,6 +120,26 @@ L'historique **n'est pas hydraté une fois pour toutes** : `onUtterance` appelle
 
 Si le joueur change de micro (Bluetooth HFP ↔ micro intégré), le client renvoie un nouveau `audio_config` avec le nouveau sample rate. Entre deux phrases, `VoiceTurnSession` fait un `stt.reconfigure()` transparent ; si une phrase est en cours, l'entrée vocale échoue avec « Le format du microphone a change. Reessayez. ».
 
+## Rythme et humeur dans la voix (extension)
+
+Avec Cartesia, chaque PNJ parle à son rythme, et ce rythme change avec son humeur :
+
+- **Débit habituel** : `npcs.voice_speed`, 1 = normal, de 0,6 (très lent) à 1,5 (très rapide). Pour le régler, modifier la valeur en base puis redémarrer `api-game`, qui garde les PNJ en mémoire.
+- **Humeur** : `respondWithEmotion` (`src/emotionTag.ts`) demande au LLM de commencer par son humeur entre crochets, puis retire cette balise en flux. Le joueur ne la voit jamais. Une humeur inconnue ou absente laisse le débit habituel.
+
+`src/pacedVoice.ts` multiplie les deux et place le résultat devant le premier mot, en balises Cartesia `<speed>` et `<volume>` :
+
+| Humeur | Débit | Volume |
+|---|---|---|
+| `neutral` | × 1 | 1 |
+| `calm` | × 0,92 | 0,95 |
+| `content` | × 1,08 | 1,05 |
+| `angry` | × 1,15 | 1,35 |
+| `sad` | × 0,8 | 0,8 |
+| `scared` | × 1,25 | 0,9 |
+
+Le paramètre `emotion` de Cartesia n'est pas utilisé : il ne marche qu'en anglais ([documentation](https://docs.cartesia.ai/build-with-cartesia/sonic-3/volume-speed-emotion), au 2026-12-30). Ces rapports sont des indications, pas des valeurs exactes : à 0,8, une phrase de 5,4 s dure environ 6,3 s. ElevenLabs ignore ces réglages.
+
 ## Conversation de groupe (village)
 
 Quand le joueur parle à un groupe de villageois, le client a annoncé sur `/text` à qui il s'adresse (`speech_target`, avec `to` et `hearers`). Le tour vocal est alors **routé** : au lieu du PNJ de la connexion, un arbitre choisit le villageois qui répond (ou l'interlocuteur visé), puis le même arbitre décide si un auditeur intervient.

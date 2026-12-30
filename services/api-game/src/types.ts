@@ -32,5 +32,6 @@ export interface Npc {
   systemPrompt: string;
   voiceId: string | null;
   ttsModel: string | null;
+  voiceSpeed?: number;
   llmModel: string | null;
 }
