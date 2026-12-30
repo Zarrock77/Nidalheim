@@ -878,6 +878,8 @@ ${model.calls[0].user}`).toContain("- Tu vois : le voyageur (a 2 m) ; Ulf, qui s
     const byWho = new Map(model.calls.map((c) => [speaker(c.system), c.user]));
     expect([...byWho.keys()].sort()).toEqual(["Olaf", "Ulf"]);
     expect(byWho.get("Olaf")).toContain("- Le voyageur, a toi : « Je m'appelle Melvyn. »");
+    expect(byWho.get("Olaf")).toContain("si quelqu'un t'a dit son nom");
+    expect(byWho.get("Olaf")).toContain("« Le voyageur s'appelle ... »");
     expect(byWho.get("Ulf")).toContain("- Le voyageur, a Olaf : « Je m'appelle Melvyn. »");
     expect(player("u").journal.map((n) => [n.npc, n.text]).sort()).toEqual([
       ["olaf", "Le voyageur s'appelle Melvyn."],
@@ -886,6 +888,25 @@ ${model.calls[0].user}`).toContain("- Tu vois : le voyageur (a 2 m) ; Ulf, qui s
     conversation.flushMemories("u");
     await settle("u");
     expect(model.calls).toHaveLength(2);
+  });
+
+  test("a long talk without a pause is written down before its first lines are dropped", async () => {
+    const model = llm((_system, user) => (user.includes("Je m'appelle Melvyn.") ? [{ verb: "note", text: "Le voyageur s'appelle Melvyn." }] : []));
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "olaf", SYNC);
+    const start = Date.now() - 60_000;
+    conversation.addLine("u", { speaker: "voyageur", to: "olaf", text: "Je m'appelle Melvyn.", hearers: ["olaf"], storedFor: "olaf" }, start);
+    for (let i = 1; i <= 47; i++) conversation.addLine("u", { speaker: "voyageur", to: "olaf", text: `Parole ${i}.`, hearers: ["olaf"], storedFor: "olaf" }, start + i * 1_000);
+    await settle("u");
+    expect(player("u").journal.map((n) => [n.npc, n.text])).toEqual([["olaf", "Le voyageur s'appelle Melvyn."]]);
+    expect(model.calls).toHaveLength(1);
+    conversation.addLine("u", { speaker: "voyageur", to: "olaf", text: "Parole 48.", hearers: ["olaf"], storedFor: "olaf" }, start + 48_000);
+    conversation.addLine("u", { speaker: "voyageur", to: "olaf", text: "Parole 49.", hearers: ["olaf"], storedFor: "olaf" }, start + 49_000);
+    await settle("u");
+    expect(model.calls).toHaveLength(2);
+    expect(model.calls[1].user).toContain("Parole 25.");
+    conversation.resetConversations();
   });
 
   test("writing memories down never holds up what is happening now", async () => {

@@ -124,7 +124,7 @@ Les clés et le modèle Groq de secours sont ceux du chat (`OPENAI_API_KEY`, `LL
 - **La doc de référence et le `CLAUDE.md` du backend sont en retard sur le code** : ils annoncent 8 verbes, 4 par décision et un plafond de 60 ; le code (vérifié le 2026-12-15) a 13 verbes, 8 par décision et un plafond par défaut de 240.
 - **Migration avant le service** : démarré avant `0012`, `api-game` se comporte comme s'il n'y avait pas de village et réessaie chaque minute ; une connexion ouverte avant reste hors village jusqu'à sa fermeture. D'où le redémarrage après migration.
 - **Un joueur déjà initialisé ne reçoit pas les nouvelles lignes du gabarit**, sauf par `clear_history`.
-- **Rien n'a été exécuté contre une vraie base ni un vrai modèle** au 2026-11-28 (dernière mention dans `CLAUDE.md`, rien de plus récent trouvé) : les tests simulent le pool Postgres et le client LLM, le SQL de `0012` n'a été vérifié que par l'analyseur de Postgres, et `scripts/e2e-village.mjs` est écrit mais n'a pas été lancé.
+- **Les tests simulent le pool Postgres et le client LLM.** Pour une vraie base et un vrai modèle, lancer `scripts/e2e-village.mjs` contre staging (fait le 2026-12-24). Il efface l'historique du compte utilisé : ne jamais prendre celui d'un joueur.
 
 ## Voir aussi
 

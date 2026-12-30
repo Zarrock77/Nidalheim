@@ -155,7 +155,7 @@ check("A6 ragnvald dirige sans superieur", !!stA?.npcs?.some((n) => n.id === "ra
 check("A7 gunnar est le bras droit sous ragnvald", !!stA?.npcs?.some((n) => n.id === "gunnar" && n.role === "second" && n.reportsTo === "ragnvald"));
 check("A8 quatorze affectations du gabarit", stA?.assignments?.length === 14, String(stA?.assignments?.length));
 check("A9 olaf 6-12 au poste de droite", !!stA?.assignments?.some((a) => a.npc === "olaf" && a.place === "gate_front_right" && a.from === 6 && a.to === 12 && typeof a.id === "string" && a.label === "garde devant la grande porte"));
-check("A10 treuil tenu de 6 h a 20 h", slotsOf(stA, "ulf") === "gate_winch:6-13" && slotsOf(stA, "knut") === "gate_winch:13-20");
+check("A10 treuil tenu de 6 h a 20 h", slotsOf(stA, "ulf") === "gate_winch:6-12" && slotsOf(stA, "knut") === "gate_winch:12-20");
 if (!SKIP_LLM) {
   c.send({ type: "mission_sync", missions: [] });
   const txtA = await c.say("Bonjour, qui es-tu ?");

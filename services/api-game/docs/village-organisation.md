@@ -32,7 +32,7 @@ Ajouter un métier se fait par des lignes de données (voir « Ajouter un métie
 | consigne | table `village_instructions` | un ordre en mots, permanent jusqu'à révocation, pour un villageois ou un rôle |
 | message | table `village_messages` | parole d'un villageois à un autre, avec `handled_at` |
 | fait | table `village_facts` | une mesure du jeu : `attendance`, `attacked`, `killed` |
-| journal | table `village_journal` | notes qu'un villageois écrit lui-même ; il relit ses 40 dernières |
+| journal | table `village_journal` | notes qu'un villageois écrit lui-même, après 20 s de silence ou dès que ses répliques non notées sortent des 24 de la scène ; il relit ses 40 dernières |
 | état | table `village_state` | par joueur : jour de jeu, décision sur la porte, révision |
 | métier par joueur | table `village_members` | le rôle d'un villageois quand un personnage l'a muté pour ce joueur |
 
@@ -192,7 +192,7 @@ Partie mouvante ensuite :
 7. TON PLANNING : ses créneaux et ce que le planning attend de lui à cette heure.
 8. CONSIGNES DE TON SUPERIEUR, puis MESSAGES RECUS (les non traités marqués `[nouveau]`).
 9. Pour qui a des subordonnés : leur planning, où ils sont, les faits mesurés sur eux, leurs comptes rendus, ses propres consignes en vigueur.
-10. TON JOURNAL : ses huit dernières notes.
+10. TON JOURNAL : ses 40 dernières notes.
 11. Pour un rôle `gives_missions` : les épreuves du donjon, puis l'inventaire et le niveau du joueur.
 
 `npcs.system_prompt` n'est plus lu pour un villageois, sauf en secours quand le contexte du village ne peut
