@@ -63,6 +63,7 @@ Le client est la **source de vérité** : l'IR définit les missions, l'inventai
 | `mission_validation_result` | S → C | épreuve validée → `MarkMissionCompleted`, l'objet est consommé, puis demande d'expansion |
 | `dungeon_expand` | C → S | plan complet + catalogue d'items posables (après une validation) |
 | `dungeon_extension` | S → C | extension générée par LLM → `ApplyExtensionInWorld` |
+| `dungeon_quest` | C → S, puis S → C | lieu et apparence de l'objet, puis la quête écrite par le LLM (donjons de montagne) |
 | `clear_history` | C → S | vide l'historique de chat (utilisé par `Nidalheim.ResetGame`) |
 
 ### Règles déterministes (backend, `applyDeterministicMissionActions`)

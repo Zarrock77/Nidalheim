@@ -17,6 +17,7 @@ import { buildSystemPrompt } from "./systemPrompt.js";
 import { applyDeterministicMissionActions } from "./missionTool.js";
 import { acquireMissionState, releaseMissionState, parseMissionSync, parseInventorySync, parsePlayerSync, type MissionState } from "./missionState.js";
 import { generateDungeonExtension, type CatalogItem } from "./dungeonExpansion.js";
+import { generateDungeonQuest, parseDungeonQuestRequest } from "./dungeonQuest.js";
 import { QuestGenerator } from "./questGenerator.js";
 import { registerQuestRoutes } from "./questRoutes.js";
 import { QuestStore } from "./questStore.js";
@@ -40,6 +41,7 @@ assertJwtSecretConfigured();
 
 // Generation d'extension en cours par joueur (une seule a la fois, l'appel LLM prend plusieurs secondes).
 const expansionInFlight = new Set<string>();
+const questInFlight = new Set<string>();
 // Sans etat : une seule instance pour tous les joueurs (le glossaire se lit en base a chaque demande).
 const glossaryStore = new GlossaryStore();
 
@@ -248,6 +250,26 @@ function handleTextControlMessage(
         expansionInFlight.delete(user.id);
       }
     })();
+    return true;
+  }
+
+  if (ctrl.type === "dungeon_quest") {
+    // Quete vers un donjon de montagne : le client la redemande a la reconnexion s'il n'a rien recu.
+    const request = parseDungeonQuestRequest(ctrl as { site?: unknown; look?: unknown });
+    if (!request || questInFlight.has(user.id)) {
+      console.warn(`[text ${user.username}/${npc.id}] dungeon_quest ignore (${request ? "deja en cours" : "forme inconnue"})`);
+      return true;
+    }
+    questInFlight.add(user.id);
+    void generateDungeonQuest(request, missionState.all(), missionState.getPlayer())
+      .then((quest) => {
+        if (websocket.readyState === WebSocket.OPEN) {
+          websocket.send(JSON.stringify({ type: "dungeon_quest", siteId: request.site.id, quest }));
+        }
+        console.log(`[text ${user.username}/${npc.id}] dungeon_quest -> ${request.site.id} : ${quest.name}`);
+      })
+      .catch((err) => console.error(`[text ${user.username}/${npc.id}] dungeon_quest crash:`, (err as Error)?.message ?? err))
+      .finally(() => questInFlight.delete(user.id));
     return true;
   }
 
