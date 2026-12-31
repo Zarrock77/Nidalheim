@@ -57,18 +57,18 @@ Le client est la **source de vérité** : l'IR définit les missions, l'inventai
 
 | Message | Sens | Contenu |
 |---|---|---|
-| `mission_sync` | C → S | missions + état (`hasObjectiveItem`, `started`, `completed`) — à la connexion et à chaque changement |
+| `mission_sync` | C → S | missions + état (`hasObjectiveItem`, `started`, `completed`) `objectiveQuantity` (1 par défaut) et `giver` (le PNJ à qui elle appartient ; absent = les gardes) — à la connexion et à chaque changement |
 | `inventory_sync` | C → S | **inventaire entier** (`id`, `name`, `qty`, `dungeon`, `lore`) — la fouille d'Olaf |
 | `mission_started` | S → C | épreuve confiée → `MarkMissionStarted` (HUD visible, `started` persisté) |
 | `mission_validation_result` | S → C | épreuve validée → `MarkMissionCompleted`, l'objet est consommé, puis demande d'expansion |
 | `dungeon_expand` | C → S | plan complet + catalogue d'items posables (après une validation) |
 | `dungeon_extension` | S → C | extension générée par LLM → `ApplyExtensionInWorld` |
-| `dungeon_quest` | C → S, puis S → C | lieu et apparence de l'objet, puis la quête écrite par le LLM (donjons de montagne) |
+| `dungeon_quest` | C → S, puis S → C | lieu et apparence de l'objet, puis la quête écrite par le LLM (donjon de montagne des gardes, ou remède de Sigrid avec `quantity`) |
 | `clear_history` | C → S | vide l'historique de chat (utilisé par `Nidalheim.ResetGame`) |
 
 ### Règles déterministes (backend, `applyDeterministicMissionActions`)
 
-Évaluées par le **code** à chaque message du joueur, sur les deux canaux (texte et vocal) — le LLM n'expose **aucun tool** :
+Évaluées par le **code** à chaque message du joueur, sur les deux canaux (texte et vocal) et seulement sur les missions du PNJ à qui l'on parle — le LLM n'expose **aucun tool** :
 
 1. épreuve **confiée** dont l'objet est dans l'inventaire synchronisé → **validée** maintenant ;
 2. épreuve **pas encore confiée** → **confiée** maintenant.

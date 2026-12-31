@@ -1,5 +1,5 @@
 import type { Npc } from "./types.js";
-import { DEFAULT_PLAYER_PROGRESS, type ClientMission, type ClientInventoryItem, type ClientPlayerProgress } from "./missionState.js";
+import { DEFAULT_PLAYER_PROGRESS, missionsOf, type ClientMission, type ClientInventoryItem, type ClientPlayerProgress } from "./missionState.js";
 import { FRENCH_ONLY } from "./villageLanguage.js";
 import type { VillageView } from "./villageTypes.js";
 import { missionPreambleLines, villageRuleLines, villageSituationLines, villageStableLines } from "./villagePrompt.js";
@@ -88,12 +88,13 @@ function inventoryLines(inventory: ClientInventoryItem[]): string[] {
 
 function villagePrompt(
   view: VillageView,
-  missions: ClientMission[],
+  all: ClientMission[],
   inventory: ClientInventoryItem[],
   player: ClientPlayerProgress,
   scene: string[],
 ): string {
-  const givesMissions = view.role.givesMissions;
+  const missions = missionsOf(all, view.self.id, view.role.givesMissions);
+  const givesMissions = view.role.givesMissions || missions.length > 0;
   const lines = [
     ...villageStableLines(view),
     "",

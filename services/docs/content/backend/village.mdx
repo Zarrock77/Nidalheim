@@ -4,7 +4,7 @@ title: Organisation du village (api-game)
 
 # Organisation du village (api-game)
 
-Le village est tenu par douze PNJ joués par un LLM : un dirigeant, son bras droit et dix gardes. Ils ont un planning, des consignes et une chaîne de commandement, et **prennent eux-mêmes les décisions de gestion**. Le client UE5 exécute (déplacements, porte, gestes) ; `api-game` garde l'état, fabrique les prompts et applique ce que les personnages décident.
+Le village est tenu par douze PNJ joués par un LLM : un dirigeant, son bras droit et dix gardes. Sigrid, la sorcière, en fait partie sans poste ni supérieur. Ils ont un planning, des consignes et une chaîne de commandement, et **prennent eux-mêmes les décisions de gestion**. Le client UE5 exécute (déplacements, porte, gestes) ; `api-game` garde l'état, fabrique les prompts et applique ce que les personnages décident.
 
 La référence détaillée (formes JSON complètes, ordre des sections du prompt, fait `attendance`, relève d'un poste) est `services/api-game/docs/village-organisation.md`. Cette page en garde le principe, les procédures et les pièges.
 
@@ -21,13 +21,14 @@ Il n'existe aucune règle « si tel fait alors telle décision », et **il ne fa
 
 ## Villageois et chaîne `reports_to`
 
-Un villageois est une ligne de `npcs` qui a **à la fois** `village_id` et `role`. Tout autre PNJ (`default`, `sigrid`) garde exactement son ancien prompt ; `tests/systemPrompt.test.ts` le compare à des sorties figées.
+Un villageois est une ligne de `npcs` qui a **à la fois** `village_id` et `role`. Tout autre PNJ (`default`) garde exactement son ancien prompt ; `tests/systemPrompt.test.ts` le compare à des sorties figées.
 
 | id | rôle | supérieur (`reports_to`) |
 |---|---|---|
 | `ragnvald` | `chief`, dirigeant | aucun |
 | `gunnar` | `second`, bras droit, rend compte chaque soir | `ragnvald` |
 | `olaf`, `sten`, `bjorn`, `leif`, `torvald`, `eirik`, `harald`, `ivar`, `ulf`, `knut` | `guard`, porte les épreuves du donjon | `gunnar` |
+| `sigrid` | `healer`, sorcière et guérisseuse ; ne donne pas les épreuves du village mais ses propres demandes de plantes | aucun |
 
 L'autorité ne porte que sur les subordonnés **directs** : le dirigeant commande le bras droit, qui commande les gardes ; le dirigeant ne peut pas affecter un garde lui-même. Le prompt d'un villageois est **généré** (`villagePrompt.ts`) ; `npcs.system_prompt` ne sert plus qu'en secours, si le contexte du village ne se charge pas.
 
@@ -90,6 +91,7 @@ Restent **en mémoire du processus**, et donc perdus au redémarrage : le monde 
 - `npcs` gagne `village_id`, `role`, `reports_to`, `display_name`, `persona`, `home`.
 - `0012_village_organisation` crée le tout et seede les douze villageois (`olaf` y devient garde). Elle est rejouable (`IF NOT EXISTS`, blocs `DO`) et tolère les objets d'une ancienne tentative (`village_standing`, `directives`, `village_events`, `npcs.rank`, `npcs.title`), qu'elle laisse en place sans les lire.
 - `0013` à `0020` : ajustements de données (porte la nuit, coutumes du village dans `0014`, relève, ordres, salutations).
+- `0021_sigrid_villager` : métier `healer`, et Sigrid devient villageoise (sans quoi le client relié au village ne peut pas lui parler).
 
 ### Ajouter un métier
 

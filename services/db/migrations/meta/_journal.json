@@ -148,6 +148,13 @@
       "when": 1795987025196,
       "tag": "0020_village_greetings",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798727160542,
+      "tag": "0021_sigrid_villager",
+      "breakpoints": true
     }
   ]
 }

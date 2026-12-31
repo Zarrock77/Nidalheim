@@ -3,7 +3,7 @@ import { SpeechTurn, type StreamingTTS } from "nidalheim-voice-turn-pipeline";
 import { chatProviders } from "./chatModels.js";
 import { ConversationStore } from "./conversationStore.js";
 import { applyDeterministicMissionActions } from "./missionTool.js";
-import type { MissionState } from "./missionState.js";
+import { missionsOf, type MissionState } from "./missionState.js";
 import { getNpc } from "./npcStore.js";
 import { ChatEngine, type ChatPromptMessage } from "./providers/chatEngine.js";
 import { buildSystemPrompt } from "./systemPrompt.js";
@@ -574,9 +574,10 @@ export async function prepareReply(
   // Apres la lecture de l'historique (sinon la replique y serait en double), avant l'appel au LLM.
   if (userText) void store.append(userId, npcId, "user", userText, opts.channel);
   const givesMissions = view ? view.role.givesMissions : member?.givesMissions ?? false;
-  const actions = opts.applyMissions && givesMissions ? applyDeterministicMissionActions(missionState) : { events: [], notes: [] };
+  const missions = missionsOf(missionState.all(), npc.id, givesMissions);
+  const actions = opts.applyMissions ? applyDeterministicMissionActions(missionState, missions) : { events: [], notes: [] };
   const scene = view ? sceneSection(view, sceneFor(userId, npcId), company) : [];
-  const system = buildSystemPrompt(npc, givesMissions ? missionState.all() : [], missionState.getInventory(), missionState.getPlayer(), view, scene);
+  const system = buildSystemPrompt(npc, missions, missionState.getInventory(), missionState.getPlayer(), view, scene);
   const messages: ChatPromptMessage[] = [
     { role: "system", content: system },
     ...history,

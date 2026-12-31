@@ -454,7 +454,12 @@ function travellerOf(userId: string): Traveller | null {
   const missions = travellerMissions.get(userId);
   if (!missions) return null;
   const all = missions.all();
-  return { recognized: all.some((m) => m.completed), trials: all.map((m) => ({ name: m.name, objective: m.objectiveDescription.trim() })) };
+  const errands = all.flatMap((m) => (m.giver && !m.started && !m.completed ? [{ giver: m.giver, name: m.name }] : []));
+  return {
+    recognized: all.some((m) => m.completed),
+    trials: all.filter((m) => !m.giver).map((m) => ({ name: m.name, objective: m.objectiveDescription.trim() })),
+    ...(errands.length ? { errands } : {}),
+  };
 }
 
 export async function loadVillageView(userId: string, member: VillageMembership | null): Promise<VillageView | null> {

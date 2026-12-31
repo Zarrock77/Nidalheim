@@ -27,7 +27,7 @@ Les PNJ sont seedés par migration : `default` (Olaf, gardien du village) depuis
 | `{"type":"mission_sync","missions":[...]}` | état des missions défini par le client (IR du donjon) |
 | `{"type":"inventory_sync","items":[...]}` | inventaire entier du joueur (fouille du PNJ) |
 | `{"type":"dungeon_expand","plan":{...},"items":[...]}` | demande d'extension du donjon (asynchrone) |
-| `{"type":"dungeon_quest","site":{"id","name","lore","level"},"look":{"id","name"}}` | demande d'une quête vers un donjon de montagne (asynchrone) |
+| `{"type":"dungeon_quest","site":{"id","name","lore","level"},"look":{"id","name"},"quantity"?}` | demande d'une quête (asynchrone) : donjon de montagne pour les gardes, ou remède pour Sigrid si `quantity` est présent |
 | `{"type":"player_sync","level":...,"maxLevel":...}` | niveau du joueur, poussé à la connexion et à chaque montée |
 | `{"type":"clear_history"}` | vide l'historique `chat_messages` du joueur **et ses PNJ rencontrés** (`npc_discoveries`) — **tous PNJ confondus**, la requête ne filtre pas sur `npc_id` |
 | `{"type":"glossary_request"}` | demande la liste des PNJ rencontrés avec leur fiche ; réponse par l'event `glossary` (asynchrone) |
@@ -78,10 +78,12 @@ Moteur unifié texte + vocal :
 
 ## Missions — règles déterministes
 
-`missionTool.ts` : `applyDeterministicMissionActions(state)` est évaluée par le **code** à chaque message du joueur (texte et vocal) :
+`missionTool.ts` : `applyDeterministicMissionActions(state, missions)` est évaluée par le **code** à chaque message du joueur (texte et vocal) :
 
 1. épreuve **confiée** + objet présent dans l'inventaire synchronisé → **validée** (event `mission_validation_result`) ;
 2. épreuve **pas encore confiée** → **confiée** (event `mission_started`).
+
+**À qui revient une mission** : `missionsOf` ne garde que celles du PNJ à qui l'on parle. Une mission avec un `giver` (id de PNJ, dans `mission_sync`) n'est qu'à lui ; sans `giver`, elle est à tous ceux dont le métier donne des épreuves (les gardes). Une quête de garde et une de Sigrid peuvent donc être ouvertes ensemble. Les autres villageois savent seulement qu'elle cherche le joueur et peuvent l'envoyer la voir.
 
 Des **notes système** sont injectées dans le prompt du tour pour que le PNJ annonce l'événement. Le prompt (`systemPrompt.ts`) superpose : personnalité de base (`npcs.system_prompt`), missions + état, inventaire fouillé (avec lore des butins, règle de confiscation), règles de style.
 
@@ -98,7 +100,8 @@ Les clés du plan reçu sont **canonicalisées sans casse** (`canonicalizeKeys`)
 Le client choisit le donjon, dessine ses salles et pose l'objet ; le service n'écrit que l'histoire, à partir du lieu, du niveau du joueur et des missions déjà données. Il n'enregistre rien : la quête revient dans `mission_sync` avec les autres missions, donc les gardes la confient et la valident par les mêmes règles déterministes.
 
 - **Validation** : champs présents, longueurs bornées, nom du lieu cité (l'article peut se contracter : « aux Gardiens »). Une réponse refusée est renvoyée au modèle avec la raison, deux essais par fournisseur, 20 s au plus chacun.
-- **Toujours une réponse** : si aucun fournisseur ne rend de texte valable, une quête de secours est construite avec le nom du lieu et de l'objet. Une demande mal formée, ou envoyée pendant qu'une autre est en cours pour le même joueur, est ignorée.
+- **Toujours une réponse** : si aucun fournisseur ne rend de texte valable, une quête de secours est construite avec le nom du lieu et de l'objet. Une demande mal formée, ou envoyée pendant qu'une autre du même genre est en cours pour le même joueur, est ignorée.
+- **Remèdes de Sigrid** (extension hors périmètre bêta) : avec `quantity` (1 à 99), `look` est une vraie plante du jeu et non l'apparence d'un objet unique. Le mal à soigner est tiré au sort dans `AILMENTS` (laissé libre, le modèle donne presque toujours une plaie à un chasseur), le modèle écrit le reste ; ses textes doivent citer la plante et le nombre en chiffres, et `objectiveItemName` est imposé. Le client renvoie ensuite `objectiveQuantity` dans `mission_sync` : la mission n'est validée que lorsque le compte y est.
 - **Température 0.8**, contrairement aux autres appels : deux parties ne doivent pas donner la même histoire.
 
 ## Historique persistant
