@@ -73,6 +73,11 @@ jest.unstable_mockModule("../src/voicePipeline.js", () => ({
   },
 }));
 
+const quest = { name: "Le croc", lookItemId: "kama_dagger", objectiveItemName: "Dague", objectiveDescription: "d", missionPrompt: "p" };
+const generateDungeonQuest = jest.fn<(...args: unknown[]) => Promise<typeof quest>>(async () => quest);
+const realQuest = await import("../src/dungeonQuest.js");
+jest.unstable_mockModule("../src/dungeonQuest.js", () => ({ ...realQuest, generateDungeonQuest }));
+
 let wsUrl: string;
 let server: import("node:http").Server;
 let baseUrl: string;
@@ -209,6 +214,29 @@ describe("messages de controle du canal texte", () => {
     await until(() => handleVillageEvent.mock.calls.length === 2, "village_event");
     expect(handleVillageEvent.mock.calls[0][0]).toBe(PLAYER.sub);
     expect(handleVillageEvent.mock.calls[0][1]).toMatchObject({ kind: "festival" });
+    expect(respond).not.toHaveBeenCalled();
+  });
+
+  it("dungeon_quest : une seule generation a la fois par joueur, avec ses missions et son niveau", async () => {
+    let finish = (): void => {};
+    generateDungeonQuest.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(quest); }));
+    const ask = { type: "dungeon_quest", site: { id: "Wolf", name: "La Gueule du loup", level: 2 }, look: { id: "kama_dagger", name: "Dague" } };
+    const ws = await connected(`/text?token=${token()}`);
+    send(ws, { type: "player_sync", level: 4, maxLevel: 20 });
+    send(ws, { type: "mission_sync", missions: [{ id: "m1", completed: true }] });
+    send(ws, { type: "dungeon_quest" }); // sans lieu : ignoree
+    send(ws, ask);
+    send(ws, ask);
+    send(ws, { type: "village_event", kind: "x" }); // barriere
+    await until(() => handleVillageEvent.mock.calls.length === 1, "barriere");
+    expect(generateDungeonQuest).toHaveBeenCalledTimes(1);
+    expect(generateDungeonQuest.mock.calls[0]).toMatchObject([{ site: { id: "Wolf" } }, [{ id: "m1", completed: true }], { level: 4 }]);
+
+    finish();
+    await until(() => (inbox.get(ws) ?? []).length === 1, "quete");
+    expect(JSON.parse(inbox.get(ws)![0])).toEqual({ type: "dungeon_quest", siteId: "Wolf", quest });
+    send(ws, ask); // la precedente est finie : acceptee
+    await until(() => (inbox.get(ws) ?? []).length === 2, "seconde quete");
     expect(respond).not.toHaveBeenCalled();
   });
 

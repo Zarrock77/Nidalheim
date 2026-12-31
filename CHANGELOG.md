@@ -20,6 +20,10 @@ Ce que chaque incrément signifie ici :
 ## [Non publié]
 
 ### Ajouté
+- **Quêtes vers les donjons de montagne** (`api-game`) : nouveau message
+  `dungeon_quest` sur `/text`. Le client donne le lieu, le LLM écrit la quête
+  qu'un garde confiera ; une quête de secours prend le relais si le LLM échoue.
+  Rétrocompatible : un ancien client ne l'envoie pas.
 - **`services/admin`** : console d'administration `admin.nidalheim.com`
   (Next.js 16, accès réservé au rôle `admin`). Santé des services, population
   et activité, fiche joueur, état de l'infrastructure, journal d'audit.

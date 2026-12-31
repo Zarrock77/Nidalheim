@@ -27,6 +27,7 @@ Les PNJ sont seedés par migration : `default` (Olaf, gardien du village) depuis
 | `{"type":"mission_sync","missions":[...]}` | état des missions défini par le client (IR du donjon) |
 | `{"type":"inventory_sync","items":[...]}` | inventaire entier du joueur (fouille du PNJ) |
 | `{"type":"dungeon_expand","plan":{...},"items":[...]}` | demande d'extension du donjon (asynchrone) |
+| `{"type":"dungeon_quest","site":{"id","name","lore","level"},"look":{"id","name"}}` | demande d'une quête vers un donjon de montagne (asynchrone) |
 | `{"type":"player_sync","level":...,"maxLevel":...}` | niveau du joueur, poussé à la connexion et à chaque montée |
 | `{"type":"clear_history"}` | vide l'historique `chat_messages` du joueur **et ses PNJ rencontrés** (`npc_discoveries`) — **tous PNJ confondus**, la requête ne filtre pas sur `npc_id` |
 | `{"type":"glossary_request"}` | demande la liste des PNJ rencontrés avec leur fiche ; réponse par l'event `glossary` (asynchrone) |
@@ -44,6 +45,7 @@ Un JSON dont le `type` est inconnu est **consommé et journalisé**, jamais tran
 | `{"type":"mission_started","missionId":...}` | épreuve confiée (règle déterministe) |
 | `{"type":"mission_validation_result","missionId":...,"ok":true}` | épreuve validée |
 | `{"type":"dungeon_extension","ok":true,"extension":{...}}` | extension générée (ou `ok:false` + `error`) |
+| `{"type":"dungeon_quest","siteId":...,"quest":{...}}` | quête écrite : `name`, `lookItemId`, `objectiveItemName`, `objectiveDescription`, `missionPrompt` |
 | `{"type":"village_state",...}` | état du village (révision, jour, PNJ, créneaux, décision sur la porte), envoyé à chaque connexion texte et à chaque changement |
 | `{"type":"npc_say","npc":...,"text":...}` | réplique d'un villageois en conversation de groupe, toujours dite aussi à voix haute (voix du locuteur) |
 | `{"type":"glossary","entries":[...]}` | réponse à `glossary_request` ; chaque entrée : `npcId`, `title`, `description`, `firstMetAt`, `lastReply`, `lastReplyAt` (`null` s'il n'y a pas encore de réplique) ; liste vide et `error` si la base échoue |
@@ -90,6 +92,14 @@ Harnais E2E : `scripts/e2e-missions.mjs` (JWT forgé + WS réel) rejoue les scé
 Sur `dungeon_expand` : ancres = salles pillées (missions accomplies, secrets ramassés) ; le LLM génère 2-3 salles derrière une ancre + porte verrouillée/clé + **une** nouvelle mission + secrets, en JSON strict (`response_format: json_object`, température 0). Validation de forme stricte ; en cas de rejet l'erreur est **renvoyée au modèle** pour correction (3 essais par provider, attente sur rate-limit 429). Le client re-valide le plan fusionné avant application.
 
 Les clés du plan reçu sont **canonicalisées sans casse** (`canonicalizeKeys`) : `FJsonObjectConverter` (UE) peut émettre `"iD"` en build packagée, toute lecture du JSON UE côté service est donc insensible à la casse.
+
+## Quêtes vers les donjons de montagne — `dungeonQuest.ts`
+
+Le client choisit le donjon, dessine ses salles et pose l'objet ; le service n'écrit que l'histoire, à partir du lieu, du niveau du joueur et des missions déjà données. Il n'enregistre rien : la quête revient dans `mission_sync` avec les autres missions, donc les gardes la confient et la valident par les mêmes règles déterministes.
+
+- **Validation** : champs présents, longueurs bornées, nom du lieu cité (l'article peut se contracter : « aux Gardiens »). Une réponse refusée est renvoyée au modèle avec la raison, deux essais par fournisseur, 20 s au plus chacun.
+- **Toujours une réponse** : si aucun fournisseur ne rend de texte valable, une quête de secours est construite avec le nom du lieu et de l'objet. Une demande mal formée, ou envoyée pendant qu'une autre est en cours pour le même joueur, est ignorée.
+- **Température 0.8**, contrairement aux autres appels : deux parties ne doivent pas donner la même histoire.
 
 ## Historique persistant
 
