@@ -231,6 +231,17 @@ describe("the second and the chief", () => {
     expect(buildSystemPrompt(OLAF, [], [], undefined, { ...makeView("sigrid", { snapshot }), traveller })).not.toContain(line);
   });
 
+  test("the sick man knows he is in bed at Sigrid's, the others know why his post is empty, and he remembers his cure", () => {
+    const prompt = (self: string, healed: boolean) => {
+      const traveller = { recognized: true, trials: [], patients: [{ npc: "olaf", illness: "Olaf brule de fievre.", healed }] };
+      return buildSystemPrompt(OLAF, [], [], undefined, { ...makeView(self), traveller });
+    };
+    expect(prompt("olaf", false)).toContain("- Tu es malade, alite dans la hutte de Sigrid");
+    expect(prompt("olaf", true)).toContain("te voila gueri. Ce que le voyageur a fait pour cela : « Olaf brule de fievre. »");
+    expect(prompt("ragnvald", false)).toContain("est malade, alite dans la hutte de Sigrid : il ne tient plus son poste.");
+    expect(prompt("ragnvald", true)).not.toContain("hutte de Sigrid");
+  });
+
   test("the chief has no superior and commands only his second", () => {
     const text = buildSystemPrompt(OLAF, [], [], undefined, makeView("ragnvald"));
     expect(text).toContain("- Tu n'as pas de superieur : personne ne te donne d'ordre.");

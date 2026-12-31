@@ -256,7 +256,7 @@ function handleTextControlMessage(
 
   if (ctrl.type === "dungeon_quest") {
     // Quete d'un garde (donjon de montagne) ou de Sigrid (cueillette) : le client la redemande a la reconnexion s'il n'a rien recu.
-    const request = parseDungeonQuestRequest(ctrl as { site?: unknown; look?: unknown; quantity?: unknown });
+    const request = parseDungeonQuestRequest(ctrl as { site?: unknown; look?: unknown; quantity?: unknown; patient?: unknown });
     const inFlight = `${user.id}:${request?.quantity ? "harvest" : "dungeon"}`; // les deux se demandent a la suite
     if (!request || questInFlight.has(inFlight)) {
       console.warn(`[text ${user.username}/${npc.id}] dungeon_quest ignore (${request ? "deja en cours" : "forme inconnue"})`);

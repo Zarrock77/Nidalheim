@@ -1062,6 +1062,9 @@ describe("speech reaches only those within earshot", () => {
     expect((await service.loadVillageView("u", member))?.traveller).toEqual({ recognized: false, trials, errands: [{ giver: "sigrid", name: "Pour un malade" }] });
     state.replaceAll([mission, { ...hers, started: true }]);
     expect((await service.loadVillageView("u", member))?.traveller).toEqual({ recognized: false, trials });
+    const old = { ...hers, started: true, completed: true, patient: "olaf", objectiveDescription: "vieux mal" };
+    state.replaceAll([mission, old, { ...old, id: "m3", completed: false, objectiveDescription: " Olaf brule de fievre " }]);
+    expect((await service.loadVillageView("u", member))?.traveller?.patients).toEqual([{ npc: "olaf", illness: "Olaf brule de fievre", healed: false }]);
   });
 
   test("telling someone while already on the way to him keeps the way and carries the words", async () => {

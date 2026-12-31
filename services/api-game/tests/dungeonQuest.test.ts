@@ -123,10 +123,23 @@ describe("cueillette", () => {
     expect(calls[1].messages.at(-1)!.content).toContain(reason);
   });
 
-  it("sans fournisseur : une cueillette de secours qui passe les memes controles", async () => {
-    const spare = await generateDungeonQuest(herbs, [], player, []);
+  it("le malade est un vrai villageois : le modele le connait et doit le nommer", async () => {
+    const sick = parseDungeonQuestRequest({ ...herbs, patient: "Harald" })!;
+    expect(sick.patient).toBe("Harald");
+    expect(parseDungeonQuestRequest({ ...herbs, patient: 3 })).toEqual(herbs);
+    const named = { ...picked, objectiveDescription: `Harald tremble. ${picked.objectiveDescription}`, missionPrompt: `${picked.missionPrompt} C'est pour Harald.` };
+    const { p, calls } = provider("openai", picked, named);
+    await expect(generateDungeonQuest(sick, [], player, [p])).resolves.toMatchObject(named);
+    expect(calls[0].messages[0].content).toContain("LE MALADE : Harald");
+    expect(calls[0].messages[0].content).not.toContain("sans nom");
+    expect(calls[1].messages.at(-1)!.content).toContain("ne nomme pas Harald");
+  });
+
+  it.each([undefined, "Harald"])("sans fournisseur : une cueillette de secours qui passe les memes controles (malade : %s)", async (patient) => {
+    const asked = { ...herbs, ...(patient ? { patient } : {}) };
+    const spare = await generateDungeonQuest(asked, [], player, []);
     const { p, calls } = provider("openai", spare);
-    await expect(generateDungeonQuest(herbs, [], player, [p])).resolves.toEqual(spare);
+    await expect(generateDungeonQuest(asked, [], player, [p])).resolves.toEqual(spare);
     expect(calls).toHaveLength(1);
   });
 });

@@ -251,7 +251,7 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
 - **Quatre usages LLM distincts, ne pas les confondre** : le chat PNJ (**OpenAI** primaire, Groq secours), le générateur de quêtes (`questGenerator.ts`, `LLM_MODEL`, default `openai/gpt-oss-20b` — donc Groq) et l'extension de donjon (`dungeonExpansion.ts`, **OpenAI `gpt-5.4-mini`** primaire, Groq secours)
   et les quêtes vers les donjons de montagne (`dungeonQuest.ts`, mêmes modèles que l'extension, température 0.8, quête de secours si tout échoue). Ces
   quêtes passent par `/text` (`dungeon_quest`), pas par les routes `/quests/*`, que le client n'appelle pas. Avec une `quantity`, le même message
-  demande un remède pour Sigrid : la plante et le nombre viennent du client, le LLM doit les citer tels quels (nombre en chiffres). Une mission avec un `giver` n'est confiée et reprise que par ce PNJ (`missionsOf`)
+  demande un remède pour Sigrid : la plante et le nombre viennent du client, le LLM doit les citer tels quels (nombre en chiffres). Un `patient` (extension) est un vrai villageois : la quête doit le nommer, et `mission_sync` le dit alité chez Sigrid, puis guéri quand la mission est accomplie ; rien en base. Une mission avec un `giver` n'est confiée et reprise que par ce PNJ (`missionsOf`)
 - Client envoie `audio_config` pour régler le sample rate STT, `COMMIT` pour finaliser une utterance
   - Le tri des messages de `/audio` est dans `src/audioMessage.ts` (`parseAudioClientMessage`, testé). `COMMIT` n'est un ordre que dans un message de moins de 100 caractères : ces six lettres sont du base64 valide, une trame audio qui les contenait par hasard finalisait la phrase du joueur en plein milieu
 - Arrêt : `SIGTERM` (envoyé par Docker) et `SIGINT` ferment les clients WebSocket (code 1001) puis le serveur. Avant, seul `SIGINT` était écouté et `server.close()` attendait les connexions ouvertes : le conteneur était tué au bout du délai de grâce. **Non vérifié sur le VPS** (ni testé automatiquement : le code est dans `main()`)
@@ -469,7 +469,7 @@ Les process staging sont lances manuellement et lisent `~/Nidalheim-staging/infr
 
 ## Points d'attention
 
-- Tests Jest : `api-auth` (9 suites, 165 tests au 2026-12-17 — gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn, parcours d'authentification complet, device flow de bout en bout) et `api-game` (27 suites, 373 tests au 2026-12-31, dont 8 suites pour l'organisation du village, le moteur de chat et sa bascule d'un fournisseur au suivant, `heartbeat.test.ts`, et le serveur WebSocket en intégration) —
+- Tests Jest : `api-auth` (9 suites, 165 tests au 2026-12-17 — gardes `/admin`, interrupteur `ADMIN_MFA_REQUIRED`, JWT, vecteurs RFC 6238, chiffrement des seeds, routes MFA/WebAuthn, parcours d'authentification complet, device flow de bout en bout) et `api-game` (28 suites, 387 tests au 2026-12-31, dont 8 suites pour l'organisation du village, le moteur de chat et sa bascule d'un fournisseur au suivant, `heartbeat.test.ts`, et le serveur WebSocket en intégration) —
   `npm test` / `pnpm test`. Les tests `api-game` SIMULENT le pool Postgres : aucun test automatique n'exécute le SQL. Celui du glossaire a été vérifié UNE FOIS à la main le 2026-10-06
   (Postgres 16.13 jetable en Docker, les 11 migrations appliquées, le vrai `ConversationStore` et `GlossaryStore` rejoués sur 15 scénarios : découverte unique,
   PNJ sans fiche, id inconnu, réplique la plus récente, dates UTC, reset, cascades) ; ce n'est pas rejouable en CI.

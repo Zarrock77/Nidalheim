@@ -13,6 +13,8 @@ export interface ClientMission {
   missionPrompt: string;
   /** Id du PNJ qui la confie et la reprend ; absent = tous ceux dont le metier donne des epreuves. */
   giver?: string;
+  /** Id du villageois que la mission soigne : alite chez Sigrid tant qu'elle n'est pas accomplie. */
+  patient?: string;
   hasObjectiveItem: boolean;
   started: boolean;
   completed: boolean;
@@ -112,6 +114,7 @@ export function parseMissionSync(raw: { missions?: unknown }): ClientMission[] {
       objectiveDescription: typeof m.objectiveDescription === "string" ? m.objectiveDescription : "",
       missionPrompt: typeof m.missionPrompt === "string" ? m.missionPrompt : "",
       ...(typeof m.giver === "string" && m.giver ? { giver: m.giver } : {}),
+      ...(typeof m.patient === "string" && m.patient ? { patient: m.patient } : {}),
       hasObjectiveItem: m.hasObjectiveItem === true,
       started: m.started === true,
       completed: m.completed === true,
