@@ -7,8 +7,12 @@ export interface ClientMission {
   id: string;
   name: string;
   objectiveItemId: string;
+  /** Combien il en faut (cueillette) ; 1 pour un objet unique. */
+  objectiveQuantity: number;
   objectiveDescription: string;
   missionPrompt: string;
+  /** Id du PNJ qui la confie et la reprend ; absent = tous ceux dont le metier donne des epreuves. */
+  giver?: string;
   hasObjectiveItem: boolean;
   started: boolean;
   completed: boolean;
@@ -78,10 +82,17 @@ export class MissionState {
     return this.player;
   }
 
-  /** Le joueur porte-t-il cet item (inventaire sync) ? Verification generique de la fouille. */
-  hasItem(itemId: string): boolean {
-    return this.inventory.some((it) => it.id === itemId && it.qty > 0);
+  /** Le joueur porte-t-il ce que la mission demande, en nombre ? Le compte du client, sinon l'inventaire sync. */
+  hasObjective(mission: ClientMission): boolean {
+    if (mission.hasObjectiveItem) return true;
+    const held = this.inventory.reduce((sum, it) => (it.id === mission.objectiveItemId ? sum + it.qty : sum), 0);
+    return held >= mission.objectiveQuantity;
   }
+}
+
+/** Les missions que ce PNJ confie et reprend : les siennes, plus celles du metier s'il en donne. */
+export function missionsOf(missions: ClientMission[], npcId: string, givesMissions: boolean): ClientMission[] {
+  return missions.filter((m) => (m.giver ? m.giver === npcId : givesMissions));
 }
 
 /** Parse + valide un payload `mission_sync` du client. Champs absents/mal types -> defauts surs. */
@@ -97,8 +108,10 @@ export function parseMissionSync(raw: { missions?: unknown }): ClientMission[] {
       id,
       name: typeof m.name === "string" ? m.name : id,
       objectiveItemId: typeof m.objectiveItemId === "string" ? m.objectiveItemId : "",
+      objectiveQuantity: typeof m.objectiveQuantity === "number" && Number.isFinite(m.objectiveQuantity) ? Math.max(1, Math.floor(m.objectiveQuantity)) : 1,
       objectiveDescription: typeof m.objectiveDescription === "string" ? m.objectiveDescription : "",
       missionPrompt: typeof m.missionPrompt === "string" ? m.missionPrompt : "",
+      ...(typeof m.giver === "string" && m.giver ? { giver: m.giver } : {}),
       hasObjectiveItem: m.hasObjectiveItem === true,
       started: m.started === true,
       completed: m.completed === true,

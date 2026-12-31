@@ -245,6 +245,10 @@ function whereLines(view: VillageView): string[] {
       lines.push(`- L'epreuve que le village fait passer aux voyageurs qui veulent entrer : « ${trial.name} »${trial.objective ? ` (${trial.objective})` : ""}.`);
     }
   }
+  for (const errand of view.traveller?.errands ?? []) {
+    if (errand.giver === self.id || !villagerOf(view, errand.giver)) continue;
+    lines.push(`- ${nameOf(view, errand.giver)} cherche le voyageur : « ${errand.name} ». Si l'occasion s'y prete, envoie-le lui parler ; ce n'est pas a toi de lui expliquer sa demande.`);
+  }
   const perception = world.perception;
   const around = aroundOf(world, self.id);
   if (around) lines.push(...aroundLines(view, around));
@@ -526,6 +530,9 @@ export function villageDecisionContextLines(view: VillageView): string[] {
 }
 
 export function missionPreambleLines(view: VillageView): string[] {
+  if (!view.role.givesMissions) {
+    return ["Les epreuves ci-dessous sont des services que tu demandes toi-meme au voyageur : elles n'ont rien a voir avec son admission au village, et personne d'autre ne les confie ni ne les reprend."];
+  }
   return [
     `Les epreuves ci-dessous sont communes a tous ceux qui exercent ton metier : le voyageur peut s'adresser a n'importe lequel d'entre vous. Leurs consignes de role decrivent le gardien de la porte en general : tu restes ${view.self.name} et tu ne te presentes jamais sous un autre nom.`,
   ];

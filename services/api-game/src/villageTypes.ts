@@ -258,6 +258,8 @@ export interface Trial {
 export interface Traveller {
   recognized: boolean;
   trials: Trial[];
+  /** Ce que d'autres PNJ (`giver`) attendent de lui et ne lui ont pas encore dit. */
+  errands?: { giver: string; name: string }[];
 }
 
 export interface VillageView {

@@ -1,4 +1,4 @@
-import type { MissionState } from "./missionState.js";
+import type { ClientMission, MissionState } from "./missionState.js";
 
 export interface ValidateMissionOutcome {
   /** Texte renvoye au LLM (resultat du tool). */
@@ -52,7 +52,7 @@ export function handleValidateMission(state: MissionState, argsJson: string): Va
     };
   }
 
-  if (mission.hasObjectiveItem || state.hasItem(mission.objectiveItemId)) {
+  if (state.hasObjective(mission)) {
     return {
       toolResult:
         `VALIDE : le joueur a bien en sa possession l'objet requis pour la mission "${mission.name}". ` +
@@ -153,25 +153,26 @@ export interface DeterministicActions {
  * Les events partent au client (HUD + declenchement d'expansion) ; les notes systeme sont
  * ajoutees au prompt pour que le PNJ ANNONCE ce qui vient d'arriver. Aucune de ces decisions
  * ne depend du LLM : garanties demandees par Melvyn pour la demo.
+ * `missions` : celles du PNJ a qui l'on parle (`missionsOf`).
  */
-export function applyDeterministicMissionActions(state: MissionState): DeterministicActions {
+export function applyDeterministicMissionActions(state: MissionState, missions: ClientMission[] = state.all()): DeterministicActions {
   const events: DeterministicEvent[] = [];
   const notes: string[] = [];
 
-  for (const m of state.all()) {
-    if (m.started && !m.completed && (m.hasObjectiveItem || state.hasItem(m.objectiveItemId))) {
+  for (const m of missions) {
+    if (m.started && !m.completed && state.hasObjective(m)) {
       const outcome = handleValidateMission(state, JSON.stringify({ missionId: m.id }));
       if (outcome.ok) {
         events.push({ type: "mission_validation_result", missionId: outcome.missionId, ok: true });
         notes.push(
-          `NOTE SYSTEME : tu as fouille le joueur, il porte bien l'objet de l'epreuve "${m.name}" : ` +
-          `elle est OFFICIELLEMENT VALIDEE et tu prends l'objet. Annonce-le lui clairement en 1-2 phrases.`,
+          `NOTE SYSTEME : tu as fouille le joueur, il porte bien ${m.objectiveQuantity > 1 ? `les ${m.objectiveQuantity} plantes` : "l'objet"} de l'epreuve "${m.name}" : ` +
+          `elle est OFFICIELLEMENT VALIDEE et tu prends ${m.objectiveQuantity > 1 ? "ces plantes, cueillies pour toi" : "l'objet"}. Annonce-le lui clairement en 1-2 phrases.`,
         );
       }
     }
   }
 
-  const pending = state.all().find((m) => !m.started && !m.completed);
+  const pending = missions.find((m) => !m.started && !m.completed);
   if (pending) {
     const outcome = handleStartMission(state, JSON.stringify({ missionId: pending.id }));
     if (outcome.started) {

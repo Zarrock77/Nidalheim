@@ -49,7 +49,7 @@ describe("parseDungeonQuestRequest", () => {
 describe("generateDungeonQuest", () => {
   it("rend la quete du modele, qui connait le lieu, le niveau et les quetes passees", async () => {
     const { p, calls } = provider("openai", { ...good, lookItemId: "excalibur", rewardXP: 9999 });
-    const past = { id: "m1", name: "Le lingot d'or", objectiveItemId: "gold_ingot", objectiveDescription: "Rapporte le lingot.", missionPrompt: "", hasObjectiveItem: false, started: true, completed: true };
+    const past = { id: "m1", name: "Le lingot d'or", objectiveItemId: "gold_ingot", objectiveQuantity: 1, objectiveDescription: "Rapporte le lingot.", missionPrompt: "", hasObjectiveItem: false, started: true, completed: true };
     await expect(generateDungeonQuest(request, [past], player, [p])).resolves.toEqual(good); // rien d'autre que les champs attendus, l'apparence du client
     const prompt = calls[0].messages[0].content;
     for (const known of ["La Gueule du loup", "Une tanière de loups.", "niveau 3 sur 20", "Le lingot d'or", "Dague kama"]) expect(prompt).toContain(known);
@@ -87,6 +87,46 @@ describe("generateDungeonQuest", () => {
     expect(spare).toEqual(fallbackQuest(request));
     const { p, calls } = provider("openai", spare);
     await expect(generateDungeonQuest(request, [], player, [p])).resolves.toEqual(spare);
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe("cueillette", () => {
+  const herbs = {
+    site: { id: "HealingHerbs", name: "le village", lore: "Des plantes séchées dans les jardins.", level: 1 },
+    look: { id: "HealingHerbs", name: "Herbes de guérison" },
+    quantity: 8,
+  };
+  const picked = {
+    name: "Pour les blessés",
+    objectiveDescription: "Cueille 8 herbes de guérison dans les jardins du village.",
+    missionPrompt: "Tu envoies le voyageur cueillir 8 herbes de guérison. Il doit te les rapporter.",
+  };
+
+  it("lit la quantite, et refuse une demande au nombre absurde", () => {
+    expect(parseDungeonQuestRequest(herbs)).toEqual(herbs);
+    for (const quantity of [0, -3, 2.5, 100, "8", null]) expect(parseDungeonQuestRequest({ ...herbs, quantity })).toBeNull();
+  });
+
+  it("la plante garde son nom du jeu, meme si le modele en invente un", async () => {
+    const { p, calls } = provider("openai", { ...picked, objectiveItemName: "Fleur de lune" });
+    await expect(generateDungeonQuest(herbs, [], player, [p])).resolves.toEqual({ ...picked, lookItemId: "HealingHerbs", objectiveItemName: "Herbes de guérison" });
+    expect(calls[0].messages[0].content).not.toContain("donjon");
+  });
+
+  it.each([
+    ["sans la plante", { ...picked, objectiveDescription: "Cueille 8 fleurs." }, "ne nomme pas"],
+    ["mauvais nombre", { ...picked, missionPrompt: "Tu envoies le voyageur cueillir 18 herbes de guérison." }, "le nombre 8"],
+  ])("%s : refusee, le modele corrige", async (_label, bad, reason) => {
+    const { p, calls } = provider("openai", bad, picked);
+    await expect(generateDungeonQuest(herbs, [], player, [p])).resolves.toMatchObject(picked);
+    expect(calls[1].messages.at(-1)!.content).toContain(reason);
+  });
+
+  it("sans fournisseur : une cueillette de secours qui passe les memes controles", async () => {
+    const spare = await generateDungeonQuest(herbs, [], player, []);
+    const { p, calls } = provider("openai", spare);
+    await expect(generateDungeonQuest(herbs, [], player, [p])).resolves.toEqual(spare);
     expect(calls).toHaveLength(1);
   });
 });

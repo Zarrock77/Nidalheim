@@ -15,7 +15,7 @@ import { ChatEngine } from "./providers/chatEngine.js";
 import { buildSystemPrompt } from "./systemPrompt.js";
 import { ConversationStore } from "./conversationStore.js";
 import { applyDeterministicMissionActions } from "./missionTool.js";
-import { acquireMissionState, releaseMissionState, type MissionState } from "./missionState.js";
+import { acquireMissionState, missionsOf, releaseMissionState, type MissionState } from "./missionState.js";
 import { afterVillageTurn, loadVillageView } from "./villageService.js";
 import {
   acquireStage,
@@ -288,13 +288,14 @@ export class VoicePipeline {
         void conversationStore.append(user.id, npc.id, "user", userText, "audio");
         const village = await villagePromise;
         const givesMissions = village ? village.role.givesMissions : member ? member.givesMissions : true;
-        const actions = givesMissions ? applyDeterministicMissionActions(this.missionState) : { events: [], notes: [] };
+        const missions = missionsOf(this.missionState.all(), npc.id, givesMissions);
+        const actions = applyDeterministicMissionActions(this.missionState, missions);
         for (const ev of actions.events) {
           send({ ...ev });
           console.log(`[voice ${user.username}/${npc.id}] ${ev.type} ${ev.missionId ?? "-"} (auto)`);
         }
         const messages = [
-          { role: "system" as const, content: buildSystemPrompt(npc, givesMissions ? this.missionState.all() : [], this.missionState.getInventory(), this.missionState.getPlayer(), village) },
+          { role: "system" as const, content: buildSystemPrompt(npc, missions, this.missionState.getInventory(), this.missionState.getPlayer(), village) },
           ...history,
           { role: "user" as const, content: userText },
           ...actions.notes.map((n) => ({ role: "system" as const, content: n })),

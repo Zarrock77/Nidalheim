@@ -237,6 +237,10 @@ describe("messages de controle du canal texte", () => {
     expect(JSON.parse(inbox.get(ws)![0])).toEqual({ type: "dungeon_quest", siteId: "Wolf", quest });
     send(ws, ask); // la precedente est finie : acceptee
     await until(() => (inbox.get(ws) ?? []).length === 2, "seconde quete");
+    generateDungeonQuest.mockImplementationOnce(() => new Promise(() => {}));
+    send(ws, ask);
+    send(ws, { ...ask, quantity: 8 }); // celle de Sigrid n'attend pas celle des gardes
+    await until(() => (inbox.get(ws) ?? []).length === 3, "cueillette pendant un donjon");
     expect(respond).not.toHaveBeenCalled();
   });
 

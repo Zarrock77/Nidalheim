@@ -24,6 +24,12 @@ Ce que chaque incrément signifie ici :
   `dungeon_quest` sur `/text`. Le client donne le lieu, le LLM écrit la quête
   qu'un garde confiera ; une quête de secours prend le relais si le LLM échoue.
   Rétrocompatible : un ancien client ne l'envoie pas.
+- **Remèdes de Sigrid** (`api-game`, `db`, extension hors périmètre bêta) :
+  la sorcière devient villageoise (`0021_sigrid_villager`) et demande des plantes
+  pour soigner un malade (`dungeon_quest` avec une `quantity`). Une mission peut
+  porter un `giver` : elle n'est confiée et reprise que par ce PNJ, et reste
+  ouverte à côté de celle des gardes. `mission_sync` accepte `objectiveQuantity` : une mission
+  n'est validée que lorsque le compte y est (1 par défaut, comme avant).
 - **`services/admin`** : console d'administration `admin.nidalheim.com`
   (Next.js 16, accès réservé au rôle `admin`). Santé des services, population
   et activité, fiche joueur, état de l'infrastructure, journal d'audit.

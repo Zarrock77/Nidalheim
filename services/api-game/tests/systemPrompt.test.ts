@@ -23,6 +23,7 @@ const MISSION: ClientMission = {
   id: "retrieve_gold_ingot",
   name: "Le lingot d'or",
   objectiveItemId: "gold_ingot",
+  objectiveQuantity: 1,
   objectiveDescription: "Rapporte le lingot d'or.",
   missionPrompt: "Tu es le gardien de la porte : exige le lingot.",
   hasObjectiveItem: false,
@@ -211,6 +212,23 @@ describe("the second and the chief", () => {
     expect(text).not.toContain("Regles des epreuves :");
     expect(text).toContain("- Les epreuves qui ouvrent le village au voyageur sont l'affaire de ceux qui exercent ce metier : garde. Tu n'en confies et n'en valides aucune.");
     expect(text).toContain("INVENTAIRE DU JOUEUR");
+  });
+
+  test("the healer asks for her own errand without touching the admission trials, and the others send the traveller to her", () => {
+    const seed = makeSnapshot();
+    const snapshot = makeSnapshot({
+      roles: [...seed.roles, { id: "healer", villageId: "nidalheim", label: "guerisseuse", description: "", givesMissions: false, reportsDaily: false }],
+      villagers: [...seed.villagers, { id: "sigrid", villageId: "nidalheim", name: "Sigrid", role: "healer", reportsTo: null, persona: "Vieille sorciere.", home: "home_sigrid" }],
+    });
+    const hers = buildSystemPrompt(OLAF, [{ ...MISSION, giver: "sigrid" }], [], undefined, makeView("sigrid", { snapshot }));
+    expect(hers).toContain("Le lingot d'or");
+    expect(hers).toContain("Regles des epreuves :");
+    expect(hers).not.toContain("le gardien de la porte en general");
+
+    const traveller = { recognized: true, trials: [], errands: [{ giver: "sigrid", name: "Pour un malade" }] };
+    const line = "- Sigrid cherche le voyageur : « Pour un malade ».";
+    expect(buildSystemPrompt(OLAF, [], [], undefined, { ...makeView("olaf", { snapshot }), traveller })).toContain(line);
+    expect(buildSystemPrompt(OLAF, [], [], undefined, { ...makeView("sigrid", { snapshot }), traveller })).not.toContain(line);
   });
 
   test("the chief has no superior and commands only his second", () => {

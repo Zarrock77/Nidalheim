@@ -15,7 +15,7 @@ import { ChatEngine } from "./providers/chatEngine.js";
 import { chatProviders } from "./chatModels.js";
 import { buildSystemPrompt } from "./systemPrompt.js";
 import { applyDeterministicMissionActions } from "./missionTool.js";
-import { acquireMissionState, releaseMissionState, parseMissionSync, parseInventorySync, parsePlayerSync, type MissionState } from "./missionState.js";
+import { acquireMissionState, missionsOf, releaseMissionState, parseMissionSync, parseInventorySync, parsePlayerSync, type MissionState } from "./missionState.js";
 import { generateDungeonExtension, type CatalogItem } from "./dungeonExpansion.js";
 import { generateDungeonQuest, parseDungeonQuestRequest } from "./dungeonQuest.js";
 import { QuestGenerator } from "./questGenerator.js";
@@ -91,14 +91,15 @@ async function handleTextConnection(
     const givesMissions = village ? village.role.givesMissions : member ? member.givesMissions : true;
 
     // Regles DETERMINISTES : le CODE confie/valide les epreuves (garanties demo), le LLM annonce.
-    const actions = givesMissions ? applyDeterministicMissionActions(missionState) : { events: [], notes: [] };
+    const missions = missionsOf(missionState.all(), npc.id, givesMissions);
+    const actions = applyDeterministicMissionActions(missionState, missions);
     for (const ev of actions.events) {
       if (websocket.readyState === WebSocket.OPEN) { websocket.send(JSON.stringify(ev)); }
       console.log(`[text ${user.username}/${npc.id}] ${ev.type} ${ev.missionId ?? "-"} (auto)`);
     }
 
     const messages = [
-      { role: "system" as const, content: buildSystemPrompt(npc, givesMissions ? missionState.all() : [], missionState.getInventory(), missionState.getPlayer(), village) },
+      { role: "system" as const, content: buildSystemPrompt(npc, missions, missionState.getInventory(), missionState.getPlayer(), village) },
       ...history,
       { role: "user" as const, content: userText },
       ...actions.notes.map((n) => ({ role: "system" as const, content: n })),
@@ -254,13 +255,14 @@ function handleTextControlMessage(
   }
 
   if (ctrl.type === "dungeon_quest") {
-    // Quete vers un donjon de montagne : le client la redemande a la reconnexion s'il n'a rien recu.
-    const request = parseDungeonQuestRequest(ctrl as { site?: unknown; look?: unknown });
-    if (!request || questInFlight.has(user.id)) {
+    // Quete d'un garde (donjon de montagne) ou de Sigrid (cueillette) : le client la redemande a la reconnexion s'il n'a rien recu.
+    const request = parseDungeonQuestRequest(ctrl as { site?: unknown; look?: unknown; quantity?: unknown });
+    const inFlight = `${user.id}:${request?.quantity ? "harvest" : "dungeon"}`; // les deux se demandent a la suite
+    if (!request || questInFlight.has(inFlight)) {
       console.warn(`[text ${user.username}/${npc.id}] dungeon_quest ignore (${request ? "deja en cours" : "forme inconnue"})`);
       return true;
     }
-    questInFlight.add(user.id);
+    questInFlight.add(inFlight);
     void generateDungeonQuest(request, missionState.all(), missionState.getPlayer())
       .then((quest) => {
         if (websocket.readyState === WebSocket.OPEN) {
@@ -269,7 +271,7 @@ function handleTextControlMessage(
         console.log(`[text ${user.username}/${npc.id}] dungeon_quest -> ${request.site.id} : ${quest.name}`);
       })
       .catch((err) => console.error(`[text ${user.username}/${npc.id}] dungeon_quest crash:`, (err as Error)?.message ?? err))
-      .finally(() => questInFlight.delete(user.id));
+      .finally(() => questInFlight.delete(inFlight));
     return true;
   }
 

@@ -41,12 +41,13 @@ jest.unstable_mockModule("../src/conversationStore.js", () => ({ ConversationSto
   loadRecent = loadRecent; append = append;
 } }));
 const releaseMissionState = jest.fn();
-const acquireMissionState = jest.fn((_userId: string, _key: string) => ({ all: () => [], getInventory: () => [], getPlayer: () => ({ level: 1, maxLevel: 1 }) }));
+const acquireMissionState = jest.fn((_userId: string, _key: string) => ({ all: () => [{ id: "m1" }], getInventory: () => [], getPlayer: () => ({ level: 1, maxLevel: 1 }) }));
 jest.unstable_mockModule("../src/missionState.js", () => ({
   acquireMissionState,
   releaseMissionState,
+  missionsOf: (missions: unknown[], _npcId: string, givesMissions: boolean) => (givesMissions ? missions : []),
 }));
-const applyDeterministicMissionActions = jest.fn(() => ({ events: [{ type: "mission_started", missionId: "m1" }], notes: ["note"] }));
+const applyDeterministicMissionActions = jest.fn((_state: unknown, missions: unknown[]) => (missions.length ? { events: [{ type: "mission_started", missionId: "m1" }], notes: ["note"] } : { events: [], notes: [] }));
 jest.unstable_mockModule("../src/missionTool.js", () => ({ applyDeterministicMissionActions }));
 const buildSystemPrompt = jest.fn((..._args: unknown[]) => "NPC test prompt");
 jest.unstable_mockModule("../src/systemPrompt.js", () => ({ buildSystemPrompt }));
@@ -147,7 +148,7 @@ test("a villager whose role gives no mission triggers no mission action", async 
   loadVillageView.mockResolvedValue({ role: { givesMissions: false } });
   const { events } = makePipeline(SECOND);
   await capturedConfig.onUtterance("Qui commande ici ?", () => {});
-  expect(applyDeterministicMissionActions).not.toHaveBeenCalled();
+  expect(applyDeterministicMissionActions.mock.calls[0][1]).toEqual([]);
   expect(events.some((e) => e.type === "mission_started")).toBe(false);
   const messages = respond.mock.calls[0][0] as Array<{ role: string; content: string }>;
   expect(messages.at(-1)).toMatchObject({ role: "user", content: "Qui commande ici ?" });
@@ -156,7 +157,7 @@ test("a villager whose role gives no mission triggers no mission action", async 
 test("the role of the membership decides when the village view could not be loaded", async () => {
   makePipeline(SECOND);
   await capturedConfig.onUtterance("Bonjour", () => {});
-  expect(applyDeterministicMissionActions).not.toHaveBeenCalled();
+  expect(applyDeterministicMissionActions.mock.calls[0][1]).toEqual([]);
   expect(buildSystemPrompt.mock.calls[0][4]).toBeNull();
 });
 
