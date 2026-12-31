@@ -53,3 +53,9 @@ describe("mission propre a un PNJ (giver)", () => {
     expect(started("sigrid", false)).toEqual(["herbs"]); // rendues a elle
   });
 });
+
+it("le malade d'une mission est garde, une valeur illisible est ignoree", () => {
+  const [ill, odd] = parseMissionSync({ missions: [{ ...mission, patient: "harald" }, { ...mission, id: "odd", patient: 3 }] });
+  expect(ill.patient).toBe("harald");
+  expect(odd).not.toHaveProperty("patient");
+});

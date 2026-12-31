@@ -455,10 +455,12 @@ function travellerOf(userId: string): Traveller | null {
   if (!missions) return null;
   const all = missions.all();
   const errands = all.flatMap((m) => (m.giver && !m.started && !m.completed ? [{ giver: m.giver, name: m.name }] : []));
+  const patients = new Map(all.flatMap((m) => (m.patient ? [[m.patient, { npc: m.patient, illness: m.objectiveDescription.trim(), healed: m.completed }] as const] : [])));
   return {
     recognized: all.some((m) => m.completed),
     trials: all.filter((m) => !m.giver).map((m) => ({ name: m.name, objective: m.objectiveDescription.trim() })),
     ...(errands.length ? { errands } : {}),
+    ...(patients.size ? { patients: [...patients.values()] } : {}),
   };
 }
 

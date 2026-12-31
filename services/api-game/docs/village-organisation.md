@@ -188,6 +188,8 @@ Partie mouvante ensuite :
    Pour la grande porte : s'il peut la manœuvrer d'où il est, et qui d'autre se tient à un poste d'où on la manœuvre.
    Pour le voyageur : s'il a fait ses preuves, quelle est l'épreuve du village (nom et objectif, connus de tous), et
    ce qu'une porte fermée lui interdit (dehors, il n'atteint ni le village ni les remparts, treuil compris).
+   Les malades de Sigrid (extension, champ `patient` des missions de `mission_sync`) : le malade se sait alité chez elle,
+   puis guéri et grâce à quoi ; les autres savent pourquoi son poste est vide. Un seul mal par villageois, le dernier.
 6. OU TU PEUX ALLER : lieux atteignables, lieux bloqués avec la raison.
 7. TON PLANNING : ses créneaux et ce que le planning attend de lui à cette heure.
 8. CONSIGNES DE TON SUPERIEUR, puis MESSAGES RECUS (les non traités marqués `[nouveau]`).

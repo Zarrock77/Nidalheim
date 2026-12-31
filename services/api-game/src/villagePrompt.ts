@@ -249,6 +249,17 @@ function whereLines(view: VillageView): string[] {
     if (errand.giver === self.id || !villagerOf(view, errand.giver)) continue;
     lines.push(`- ${nameOf(view, errand.giver)} cherche le voyageur : « ${errand.name} ». Si l'occasion s'y prete, envoie-le lui parler ; ce n'est pas a toi de lui expliquer sa demande.`);
   }
+  for (const p of view.traveller?.patients ?? []) {
+    if (p.npc === self.id) {
+      lines.push(
+        p.healed
+          ? `- Tu as ete malade, alite dans la hutte de Sigrid, et te voila gueri. Ce que le voyageur a fait pour cela : « ${p.illness} ».`
+          : `- Tu es malade, alite dans la hutte de Sigrid, qui te soigne ; tu ne tiens plus ton poste. Ce qu'elle attend du voyageur pour te guerir : « ${p.illness} ».`,
+      );
+    } else if (!p.healed && villagerOf(view, p.npc)) {
+      lines.push(`- ${nameOf(view, p.npc)} est malade, alite dans la hutte de Sigrid : il ne tient plus son poste. « ${p.illness} »`);
+    }
+  }
   const perception = world.perception;
   const around = aroundOf(world, self.id);
   if (around) lines.push(...aroundLines(view, around));

@@ -30,6 +30,10 @@ Ce que chaque incrément signifie ici :
   porter un `giver` : elle n'est confiée et reprise que par ce PNJ, et reste
   ouverte à côté de celle des gardes. `mission_sync` accepte `objectiveQuantity` : une mission
   n'est validée que lorsque le compte y est (1 par défaut, comme avant).
+- **Le malade de Sigrid a un nom** (`api-game`, extension hors périmètre bêta) :
+  `dungeon_quest` et `mission_sync` acceptent un `patient`. La quête nomme ce
+  villageois ; lui se sait alité puis guéri, les autres savent pourquoi son poste
+  est vide. Rien en base, et un ancien client ne l'envoie pas.
 - **`services/admin`** : console d'administration `admin.nidalheim.com`
   (Next.js 16, accès réservé au rôle `admin`). Santé des services, population
   et activité, fiche joueur, état de l'infrastructure, journal d'audit.

@@ -260,6 +260,8 @@ export interface Traveller {
   trials: Trial[];
   /** Ce que d'autres PNJ (`giver`) attendent de lui et ne lui ont pas encore dit. */
   errands?: { giver: string; name: string }[];
+  /** Les malades de Sigrid, le dernier mal de chacun : alite chez elle, ou gueri grace au voyageur. */
+  patients?: { npc: string; illness: string; healed: boolean }[];
 }
 
 export interface VillageView {

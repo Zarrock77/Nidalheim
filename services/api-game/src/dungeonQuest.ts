@@ -27,6 +27,8 @@ export interface DungeonQuestRequest {
   look: QuestLook;
   /** Cueillette : rapporter autant de `look`, un vrai item, et non un objet unique. */
   quantity?: number;
+  /** Nom du villageois que ce remede soigne ; absent avec un ancien client. */
+  patient?: string;
 }
 
 export interface DungeonQuest {
@@ -45,10 +47,11 @@ export interface QuestProvider {
 
 const MAX_LENGTH = { name: 60, objectiveItemName: 40, objectiveDescription: 300, missionPrompt: 900 } as const;
 /** Tire au sort : laisse libre, le modele donne presque toujours une plaie a un chasseur. */
+/** Le malade marche jusqu'à la hutte et le joueur lui parle : ni muet, ni inconscient. */
 const AILMENTS = [
-  "un sommeil dont on ne se réveille pas", "un froid qui ne quitte plus les os", "une toux noire", "des cauchemars que tout un foyer partage",
-  "une fièvre qui revient chaque nuit", "une voix perdue du jour au lendemain", "des mains qui tremblent et lâchent tout", "un ventre qui refuse toute nourriture",
-  "une morsure de bête qui noircit", "des yeux qui ne supportent plus la lumière", "un vieillard qui parle aux morts", "un enfant qui ne grandit plus",
+  "un sommeil qui épuise au lieu de reposer", "un froid qui ne quitte plus les os", "une toux noire", "des cauchemars que tout un foyer partage",
+  "une fièvre qui revient chaque nuit", "une voix qui s'éteint dans un râle", "des mains qui tremblent et lâchent tout", "un ventre qui refuse toute nourriture",
+  "une morsure de bête qui noircit", "des yeux qui ne supportent plus la lumière", "des voix de morts qu'on est seul à entendre", "des jambes qui flanchent à chaque pas",
 ];
 const ATTEMPTS = 2;
 const TIMEOUT_MS = 20_000;
@@ -56,7 +59,7 @@ const TIMEOUT_MS = 20_000;
 const text = (value: unknown, max: number): string => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "");
 
 /** Ces textes viennent du client et partent dans un prompt : ils sont bornes. null = demande inexploitable. */
-export function parseDungeonQuestRequest(raw: { site?: unknown; look?: unknown; quantity?: unknown }): DungeonQuestRequest | null {
+export function parseDungeonQuestRequest(raw: { site?: unknown; look?: unknown; quantity?: unknown; patient?: unknown }): DungeonQuestRequest | null {
   const s = (raw.site && typeof raw.site === "object" ? raw.site : {}) as Record<string, unknown>;
   const site = {
     id: text(s.id, 40),
@@ -69,18 +72,21 @@ export function parseDungeonQuestRequest(raw: { site?: unknown; look?: unknown; 
   if (!site.id || !site.name || !look.id || !look.name) return null;
   if (raw.quantity === undefined) return { site, look };
   const quantity = raw.quantity;
-  return typeof quantity === "number" && Number.isInteger(quantity) && quantity >= 1 && quantity <= 99 ? { site, look, quantity } : null;
+  if (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > 99) return null;
+  const patient = text(raw.patient, 40);
+  return { site, look, quantity, ...(patient ? { patient } : {}) };
 }
 
 /** Quete toute faite, quand aucun fournisseur ne rend de texte valable. */
-export function fallbackQuest({ site, look, quantity }: DungeonQuestRequest): DungeonQuest {
+export function fallbackQuest({ site, look, quantity, patient }: DungeonQuestRequest): DungeonQuest {
   if (quantity) {
+    const who = patient ?? "Un malade";
     return {
       name: `Cueillette : ${look.name}`,
       lookItemId: look.id,
       objectiveItemName: look.name,
-      objectiveDescription: `Un malade brûle de fièvre au village. Cueille ${quantity} ${look.name.toLowerCase()} parmi les plantes du village et rapporte-les à Sigrid.`,
-      missionPrompt: `Tu envoies le voyageur cueillir ${quantity} ${look.name.toLowerCase()} au village, pour le remède d'un malade qui brûle de fièvre. Dis-lui de te les rapporter.`,
+      objectiveDescription: `${who} brûle de fièvre${patient ? ", alité dans la hutte de Sigrid" : " au village"}. Cueille ${quantity} ${look.name.toLowerCase()} parmi les plantes du village et rapporte-les à Sigrid.`,
+      missionPrompt: `Tu envoies le voyageur cueillir ${quantity} ${look.name.toLowerCase()} au village, pour un remède. ${who} brûle de fièvre${patient ? ", alité dans ta hutte" : ""}. Dis-lui de te les rapporter.`,
     };
   }
   return {
@@ -92,13 +98,14 @@ export function fallbackQuest({ site, look, quantity }: DungeonQuestRequest): Du
   };
 }
 
-function buildPrompt({ site, look, quantity }: DungeonQuestRequest, missions: ClientMission[], player: ClientPlayerProgress): string {
+function buildPrompt({ site, look, quantity, patient }: DungeonQuestRequest, missions: ClientMission[], player: ClientPlayerProgress): string {
   const past = missions.slice(-8).map((m) => `« ${m.name} » (${m.completed ? "accomplie" : "en cours"}) : ${m.objectiveDescription}`);
   if (quantity) {
     return [
       "Tu écris une quête pour Nidalheim, un jeu dark fantasy nordique. Sigrid, vieille sorcière et guérisseuse du village, la confie au voyageur : il lui manque une plante pour soigner un malade.",
       `À RAPPORTER : ${quantity} « ${look.name} ». ${site.lore}`,
       `LE MAL À SOIGNER : ${AILMENTS[Math.floor(Math.random() * AILMENTS.length)]}. Donne-lui un détail à toi.`,
+      patient ? `LE MALADE : ${patient}, un garde du village. Il a quitté son poste et il est alité chez Sigrid, dans sa hutte en lisière de la forêt ; le voyageur l'y verra.` : "",
       past.length ? `QUÊTES DÉJÀ DONNÉES (fais-y suite si c'est naturel, ne répète pas leur intrigue) :\n- ${past.join("\n- ")}` : "",
       "",
       "Réponds par un objet JSON avec exactement ces champs :",
@@ -106,7 +113,7 @@ function buildPrompt({ site, look, quantity }: DungeonQuestRequest, missions: Cl
       `- "objectiveDescription" : une ou deux phrases pour le journal du joueur, en le tutoyant, 300 caractères au plus. Elles contiennent « ${look.name} » et le nombre ${quantity} en chiffres, disent qui est malade et de quoi, où cueillir, et qu'il faut les rapporter à Sigrid.`,
       `- "missionPrompt" : une consigne à Sigrid, pas une réplique : deux ou trois phrases, 900 caractères au plus, qui commencent par « Tu envoies le voyageur ». Elles contiennent « ${look.name} » et le nombre ${quantity} en chiffres, décrivent le mal, ce que la plante y peut, et qu'il doit te les rapporter.`,
       "",
-      "Le malade reste sans nom : dis plutôt son métier, son âge ou sa maison. Le voyageur ne le rencontre pas. N'invente ni danger sur le chemin, ni autre lieu, ni autre plante, ni récompense, ni délai. Français correct, avec les accents.",
+      `${patient ? `Les deux textes nomment ${patient}. Son mal ne le tue pas et ne le défigure pas : le remède le remettra sur pied.` : "Le malade reste sans nom : dis plutôt son métier, son âge ou sa maison. Le voyageur ne le rencontre pas."} N'invente ni danger sur le chemin, ni autre lieu, ni autre plante, ni récompense, ni délai. Français correct, avec les accents.`,
     ].filter(Boolean).join("\n");
   }
   return [
@@ -129,7 +136,7 @@ function buildPrompt({ site, look, quantity }: DungeonQuestRequest, missions: Cl
 const plain = (value: string): string => value.toLowerCase().replaceAll("’", "'");
 
 /** null = quete valable, sinon ce qui ne va pas (renvoye au modele). */
-function problemWith(quest: Record<string, unknown>, { site, look, quantity }: DungeonQuestRequest): string | null {
+function problemWith(quest: Record<string, unknown>, { site, look, quantity, patient }: DungeonQuestRequest): string | null {
   for (const [field, max] of Object.entries(MAX_LENGTH)) {
     const value = quest[field];
     if (typeof value !== "string" || !value.trim()) return `${field} manquant`;
@@ -140,6 +147,7 @@ function problemWith(quest: Record<string, unknown>, { site, look, quantity }: D
       const written = plain(String(quest[field]));
       if (!written.includes(plain(look.name))) return `${field} ne nomme pas « ${look.name} »`;
       if (!new RegExp(`\\b${quantity}\\b`).test(written)) return `${field} ne donne pas le nombre ${quantity} en chiffres`;
+      if (patient && !written.includes(plain(patient))) return `${field} ne nomme pas ${patient}`;
     }
     return null;
   }
