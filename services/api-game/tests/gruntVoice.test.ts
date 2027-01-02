@@ -3,6 +3,7 @@ import { SpeechTurn } from "nidalheim-voice-turn-pipeline";
 import { gruntFor, moodOf, readingSeconds, SAMPLE_RATE, timbreOf } from "../src/gruntVoice.js";
 
 const GUARDS = ["sten", "bjorn", "leif", "torvald", "eirik", "harald", "ivar", "ulf", "knut"];
+const MERCHANTS = ["hallvard", "asmund", "frode", "orm", "ketil", "rolf"];
 const sten = { id: "sten", grunt: "male" };
 
 /** Le vrai tour de parole du paquet vocal, comme au village. */
@@ -32,9 +33,9 @@ test("the sound follows the line", () => {
   expect(readingSeconds("Oui.")).toBe(1.6);
 });
 
-test("each guard keeps his own timbre, and no two sound the same", () => {
-  const timbres = GUARDS.map((id) => timbreOf(id, 3));
-  expect(timbreOf("sten", 3)).toEqual(timbres[0]);
+test.each([["Nidalheim", GUARDS], ["Hrafnborg", MERCHANTS]])("each grunting villager of %s keeps his own timbre, and no two sound the same", (_village, people) => {
+  const timbres = people.map((id) => timbreOf(id, 3));
+  expect(timbreOf(people[0], 3)).toEqual(timbres[0]);
   for (let i = 0; i < timbres.length; i++) {
     expect(timbres[i].pitch).toBeGreaterThanOrEqual(0.84);
     expect(timbres[i].pitch).toBeLessThanOrEqual(1.12);

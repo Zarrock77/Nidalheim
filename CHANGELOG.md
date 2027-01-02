@@ -20,6 +20,11 @@ Ce que chaque incrément signifie ici :
 ## [Non publié]
 
 ### Ajouté
+- **Habitants de Hrafnborg** (`api-game`, `db`, extension hors périmètre bêta) :
+  le bourg des marchands a six habitants, qui répondent avec l'IA et grognent
+  (`0023_hrafnborg`). `village_state` annonce désormais les habitants de tous les
+  villages, et chacun ne connaît que les lieux et les gens du sien.
+  Rétrocompatible : un client sans ces habitants les ignore.
 - **Grognements des habitants secondaires** (`api-game`, `db`, extension hors
   périmètre bêta) : les neuf gardes de Nidalheim répondent toujours avec l'IA,
   mais un grognement remplace leur synthèse vocale (`npcs.grunt`, migration

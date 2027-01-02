@@ -463,6 +463,27 @@ export function statePayload(snapshot: Pick<VillageSnapshot, "village" | "roles"
   };
 }
 
+const VILLAGE_TAG = "village:";
+
+/**
+ * Ce qu'un habitant peut savoir du monde : les lieux de son village. Un lieu d'un autre village que Nidalheim porte le tag
+ * « village:<id> ». La porte et les zones que le jeu decrit sont celles de Nidalheim : ailleurs, elles ne veulent rien dire.
+ */
+export function worldOfVillage(world: WorldView, villageId: string): WorldView {
+  const villageOf = (place: VillagePlace): string =>
+    place.tags.find((t) => t.toLowerCase().startsWith(VILLAGE_TAG))?.slice(VILLAGE_TAG.length).toLowerCase() ?? DEFAULT_VILLAGE_ID;
+  const places = world.places.filter((p) => villageOf(p) === villageId);
+  if (villageId === DEFAULT_VILLAGE_ID) return { ...world, places };
+  return {
+    ...world,
+    gate: null,
+    places: places.map((p) => ({ ...p, zone: "" })),
+    npcs: world.npcs.map((n) => ({ ...n, zone: null })),
+    player: world.player && { ...world.player, zone: null },
+    sightings: world.sightings.map((s) => ({ ...s, zone: null })),
+  };
+}
+
 export function viewFrom(snapshot: VillageSnapshot, npcId: string, world: WorldView, journal: JournalNote[]): VillageView | null {
   const self = snapshot.villagers.find((v) => v.id === npcId);
   const role = snapshot.roles.find((r) => r.id === self?.role);

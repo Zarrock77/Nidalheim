@@ -68,6 +68,15 @@ export function seedAssignments(): Assignment[] {
   ];
 }
 
+/** Un second village : deux habitants sans chef, un seul lieu, loin de la grande porte. */
+export const HRAFNBORG = {
+  village: { id: "hrafnborg", name: "Hrafnborg", lore: "Bourg de marchands.", customs: "Un marche conclu ne se defait pas." },
+  roles: [{ id: "hrafnborg_smith", villageId: "hrafnborg", label: "forgeron", description: "Tu tiens la forge.", givesMissions: false, reportsDaily: false }] as VillageRole[],
+  villagers: ["asmund", "orm"].map((id): Villager => ({ id, villageId: "hrafnborg", name: capital(id), role: "hrafnborg_smith", reportsTo: null, persona: `${capital(id)}, forgeron.`, home: `home_${id}` })),
+};
+export const HRAFNBORG_PLACE: VillagePlace = { id: "hrafnborg_forge", name: "la forge", kind: "post", zone: "exterieur", tags: ["Village:hrafnborg"] };
+export const HRAFNBORG_SLOTS: Assignment[] = [slot("s-asmund", "asmund", "hrafnborg_forge", 6, 18, "travail a la forge", null)];
+
 export function seedInstructions(): Instruction[] {
   const at = new Date("2026-11-28T08:00:00Z");
   return [

@@ -2,7 +2,7 @@ import { jest } from "@jest/globals";
 import type WebSocket from "ws";
 import type { DecisionProvider } from "../src/villageDecision.js";
 import type { Assignment, GateDecision, Instruction, JournalNote, VillageFact, VillageMessage, VillageStateRow } from "../src/villageTypes.js";
-import { PLACES, ROLES, VILLAGE, VILLAGERS, seedAssignments, seedInstructions } from "./villageFixtures.js";
+import { HRAFNBORG, HRAFNBORG_PLACE, HRAFNBORG_SLOTS, PLACES, ROLES, VILLAGE, VILLAGERS, seedAssignments, seedInstructions } from "./villageFixtures.js";
 
 interface PlayerDb {
   state: VillageStateRow;
@@ -16,10 +16,16 @@ interface PlayerDb {
 
 const players = new Map<string, PlayerDb>();
 let directoriesFail = false;
+let secondVillage = false;
 let nextId = 1;
 
 function seeded(revision: number): PlayerDb {
   return { state: { day: 1, gate: null, revision }, assignments: seedAssignments(), instructions: seedInstructions(), messages: [], facts: [], journal: [], overrides: new Map() };
+}
+
+/** L'etat de Nidalheim porte le nom du joueur, celui d'un autre village celui des deux. */
+function keyOf(userId: string, villageId: string): string {
+  return villageId === "nidalheim" ? userId : `${userId}@${villageId}`;
 }
 
 function player(userId: string): PlayerDb {
@@ -32,24 +38,26 @@ jest.unstable_mockModule("../src/villageStore.js", () => ({
   loadDirectories: async () => {
     if (directoriesFail) throw new Error("relation \"villages\" does not exist");
     return {
-      byVillage: new Map([["nidalheim", { village: VILLAGE, roles: ROLES, villagers: VILLAGERS.map((v) => ({ ...v })) }]]),
-      villageOfNpc: new Map(VILLAGERS.map((v) => [v.id, "nidalheim"])),
+      byVillage: new Map([["nidalheim", { village: VILLAGE, roles: ROLES, villagers: VILLAGERS.map((v) => ({ ...v })) }], ...(secondVillage ? [["hrafnborg", HRAFNBORG] as const] : [])]),
+      villageOfNpc: new Map([...VILLAGERS, ...(secondVillage ? HRAFNBORG.villagers : [])].map((v) => [v.id, v.villageId])),
       at: 0,
     };
   },
   invalidateDirectories: () => {},
   loadState: async (userId: string) => players.get(userId)?.state ?? null,
-  ensureState: async (userId: string) => {
-    if (!players.has(userId)) players.set(userId, seeded(1));
-    return { ...player(userId).state };
+  ensureState: async (userId: string, villageId: string) => {
+    const key = keyOf(userId, villageId);
+    if (!players.has(key)) players.set(key, villageId === "nidalheim" ? seeded(1) : { ...seeded(1), assignments: HRAFNBORG_SLOTS.map((a) => ({ ...a })), instructions: [] });
+    return { ...player(key).state };
   },
-  resetForUser: async (userId: string) => {
-    const revision = (players.get(userId)?.state.revision ?? 0) + 1;
-    players.set(userId, seeded(revision));
-    return { ...player(userId).state };
+  resetForUser: async (userId: string, villageId: string) => {
+    const key = keyOf(userId, villageId);
+    const revision = (players.get(key)?.state.revision ?? 0) + 1;
+    players.set(key, seeded(revision));
+    return { ...player(key).state };
   },
-  bumpState: async (userId: string, _villageId: string, patch: { nextDay?: boolean; gate?: GateDecision | null } = {}) => {
-    const state = player(userId).state;
+  bumpState: async (userId: string, villageId: string, patch: { nextDay?: boolean; gate?: GateDecision | null } = {}) => {
+    const state = player(keyOf(userId, villageId)).state;
     state.revision++;
     if (patch.nextDay) state.day++;
     if (patch.gate !== undefined) state.gate = patch.gate;
@@ -57,34 +65,34 @@ jest.unstable_mockModule("../src/villageStore.js", () => ({
   },
   loadRoleOverrides: async (userId: string) => new Map(players.get(userId)?.overrides ?? []),
   setRoleOverride: async (userId: string, npcId: string, role: string) => { player(userId).overrides.set(npcId, role); },
-  listAssignments: async (userId: string) => player(userId).assignments.map((a) => ({ ...a })),
-  replaceAssignment: async (userId: string, _villageId: string, input: { npc: string; place: string; from: number; to: number; label: string; issuedBy: string }) => {
-    const p = player(userId);
+  listAssignments: async (userId: string, villageId: string) => player(keyOf(userId, villageId)).assignments.map((a) => ({ ...a })),
+  replaceAssignment: async (userId: string, villageId: string, input: { npc: string; place: string; from: number; to: number; label: string; issuedBy: string }) => {
+    const p = player(keyOf(userId, villageId));
     const before = p.assignments.length;
     p.assignments = p.assignments.filter((a) => !(a.npc === input.npc && a.from < input.to && a.to > input.from));
     const assignment: Assignment = { id: `new-${nextId++}`, npc: input.npc, place: input.place, from: input.from, to: input.to, label: input.label, issuedBy: input.issuedBy, source: "llm" };
     p.assignments.push(assignment);
     return { replaced: before - (p.assignments.length - 1), assignment };
   },
-  removeAssignment: async (userId: string, _villageId: string, id: string) => {
-    const p = player(userId);
+  removeAssignment: async (userId: string, villageId: string, id: string) => {
+    const p = player(keyOf(userId, villageId));
     const before = p.assignments.length;
     p.assignments = p.assignments.filter((a) => a.id !== id);
     return before - p.assignments.length;
   },
-  listInstructions: async (userId: string) => player(userId).instructions.map((i) => ({ ...i })),
-  insertInstruction: async (userId: string, _villageId: string, input: { issuedBy: string; targetNpc: string | null; targetRole: string | null; text: string }) => {
-    player(userId).instructions.push({ id: `new-${nextId++}`, ...input, source: "llm", createdAt: new Date() });
+  listInstructions: async (userId: string, villageId: string) => player(keyOf(userId, villageId)).instructions.map((i) => ({ ...i })),
+  insertInstruction: async (userId: string, villageId: string, input: { issuedBy: string; targetNpc: string | null; targetRole: string | null; text: string }) => {
+    player(keyOf(userId, villageId)).instructions.push({ id: `new-${nextId++}`, ...input, source: "llm", createdAt: new Date() });
   },
-  revokeInstruction: async (userId: string, _villageId: string, id: string, issuedBy: string) => {
-    const p = player(userId);
+  revokeInstruction: async (userId: string, villageId: string, id: string, issuedBy: string) => {
+    const p = player(keyOf(userId, villageId));
     const before = p.instructions.length;
     p.instructions = p.instructions.filter((i) => !(i.id === id && i.issuedBy === issuedBy));
     return before - p.instructions.length;
   },
-  listMessages: async (userId: string) => player(userId).messages.map((m) => ({ ...m })),
-  insertMessage: async (userId: string, _villageId: string, from: string, to: string, text: string, day: number) => {
-    player(userId).messages.push({ id: `msg-${nextId++}`, from, to, text, day, createdAt: new Date(), handledAt: null });
+  listMessages: async (userId: string, villageId: string) => player(keyOf(userId, villageId)).messages.map((m) => ({ ...m })),
+  insertMessage: async (userId: string, villageId: string, from: string, to: string, text: string, day: number) => {
+    player(keyOf(userId, villageId)).messages.push({ id: `msg-${nextId++}`, from, to, text, day, createdAt: new Date(), handledAt: null });
   },
   markMessagesHandled: async (userId: string, ids: string[]) => {
     let n = 0;
@@ -93,13 +101,13 @@ jest.unstable_mockModule("../src/villageStore.js", () => ({
     }
     return n;
   },
-  listFacts: async (userId: string) => player(userId).facts.map((f) => ({ ...f })),
-  insertFact: async (userId: string, _villageId: string, npc: string, kind: string, payload: Record<string, unknown>, day: number) => {
-    player(userId).facts.push({ id: `fact-${nextId++}`, npc, kind, payload, day, createdAt: new Date() });
+  listFacts: async (userId: string, villageId: string) => player(keyOf(userId, villageId)).facts.map((f) => ({ ...f })),
+  insertFact: async (userId: string, villageId: string, npc: string, kind: string, payload: Record<string, unknown>, day: number) => {
+    player(keyOf(userId, villageId)).facts.push({ id: `fact-${nextId++}`, npc, kind, payload, day, createdAt: new Date() });
   },
-  listJournal: async (userId: string, _villageId: string, npcId: string, limit: number) => player(userId).journal.filter((n) => n.npc === npcId).slice(-limit),
-  insertJournal: async (userId: string, _villageId: string, npcId: string, day: number, text: string) => {
-    player(userId).journal.push({ npc: npcId, day, text, createdAt: new Date() });
+  listJournal: async (userId: string, villageId: string, npcId: string, limit: number) => player(keyOf(userId, villageId)).journal.filter((n) => n.npc === npcId).slice(-limit),
+  insertJournal: async (userId: string, villageId: string, npcId: string, day: number, text: string) => {
+    player(keyOf(userId, villageId)).journal.push({ npc: npcId, day, text, createdAt: new Date() });
   },
 }));
 
@@ -113,6 +121,8 @@ const service = await import("../src/villageService.js");
 const conversation = await import("../src/villageConversation.js");
 const { resetVillageSockets } = await import("../src/villagePush.js");
 const { resetWorlds } = await import("../src/villageWorld.js");
+const { MissionState } = await import("../src/missionState.js");
+const { villageSituationLines, villageStableLines } = await import("../src/villagePrompt.js");
 
 interface Llm {
   provider: DecisionProvider;
@@ -167,6 +177,7 @@ let spies: Array<ReturnType<typeof jest.spyOn>> = [];
 beforeEach(() => {
   players.clear();
   directoriesFail = false;
+  secondVillage = false;
   nextId = 1;
   service.resetVillageService();
   conversation.resetConversations();
@@ -253,6 +264,72 @@ describe("village_state", () => {
     expect(view?.world.places).toHaveLength(PLACES.length);
     expect(view?.world.perception?.sees).toEqual([{ who: "player", distance: 2 }]);
     expect(view?.snapshot.assignments).toHaveLength(14);
+  });
+});
+
+describe("a second village", () => {
+  const WORLD = {
+    ...SYNC,
+    places: [...PLACES, HRAFNBORG_PLACE],
+    npcs: [...SYNC.npcs, { id: "asmund", place: "hrafnborg_forge", zone: "exterieur", alive: true }, { id: "orm", place: null, zone: "exterieur", alive: true }],
+    player: { place: null, zone: "exterieur" },
+  };
+
+  beforeEach(() => {
+    secondVillage = true;
+  });
+
+  test("its people and their hours reach the client, the day and the gate stay those of Nidalheim", async () => {
+    const { ws, sent } = socket();
+    await service.onTextConnected("u", ws);
+    expect(sent[0]).toMatchObject({ revision: 1, day: 1, village: { id: "nidalheim" } });
+    expect(sent[0].npcs).toHaveLength(14);
+    expect(sent[0].npcs).toContainEqual({ id: "asmund", displayName: "Asmund", role: "hrafnborg_smith", roleLabel: "forgeron", reportsTo: null, home: "home_asmund" });
+    expect(sent[0].assignments).toContainEqual({ id: "s-asmund", npc: "asmund", place: "hrafnborg_forge", from: 6, to: 18, label: "travail a la forge" });
+  });
+
+  test("a new day dawns everywhere, and a new game starts everywhere again", async () => {
+    await service.onTextConnected("u", socket().ws);
+    service.handleVillageEvent("u", { type: "village_event", kind: "day_started" });
+    await settle("u");
+    expect([player("u").state.day, player("u@hrafnborg").state.day]).toEqual([2, 2]);
+    service.resetVillage("u");
+    await settle("u");
+    expect([player("u").state.day, player("u@hrafnborg").state.day]).toEqual([1, 1]);
+  });
+
+  test("its people know their own places, and nothing of the great gate nor of the trial", async () => {
+    await service.onTextConnected("u", socket().ws, new MissionState());
+    service.handleWorldSync("u", "asmund", WORLD);
+    const view = (await service.loadVillageView("u", await service.resolveMembership("u", "asmund")))!;
+    expect(view.world.places.map((p) => p.id)).toEqual(["hrafnborg_forge"]);
+    expect(view.traveller).toBeNull();
+    const situation = [...villageStableLines(view), ...villageSituationLines(view)].join("\n");
+    expect(situation).toContain("Tu te trouves ici : la forge.");
+    expect(situation).not.toMatch(/porte|rempart|exterieur|Nidalheim/);
+    const olaf = (await service.loadVillageView("u", await service.resolveMembership("u", "olaf")))!;
+    expect(olaf.world.places).toHaveLength(PLACES.length);
+    expect(olaf.world.gate).toBe("closed");
+    expect(olaf.traveller).not.toBeNull();
+  });
+
+  test("what happens to one of them is a fact of his own village", async () => {
+    await service.onTextConnected("u", socket().ws);
+    service.handleVillageEvent("u", { type: "village_event", kind: "villager_attacked", npc: "asmund", params: { damage: 5 } });
+    await settle("u");
+    expect(player("u@hrafnborg").facts.map((f) => f.npc)).toEqual(["asmund"]);
+    expect(player("u").facts).toEqual([]);
+  });
+
+  test("two of them who meet are asked what they do, as themselves", async () => {
+    const model = llm(() => []);
+    service.setVillageDecisionDeps({ providers: [model.provider] });
+    await service.onTextConnected("u", socket().ws);
+    service.handleWorldSync("u", "asmund", WORLD);
+    service.handleVillageEvent("u", { type: "village_event", kind: "encounter", npc: "asmund", witnesses: [{ id: "orm", distance: 2 }] });
+    await settle("u");
+    expect(model.calls.length).toBeGreaterThan(0);
+    expect(model.calls[0].system).toContain("Hrafnborg");
   });
 });
 
@@ -1044,12 +1121,11 @@ describe("speech reaches only those within earshot", () => {
   });
 
   test("the village knows whether the traveller has passed its trial", async () => {
-    const { MissionState } = await import("../src/missionState.js");
     await service.onTextConnected("u", socket().ws);
     const member = await service.resolveMembership("u", "gunnar");
     expect((await service.loadVillageView("u", member))?.traveller).toBeNull();
     const state = new MissionState();
-    await service.onTextConnected("u", socket().ws, "nidalheim", state);
+    await service.onTextConnected("u", socket().ws, state);
     expect((await service.loadVillageView("u", member))?.traveller).toEqual({ recognized: false, trials: [] });
     const mission = { id: "m1", name: "Epreuve", objectiveItemId: "x", objectiveQuantity: 1, objectiveDescription: " rapporter le lingot ", missionPrompt: "", hasObjectiveItem: false, started: true, completed: false };
     const trials = [{ name: "Epreuve", objective: "rapporter le lingot" }];

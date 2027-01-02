@@ -24,7 +24,7 @@ Ajouter un métier se fait par des lignes de données (voir « Ajouter un métie
 
 | Notion | Où elle vit | Contenu |
 |---|---|---|
-| village | table `villages` | `nidalheim`, nom, courte description |
+| village | table `villages` | `nidalheim`, `hrafnborg` : nom, courte description, usages |
 | rôle | table `village_roles` | id, libellé, description du métier (injectée dans le prompt), `gives_missions`, `reports_daily` |
 | villageois | table `npcs` | `village_id`, `role`, `reports_to`, `display_name`, `persona`, `home` |
 | lieu | mémoire du serveur | déclaré par le client dans `world_sync`, jamais en base |
@@ -42,6 +42,22 @@ affecter un garde lui-même.
 
 Un villageois est une ligne de `npcs` qui a à la fois `village_id` et `role`. Tout autre PNJ (`default`,
 `sigrid`) se comporte exactement comme avant : même prompt, même état de missions, aucune extraction.
+
+### Plusieurs villages
+
+Hrafnborg (`0023_hrafnborg`, extension hors périmètre bêta) est le premier village habité après Nidalheim. Ses six habitants n'ont
+ni supérieur ni épreuve, et grognent (`npcs.grunt`).
+
+- `village_state` contient les habitants et les créneaux de **tous** les villages ; `village`, `day`, `gate` et `revision` restent ceux
+  de Nidalheim. Un client qui n'a pas ces habitants dans son niveau les ignore.
+- Un lieu d'un autre village porte le tag `village:<id>` ; sans ce tag, il appartient à Nidalheim. Chacun ne connaît que les lieux du
+  sien. La porte et les zones décrites par le client sont celles de Nidalheim : les autres n'en savent rien.
+- Attaque, mort, rencontre, arrivée : le fait appartient au village du PNJ, pas à celui de la connexion.
+- Un nouveau jour se lève dans tous les villages, et `clear_history` les remet tous au gabarit.
+- Les présences (`attendance`) ne sont mesurées qu'à Nidalheim.
+
+**Ajouter un village** : une migration sur le modèle de `0023_hrafnborg` (les ids de `village_roles` sont globaux : les préfixer), puis les
+lieux et les habitants côté client avec `Tools/Village/place_people.py`.
 
 ### Gabarit et état par joueur
 

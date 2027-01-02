@@ -52,7 +52,7 @@ export function readingSeconds(text: string): number {
 
 /** Toujours le meme timbre et la meme hauteur (0,84 a 1,12) pour un meme PNJ, tires de son identifiant. */
 export function timbreOf(npcId: string, voices: number): { voice: number; pitch: number } {
-  // Graine choisie pour que les neuf gardes de Nidalheim sonnent tous differemment.
+  // Graine choisie pour que les grognons d'un meme village sonnent tous differemment ; un nouveau prenom s'ajoute au test.
   let hash = 108783;
   for (const char of npcId) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0;
   return { voice: hash % voices, pitch: 0.84 + ((hash >>> 8) % 1000) * 0.00028 };

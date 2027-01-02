@@ -131,7 +131,7 @@ async function handleTextConnection(
     console.log(`Text WebSocket error: ${error}`);
   });
 
-  void onTextConnected(user.id, websocket, villageId, missionState);
+  void onTextConnected(user.id, websocket, missionState);
 }
 
 /**
