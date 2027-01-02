@@ -20,6 +20,10 @@ Ce que chaque incrément signifie ici :
 ## [Non publié]
 
 ### Ajouté
+- **Habitants d'Eikstad, Skogby, Elvdal et Frosthaug** (`db`, `api-game`, extension
+  hors périmètre bêta) : quatorze habitants de plus, avec l'IA et un grognement
+  (`0024_village_residents`). La description de Hrafnborg ne cite plus ses statues,
+  retirées du jeu, et le situe au sud-ouest de Nidalheim comme la boussole du jeu.
 - **Habitants de Hrafnborg** (`api-game`, `db`, extension hors périmètre bêta) :
   le bourg des marchands a six habitants, qui répondent avec l'IA et grognent
   (`0023_hrafnborg`). `village_state` annonce désormais les habitants de tous les

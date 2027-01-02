@@ -4,6 +4,10 @@ import { gruntFor, moodOf, readingSeconds, SAMPLE_RATE, timbreOf } from "../src/
 
 const GUARDS = ["sten", "bjorn", "leif", "torvald", "eirik", "harald", "ivar", "ulf", "knut"];
 const MERCHANTS = ["hallvard", "asmund", "frode", "orm", "ketil", "rolf"];
+const FISHERS = ["njal", "halfdan", "egil", "vidar"];
+const WOODCUTTERS = ["hakon", "grim", "toke", "skarde"];
+const FARMERS = ["steinar", "arne", "odd"];
+const KEEPERS = ["eyvind", "runar", "hjalmar"];
 const sten = { id: "sten", grunt: "male" };
 
 /** Le vrai tour de parole du paquet vocal, comme au village. */
@@ -33,7 +37,9 @@ test("the sound follows the line", () => {
   expect(readingSeconds("Oui.")).toBe(1.6);
 });
 
-test.each([["Nidalheim", GUARDS], ["Hrafnborg", MERCHANTS]])("each grunting villager of %s keeps his own timbre, and no two sound the same", (_village, people) => {
+test.each([
+  ["Nidalheim", GUARDS], ["Hrafnborg", MERCHANTS], ["Eikstad", FISHERS], ["Skogby", WOODCUTTERS], ["Elvdal", FARMERS], ["Frosthaug", KEEPERS],
+])("each grunting villager of %s keeps his own timbre, and no two sound the same", (_village, people) => {
   const timbres = people.map((id) => timbreOf(id, 3));
   expect(timbreOf(people[0], 3)).toEqual(timbres[0]);
   for (let i = 0; i < timbres.length; i++) {
