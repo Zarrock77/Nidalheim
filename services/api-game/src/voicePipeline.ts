@@ -13,6 +13,7 @@ import {
 import { chatProviders } from "./chatModels.js";
 import { ChatEngine } from "./providers/chatEngine.js";
 import { buildSystemPrompt } from "./systemPrompt.js";
+import { gruntFor } from "./gruntVoice.js";
 import { ConversationStore } from "./conversationStore.js";
 import { applyDeterministicMissionActions } from "./missionTool.js";
 import { acquireMissionState, missionsOf, releaseMissionState, type MissionState } from "./missionState.js";
@@ -70,6 +71,8 @@ class VoicePool {
   constructor(private readonly config: VoicePipelineConfig, private readonly fallback: Npc) {}
 
   ttsFor(npc: Npc): VoiceTts {
+    const grunt = gruntFor(npc);
+    if (grunt) return { tts: grunt, persistent: false };
     const config = this.config;
     if ((config.ttsProvider || "cartesia").toLowerCase() === "elevenlabs") {
       const voiceId = (npc.voiceId || config.elevenlabsVoiceId || config.voiceId) as string;
@@ -86,7 +89,7 @@ class VoicePool {
   }
 
   spareTtsFor(npc: Npc): VoiceTts {
-    if ((this.config.ttsProvider || "cartesia").toLowerCase() === "elevenlabs") return this.ttsFor(npc);
+    if ((this.config.ttsProvider || "cartesia").toLowerCase() === "elevenlabs" || gruntFor(npc)) return this.ttsFor(npc);
     const { voiceId, modelId } = this.cartesiaVoice(npc);
     return { tts: this.newCartesia(voiceId, modelId), persistent: false };
   }

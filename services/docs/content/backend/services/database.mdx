@@ -103,6 +103,7 @@ La réplique du joueur est écrite avant l'appel au LLM, celle du PNJ après : s
 | `name` | `varchar(100)` NOT NULL | |
 | `system_prompt` | `text` NOT NULL | Personnalité ; pour un villageois, simple secours (prompt généré par `villagePrompt.ts`) |
 | `voice_id` | `varchar(100)` | Voix Cartesia ; à NULL, `CARTESIA_VOICE_ID` |
+| `grunt` | `varchar(20)` | Jeu de grognements joué à la place de la synthèse (habitants secondaires) ; à NULL, vraie voix |
 | `tts_model` | `varchar(50)` | Modèle Cartesia ; à NULL, `CARTESIA_MODEL` |
 | `llm_model` | `varchar(100)` | Modèle **OpenAI** primaire du PNJ ; à NULL, `OPENAI_FALLBACK_MODEL` puis `gpt-5.4-mini` |
 | `codex_title` | `varchar(120)` | Fiche du glossaire (migration `0009`) |

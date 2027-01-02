@@ -218,3 +218,24 @@ test("what the client sends on the audio channel reaches the voice session", asy
   expect(session.onClientCommit).toHaveBeenCalledTimes(1);
   expect(session.onClientAudioConfig).toHaveBeenCalledWith(settings);
 });
+
+test("a minor villager grunts: his line is shown and no voice is synthesised", async () => {
+  currentRouting.mockReturnValue(routing);
+  prepareReply.mockResolvedValueOnce({ npc: { ...STEN, grunt: "male" }, member: null, messages: [], events: [] });
+  makePipeline();
+  const before = voices.length;
+  const tts = capturedConfig.ttsRoute.create();
+  const pending = capturedConfig.onUtterance("Sten ?", () => {});
+  await Promise.all([tts.start(), pending]);
+  const heard: string[] = [];
+  let done = false;
+  tts.onAudio = (pcm: string) => heard.push(pcm);
+  tts.onFinal = () => (done = true);
+  tts.beginUtterance();
+  tts.sendText("Bonjour.");
+  tts.flush();
+  expect(heard.length).toBeGreaterThan(0);
+  expect(done).toBe(true);
+  expect(voices).toHaveLength(before);
+  tts.close();
+});

@@ -155,6 +155,13 @@
       "when": 1798727160542,
       "tag": "0021_sigrid_villager",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798886436213,
+      "tag": "0022_npc_grunts",
+      "breakpoints": true
     }
   ]
 }
