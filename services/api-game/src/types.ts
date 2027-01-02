@@ -33,4 +33,6 @@ export interface Npc {
   voiceId: string | null;
   ttsModel: string | null;
   llmModel: string | null;
+  /** Jeu de grognements joué à la place de la synthèse vocale (gruntVoice.ts). null = vraie voix. */
+  grunt?: string | null;
 }

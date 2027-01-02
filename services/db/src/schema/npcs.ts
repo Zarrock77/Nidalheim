@@ -8,6 +8,8 @@ export const npcs = pgTable('npcs', {
   voiceId: varchar('voice_id', { length: 100 }),
   ttsModel: varchar('tts_model', { length: 50 }),
   llmModel: varchar('llm_model', { length: 100 }),
+  // Habitant secondaire : jeu de grognements (api-game/sounds/grunts/<nom>) joué à la place de la synthèse. NULL = vraie voix.
+  grunt: varchar('grunt', { length: 20 }),
   // Fiche du glossaire en jeu (onglet Glossaire, page Personnages). Un PNJ sans titre ET sans texte n'a pas d'entrée.
   codexTitle: varchar('codex_title', { length: 120 }),
   codexDescription: text('codex_description'),

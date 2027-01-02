@@ -12,6 +12,7 @@ interface NpcRow {
   voice_id: string | null;
   tts_model: string | null;
   llm_model: string | null;
+  grunt: string | null;
 }
 
 export async function getNpc(npcId: string | null | undefined): Promise<Npc> {
@@ -39,7 +40,7 @@ export async function getNpc(npcId: string | null | undefined): Promise<Npc> {
 async function loadFromDb(id: string): Promise<Npc | null> {
   const pool = getPool();
   const { rows } = await pool.query<NpcRow>(
-    `SELECT id, name, system_prompt, voice_id, tts_model, llm_model
+    `SELECT id, name, system_prompt, voice_id, tts_model, llm_model, grunt
        FROM npcs
       WHERE id = $1`,
     [id],
@@ -53,6 +54,7 @@ async function loadFromDb(id: string): Promise<Npc | null> {
     voiceId: r.voice_id,
     ttsModel: r.tts_model,
     llmModel: r.llm_model,
+    grunt: r.grunt,
   };
 }
 

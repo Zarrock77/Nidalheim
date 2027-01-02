@@ -20,6 +20,11 @@ Ce que chaque incrément signifie ici :
 ## [Non publié]
 
 ### Ajouté
+- **Grognements des habitants secondaires** (`api-game`, `db`, extension hors
+  périmètre bêta) : les neuf gardes de Nidalheim répondent toujours avec l'IA,
+  mais un grognement remplace leur synthèse vocale (`npcs.grunt`, migration
+  `0022_npc_grunts`). Olaf, Sigrid, Ragnvald et Gunnar gardent leur vraie voix.
+  Rétrocompatible : le client n'a rien à changer.
 - **Quêtes vers les donjons de montagne** (`api-game`) : nouveau message
   `dungeon_quest` sur `/text`. Le client donne le lieu, le LLM écrit la quête
   qu'un garde confiera ; une quête de secours prend le relais si le LLM échoue.
