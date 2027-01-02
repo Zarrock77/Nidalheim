@@ -63,6 +63,7 @@ import {
   parseWorldSync,
   statePayload,
   viewFrom,
+  worldOfVillage,
   type Errand,
   type Traveller,
   type GateDecision,
@@ -404,20 +405,21 @@ export async function resolveMembership(userId: string, npcId: string): Promise<
   }
 }
 
-export async function buildStatePayload(userId: string, villageId: string): Promise<VillageStatePayload | null> {
-  const directory = (await loadDirectories()).byVillage.get(villageId);
-  if (!directory) return null;
-  const state = await ensureState(userId, villageId);
-  const [overrides, assignments] = await Promise.all([loadRoleOverrides(userId), listAssignments(userId, villageId)]);
-  const payload = statePayload({
-    village: directory.village,
-    roles: directory.roles,
-    villagers: effectiveVillagers(directory, overrides),
-    state,
-    assignments,
-  });
-  lastStates.set(userId, payload);
-  return payload;
+/** Jour, porte et presences sont ceux de Nidalheim ; les habitants et les horaires sont ceux de tous les villages. */
+export async function buildStatePayload(userId: string): Promise<VillageStatePayload | null> {
+  const { byVillage } = await loadDirectories();
+  if (!byVillage.has(DEFAULT_VILLAGE_ID)) return null;
+  const overrides = await loadRoleOverrides(userId);
+  const payloads = await Promise.all(
+    [...byVillage.values()].map(async (directory) => {
+      const state = await ensureState(userId, directory.village.id);
+      const assignments = await listAssignments(userId, directory.village.id);
+      return statePayload({ village: directory.village, roles: directory.roles, villagers: effectiveVillagers(directory, overrides), state, assignments });
+    }),
+  );
+  const main = payloads.find((p) => p.village.id === DEFAULT_VILLAGE_ID)!;
+  lastStates.set(userId, main);
+  return { ...main, npcs: payloads.flatMap((p) => p.npcs), assignments: payloads.flatMap((p) => p.assignments) };
 }
 
 export async function loadSnapshot(userId: string, villageId: string): Promise<VillageSnapshot | null> {
@@ -446,8 +448,10 @@ export async function loadSnapshot(userId: string, villageId: string): Promise<V
 
 async function viewOf(userId: string, villageId: string, npcId: string): Promise<VillageView | null> {
   const [snapshot, journal] = await Promise.all([loadSnapshot(userId, villageId), listJournal(userId, villageId, npcId, JOURNAL_NOTES)]);
-  const view = snapshot ? viewFrom(snapshot, npcId, worldView(userId, npcId), journal) : null;
-  return view ? { ...view, errand: errandOf(userId, npcId), traveller: travellerOf(userId) } : null;
+  const view = snapshot ? viewFrom(snapshot, npcId, worldOfVillage(worldView(userId, npcId), villageId), journal) : null;
+  // L'epreuve, les malades et les services que le voyageur connait sont ceux de Nidalheim.
+  const traveller = villageId === DEFAULT_VILLAGE_ID ? travellerOf(userId) : null;
+  return view ? { ...view, errand: errandOf(userId, npcId), traveller } : null;
 }
 
 function travellerOf(userId: string): Traveller | null {
@@ -477,17 +481,20 @@ export async function loadVillageView(userId: string, member: VillageMembership 
 function notifyChanged(userId: string, villageId: string, patch: StatePatch = {}): Promise<void> {
   return inStateOrder(userId, async () => {
     await bumpState(userId, villageId, patch);
-    const payload = await buildStatePayload(userId, villageId);
+    if (patch.nextDay) {
+      for (const other of (await loadDirectories()).byVillage.keys()) if (other !== villageId) await bumpState(userId, other, { nextDay: true });
+    }
+    const payload = await buildStatePayload(userId);
     if (payload) pushToUser(userId, payload);
   });
 }
 
-export async function onTextConnected(userId: string, ws: WebSocket, villageId: string = DEFAULT_VILLAGE_ID, missions: MissionState | null = null): Promise<void> {
+export async function onTextConnected(userId: string, ws: WebSocket, missions: MissionState | null = null): Promise<void> {
   registerVillageSocket(userId, ws);
   if (missions) travellerMissions.set(userId, missions);
   try {
     await inStateOrder(userId, async () => {
-      const payload = await buildStatePayload(userId, villageId);
+      const payload = await buildStatePayload(userId);
       if (payload) sendToSocket(ws, payload);
     });
   } catch (err) {
@@ -868,7 +875,7 @@ function scheduleAnticipation(userId: string): void {
   const due: Array<{ id: string; signature: string; distance: number }> = [];
   for (const npc of world.npcs) {
     const signature = watchSignature(world, npc.id, traveller);
-    if (signature === null) continue;
+    if (signature === null || !state.npcs.some((v) => v.id === npc.id)) continue;
     const watch = watches.get(`${userId}|${npc.id}`);
     if (watch && (watch.running || now - watch.at < envNumber("VILLAGE_ANTICIPATION_MIN_MS", ANTICIPATION_MIN_INTERVAL_MS))) continue;
     if (watch && watch.signature === signature && !watch.consumed && now - watch.at <= REFLEX_TTL_MS / 2) continue;
@@ -1310,9 +1317,13 @@ async function currentDay(userId: string, villageId: string): Promise<number> {
   return (await ensureState(userId, villageId)).day;
 }
 
-async function processEvent(userId: string, villageId: string, event: VillageEvent): Promise<void> {
+async function processEvent(userId: string, connectedTo: string, event: VillageEvent): Promise<void> {
   const epoch = sceneEpoch(userId);
-  const directory = (await loadDirectories()).byVillage.get(villageId);
+  const { byVillage, villageOfNpc } = await loadDirectories();
+  // Le fait se juge dans le village de ceux qui le vivent, pas dans celui de la connexion.
+  const someone = [event.npc, ...(event.witnesses ?? []).map((w) => w.id)].find((id) => id !== null && villageOfNpc.has(id));
+  const villageId = (someone && villageOfNpc.get(someone)) || connectedTo;
+  const directory = byVillage.get(villageId);
   if (!directory) return;
   if (event.fired?.length) applyFired(userId, villageId, event);
   if (event.quiet || isQuietEvent(event.kind)) return;
@@ -1444,13 +1455,14 @@ export function resetVillage(userId: string, villageId: string = DEFAULT_VILLAGE
     userId,
     async () => {
       await laneIdle(userId, "notes");
-      if (!(await loadDirectories()).byVillage.has(villageId)) return;
+      const { byVillage } = await loadDirectories();
+      if (!byVillage.has(villageId)) return;
       await inStateOrder(userId, async () => {
-        await resetForUser(userId, villageId);
+        for (const village of byVillage.keys()) await resetForUser(userId, village);
         clearAttendance(userId);
         budgets.delete(userId);
         console.log(`[village ${userId}] village remis a l'etat du gabarit`);
-        const payload = await buildStatePayload(userId, villageId);
+        const payload = await buildStatePayload(userId);
         if (payload) pushToUser(userId, payload);
       });
     },

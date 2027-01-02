@@ -92,6 +92,7 @@ Restent **en mémoire du processus**, et donc perdus au redémarrage : le monde 
 - `0012_village_organisation` crée le tout et seede les douze villageois (`olaf` y devient garde). Elle est rejouable (`IF NOT EXISTS`, blocs `DO`) et tolère les objets d'une ancienne tentative (`village_standing`, `directives`, `village_events`, `npcs.rank`, `npcs.title`), qu'elle laisse en place sans les lire.
 - `0013` à `0020` : ajustements de données (porte la nuit, coutumes du village dans `0014`, relève, ordres, salutations).
 - `0021_sigrid_villager` : métier `healer`, et Sigrid devient villageoise (sans quoi le client relié au village ne peut pas lui parler).
+- `0023_hrafnborg` : deuxième village habité, avec six habitants sans supérieur ni épreuve (extension hors périmètre bêta). `village_state` annonce les habitants de tous les villages ; les lieux d'un autre village que Nidalheim portent le tag `village:<id>`, et chacun ne connaît que ceux du sien.
 
 ### Ajouter un métier
 

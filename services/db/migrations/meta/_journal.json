@@ -162,6 +162,13 @@
       "when": 1798886436213,
       "tag": "0022_npc_grunts",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798888728793,
+      "tag": "0023_hrafnborg",
+      "breakpoints": true
     }
   ]
 }
