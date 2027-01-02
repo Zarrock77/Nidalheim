@@ -301,7 +301,7 @@ Connexion locale par défaut : `postgresql://nidalheim:<password>@localhost:5432
   - **Un villageois** = une ligne de `npcs` avec `village_id` ET `role`. Son prompt est généré (`villagePrompt.ts`) à partir des
     données ; `npcs.system_prompt` ne sert plus que de secours. Un PNJ hors village (`default`) garde exactement le prompt
     d'avant : `tests/systemPrompt.test.ts` le compare à des sorties figées (`tests/fixtures/legacyPrompts.json`).
-  - **Plusieurs villages** (2027-01-02, extension hors périmètre bêta, `0023_hrafnborg`) : `village_state` annonce les habitants et les
+  - **Plusieurs villages** (2027-01-02, extension hors périmètre bêta, `0023_hrafnborg` et `0024_village_residents` : six villages habités) : `village_state` annonce les habitants et les
     créneaux de tous les villages ; `village`, `day`, `gate` et la révision restent ceux de Nidalheim. Un lieu d'un autre village porte le tag
     `village:<id>` dans `world_sync`, sans tag il est à Nidalheim. `worldOfVillage` (`villageTypes.ts`) ne laisse à chacun que les lieux du
     sien, et cache la porte et les zones, qui sont celles de Nidalheim. Un fait est jugé dans le village de ceux qui le vivent, pas dans
