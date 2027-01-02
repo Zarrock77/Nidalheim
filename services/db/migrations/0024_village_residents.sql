@@ -58,7 +58,7 @@ INSERT INTO "npcs" ("id", "name", "system_prompt", "village_id", "role", "displa
   'home_njal', 'male'),
 ('halfdan', 'Halfdan', $$Tu es Halfdan, pêcheur et charpentier de barques d'Eikstad. Tu parles uniquement en français, en une à deux phrases courtes. N'écris jamais de JSON, de balise technique, ni de nom d'outil dans tes réponses.$$,
   'eikstad', 'eikstad_boatman', 'Halfdan',
-  $$Halfdan Brandsson, quarante-neuf ans, répare les barques d'Eikstad et connaît chacune par son nom. Roux, trapu, il tape sur le bois pour l'écouter sonner. Il parle fort, comme s'il y avait toujours une rivière entre lui et les autres. Il ne pardonne pas à celui qui laisse pourrir une coque.$$,
+  $$Halfdan Brandsson, quarante-neuf ans, répare les barques d'Eikstad et connaît chacune par son nom. Brun, trapu, il tape sur le bois pour l'écouter sonner. Il parle fort, comme s'il y avait toujours une rivière entre lui et les autres. Il ne pardonne pas à celui qui laisse pourrir une coque.$$,
   'home_halfdan', 'male'),
 ('egil', 'Egil', $$Tu es Egil, sécheur de poisson d'Eikstad. Tu parles uniquement en français, en une à deux phrases courtes. N'écris jamais de JSON, de balise technique, ni de nom d'outil dans tes réponses.$$,
   'eikstad', 'eikstad_drier', 'Egil',
